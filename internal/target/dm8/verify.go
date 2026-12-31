@@ -109,8 +109,19 @@ func (m *migration) scope(ctx context.Context, p plan.Plan) (s scope, err error)
 	expected := map[string]bool{"MIGRATION_JOBS": true, "TABLE_GENERATIONS": true, "CHUNK_RECEIPTS": true,
 		"TABLE_RECEIPTS": true, "DDL_STEPS": true}
 	entries := p.Tables()
+	stepCount, indexCount := len(entries), 0
 	for _, o := range entries {
 		expected[o.PhysicalName()] = true
+		steps, err := o.StructureSteps()
+		if err != nil {
+			return s, err
+		}
+		stepCount += len(steps)
+		for _, st := range steps {
+			if !st.Deferred {
+				indexCount++
+			}
+		}
 	}
 	rows, err := m.control.QueryContext(ctx, `SELECT OBJECT_NAME,OBJECT_TYPE,STATUS FROM USER_OBJECTS`)
 	if err != nil {
@@ -146,20 +157,21 @@ func (m *migration) scope(ctx context.Context, p plan.Plan) (s scope, err error)
 	if len(expected) != 0 {
 		s.exact = false
 	}
-	var jobs, gens, ddl, indexes int
+	var jobs, gens, ddl, indexes, invalid int
 	err = m.control.QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM MIGRATION_JOBS),
 		(SELECT COUNT(*) FROM TABLE_GENERATIONS),
 		(SELECT COUNT(*) FROM DDL_STEPS),
 		(SELECT COUNT(*) FROM TABLE_RECEIPTS),
 		(SELECT COUNT(*) FROM CHUNK_RECEIPTS),
-		(SELECT COUNT(*) FROM USER_INDEXES WHERE GENERATED<>'Y' OR STATUS<>'VALID')
-		FROM DUAL`).Scan(&jobs, &gens, &ddl, &s.tables, &s.chunks, &indexes)
+		(SELECT COUNT(*) FROM USER_INDEXES WHERE GENERATED<>'Y'),
+		(SELECT COUNT(*) FROM USER_INDEXES WHERE STATUS<>'VALID')
+		FROM DUAL`).Scan(&jobs, &gens, &ddl, &s.tables, &s.chunks, &indexes, &invalid)
 	if err != nil {
 		return s, err
 	}
 	n := len(entries)
-	if jobs != 1 || gens != n || ddl != n || indexes != 0 {
+	if jobs != 1 || gens != n || ddl != stepCount || indexes != indexCount || invalid != 0 {
 		s.exact = false
 	}
 	return s, nil
@@ -211,6 +223,17 @@ func (m *migration) Inventory(ctx context.Context, r load.Run, p plan.Plan, seal
 			return result, err
 		}
 		shape.Receipts = found == 1 && err == nil
+		if _, err := m.readSteps(ctx, o, g, true); err != nil {
+			if !errors.Is(err, artifact.ErrInvalid) {
+				return result, err
+			}
+			shape.Receipts = false
+		}
+		if shape.Matches && shape.Constraints && shape.PhysicalID == g.PhysicalID {
+			if err := m.validateRows(ctx, o, &shape); err != nil {
+				return result, err
+			}
+		}
 		result.Tables = append(result.Tables, shape)
 	}
 	return result, nil

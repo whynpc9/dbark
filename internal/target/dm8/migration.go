@@ -18,6 +18,7 @@ import (
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/profile"
+	"github.com/whynpc9/dbark/internal/structure"
 )
 
 type migration struct {
@@ -28,7 +29,7 @@ type migration struct {
 
 // OpenDestination accepts only the verified gateway route. The destructive
 // probe's direct connection and setup/cleanup paths are unavailable here.
-func OpenDestination(ctx context.Context, c config.Target, report profile.Report) (load.Destination, error) {
+func OpenDestination(ctx context.Context, c config.Target, report profile.Report, p plan.Plan) (load.Destination, error) {
 	m, err := openGuarded(ctx, c, report)
 	if err != nil {
 		return nil, err
@@ -36,6 +37,20 @@ func OpenDestination(ctx context.Context, c config.Target, report profile.Report
 	if m.empty(ctx) != nil {
 		m.Close()
 		return nil, load.ErrConflict
+	}
+	// Probe and migration users can have different privileges. Refuse an
+	// index-bearing plan before even creating the control tables.
+	for _, o := range p.Objects {
+		if o.Kind != structure.Index || o.Decision != plan.Auto {
+			continue
+		}
+		var n int
+		err := m.control.QueryRowContext(ctx, `SELECT COUNT(*) FROM SESSION_PRIVS WHERE PRIVILEGE IN ('CREATE INDEX','CREATE ANY INDEX')`).Scan(&n)
+		if err != nil || n == 0 {
+			m.Close()
+			return nil, errors.Join(load.ErrIndexPrivilege, err)
+		}
+		break
 	}
 	return m, nil
 }
@@ -223,7 +238,26 @@ func (m *migration) Create(ctx context.Context, entry plan.Entry, ddl string) (i
 	if _, err := m.control.ExecContext(ctx, strings.TrimSuffix(ddl, ";\n")); err != nil {
 		return 0, errors.Join(load.ErrUnknown, err)
 	}
-	physical, err := m.confirmTable(ctx, entry)
+	steps, err := entry.StructureSteps()
+	if err != nil {
+		return 0, err
+	}
+	for _, s := range steps {
+		if s.Deferred {
+			continue
+		}
+		if err := m.Check(ctx); err != nil {
+			return 0, err
+		}
+		if err := exactlyOne(m.control.ExecContext(ctx, `INSERT INTO DDL_STEPS
+			(RUN_ID,STEP_ID,EXPECTED_HASH,STEP_STATE) VALUES (?,?,?,'INTENT')`, run, s.ID, artifact.SHA256([]byte(s.SQL)))); err != nil {
+			return 0, errors.Join(load.ErrUnknown, err)
+		}
+		if _, err := m.control.ExecContext(ctx, strings.TrimSuffix(s.SQL, ";\n")); err != nil {
+			return 0, errors.Join(load.ErrUnknown, err)
+		}
+	}
+	physical, err := m.confirmTable(ctx, withoutPendingKeys(entry, nil))
 	if err != nil {
 		return 0, errors.Join(load.ErrUnknown, err)
 	}
@@ -240,6 +274,19 @@ func (m *migration) Create(ctx context.Context, entry plan.Entry, ddl string) (i
 	if err := exactlyOne(tx.ExecContext(ctx, `UPDATE DDL_STEPS SET STEP_STATE='EXPECTED',PHYSICAL_ID=?
         WHERE RUN_ID=? AND STEP_ID=? AND STEP_STATE='INTENT'`, physical, run, entry.StableID)); err != nil {
 		return 0, errors.Join(load.ErrUnknown, err)
+	}
+	for _, s := range steps {
+		hash := artifact.SHA256([]byte(s.SQL))
+		if s.Deferred {
+			err = exactlyOne(tx.ExecContext(ctx, `INSERT INTO DDL_STEPS
+				(RUN_ID,STEP_ID,EXPECTED_HASH,STEP_STATE,PHYSICAL_ID) VALUES (?,?,?,'PENDING',?)`, run, s.ID, hash, physical))
+		} else {
+			err = exactlyOne(tx.ExecContext(ctx, `UPDATE DDL_STEPS SET STEP_STATE='EXPECTED',PHYSICAL_ID=?
+				WHERE RUN_ID=? AND STEP_ID=? AND STEP_STATE='INTENT' AND EXPECTED_HASH=?`, physical, run, s.ID, hash))
+		}
+		if err != nil {
+			return 0, errors.Join(load.ErrUnknown, err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, errors.Join(load.ErrUnknown, err)

@@ -11,7 +11,7 @@ import (
 	"github.com/whynpc9/dbark/internal/value"
 )
 
-const FormatVersion = 3
+const FormatVersion = 4
 
 // Loss reports only the changed non-NULL values observed at capture.
 // Full verification independently recounts them before it can pass.
@@ -29,11 +29,21 @@ var ErrMismatch = errors.New("full verification found differences")
 // TargetShape describes the observed catalog. The receipt checks establish
 // transfer completion only. They never supply the content evidence.
 type TargetShape struct {
-	PhysicalID  int64  `json:"physical_identity"`
-	Fingerprint string `json:"structure_fingerprint"`
-	Matches     bool   `json:"matches_mapping"`
-	Constraints bool   `json:"constraints_validated"`
-	Receipts    bool   `json:"transfer_complete"`
+	PhysicalID  int64    `json:"physical_identity"`
+	Fingerprint string   `json:"structure_fingerprint"`
+	Matches     bool     `json:"matches_mapping"`
+	Constraints bool     `json:"constraints_validated"`
+	Receipts    bool     `json:"transfer_complete"`
+	Members     []Member `json:"members,omitempty"`
+}
+
+type Member struct {
+	ObjectID  string `json:"object_id"`
+	Column    int    `json:"column_ordinal,omitempty"`
+	Kind      string `json:"kind"`
+	Expected  string `json:"expected_fingerprint"`
+	Observed  string `json:"observed_fingerprint,omitempty"`
+	Validated bool   `json:"validated"`
 }
 
 type Inventory struct {
@@ -108,28 +118,34 @@ type Report struct {
 	PeakBytes       int64     `json:"peak_temp_bytes"`
 	Coverage        Coverage  `json:"object_coverage"`
 	*ScopeReport
-	Tables         []Table    `json:"tables"`
-	Constraints    string     `json:"constraint_status"`
-	Sequences      string     `json:"sequence_status"`
-	Identities     string     `json:"identity_status"`
-	Views          ViewStatus `json:"views"`
-	ApprovedLosses []string   `json:"approved_losses"`
-	LossReport     []Loss     `json:"loss_report,omitzero"`
-	Excluded       []string   `json:"excluded_objects"`
-	Unverified     []string   `json:"unverified"`
-	Pending        []string   `json:"application_cutover_pending"`
+	StructureChanges []plan.StructureChange `json:"structure_changes,omitzero"`
+	Tables           []Table                `json:"tables"`
+	Constraints      string                 `json:"constraint_status"`
+	Sequences        string                 `json:"sequence_status"`
+	Identities       string                 `json:"identity_status"`
+	Views            ViewStatus             `json:"views"`
+	ApprovedLosses   []string               `json:"approved_losses"`
+	LossReport       []Loss                 `json:"loss_report,omitzero"`
+	Excluded         []string               `json:"excluded_objects"`
+	Unverified       []string               `json:"unverified"`
+	Pending          []string               `json:"application_cutover_pending"`
 }
 
 // A v1 report predates both fields. Omit only their zero values so strict
 // artifact decoding preserves v1 while a v2 no-loss report still writes [].
 func (r Report) compatibleWith(p plan.Plan) bool {
+	if r.FormatVersion < FormatVersion && r.StructureChanges != nil {
+		return false
+	}
 	switch r.FormatVersion {
 	case 1:
 		return p.FormatVersion < plan.TransformVersion && p.Rules != plan.TransformRules && r.Conclusion == "" && r.LossReport == nil && r.ScopeReport == nil
 	case 2:
-		return p.FormatVersion < plan.FormatVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport == nil
+		return p.FormatVersion < plan.ScopeVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport == nil
+	case 3:
+		return p.FormatVersion < plan.FormatVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil
 	case FormatVersion:
-		return r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil
+		return r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil && r.StructureChanges != nil
 	default:
 		return false
 	}
@@ -147,7 +163,7 @@ func newReport(r load.Run, p plan.Plan, m capture.Manifest) Report {
 		Level: p.Verification.Level, Mode: p.Verification.ContentMode, SourceProof: p.Verification.SourceProof,
 		Encoding: encoding, Mapping: p.Rules, BucketBits: p.Verification.BucketBits, Coverage: Coverage{Approved: len(entries)},
 		ScopeReport: &ScopeReport{Scope: p.ScopeCoverage(), Exclusions: []plan.Exclusion{}, EnvironmentUnverified: []string{"legacy_database_scope", "legacy_environment"}},
-		Tables:      []Table{}, Constraints: "unverified", Sequences: "not_applicable", Identities: "not_applicable",
+		Tables:      []Table{}, StructureChanges: []plan.StructureChange{}, Constraints: "unverified", Sequences: "not_applicable", Identities: "not_applicable",
 		Views: ViewStatus{"not_applicable", "not_applicable"}, ApprovedLosses: []string{}, LossReport: []Loss{}, Excluded: []string{},
 		Unverified: []string{"full_verification_pending"},
 		Pending:    []string{"permissions", "functions_and_triggers", "application_sql_and_transactions", "manual_cutover_decision"}}
@@ -155,6 +171,7 @@ func newReport(r load.Run, p plan.Plan, m capture.Manifest) Report {
 		report.EnvironmentUnverified = p.Scope.Unverified
 	}
 	for _, o := range p.Objects {
+		report.StructureChanges = append(report.StructureChanges, o.Changes...)
 		if o.Decision == plan.Excluded {
 			report.Excluded = append(report.Excluded, o.StableID)
 			report.Exclusions = append(report.Exclusions, *o.Exclusion)

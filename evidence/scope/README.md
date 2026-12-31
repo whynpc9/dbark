@@ -1,6 +1,6 @@
 # SQL Server → DM8 名称与范围审批
 
-对应 [#13](https://github.com/whynpc9/dbark/issues/13) 和 [PRD 第 1.4、5.1、5.2 节及 F06、F08](../../PRD.md)。新计划使用 inventory v2、plan v4 和 verify v3。运行命令见[操作说明](../../README.md)。
+对应 [#13](https://github.com/whynpc9/dbark/issues/13) 和 [PRD 第 1.4、5.1、5.2 节及 F06、F08](../../PRD.md)。本节记录 inventory v2、plan v4 和 verify v3 基线。当前版本和结构规则见[结构语义](../structure/README.md)。运行命令见[操作说明](../../README.md)。
 
 ## 核对清单
 
@@ -51,7 +51,7 @@ policy:
 
 - 按 NFKC、Unicode 大小写折叠、再次 NFKC 生成比较键。缩短前后分别检查对象间和表内列间冲突，保守拒绝大小写或归一化等价的拼写。比较键不参与存储内容转换。不同长名若只共享截断前缀且最终无冲突，可以并存。
 - 普通关键字如 `SELECT` 可引用。控制表名、[达梦定义语句](https://eco.dameng.com/document/dm/zh-cn/pm/definition-statement.html)禁止的表名后缀和[SQL 附录](https://eco.dameng.com/document/dm/zh-cn/pm/sql-appendix.html)列出的特殊伪列名会被拦截。保留名称不通过自动加序号绕开。
-- 外键、视图、默认值和 sequence 的 `bindings` 按目录标识关联目标限定名，已知目标列序号时带上同一映射中的列名。`unresolved`、`outside_scope` 和 `excluded` 都会阻断依赖它的保留对象。此阶段只记录这些关联，尚不生成上述对象的可执行 SQL。
+- 外键、视图、默认值和 sequence 的 `bindings` 按目录标识关联目标限定名，已知目标列序号时带上同一映射中的列名。`unresolved`、`outside_scope` 和 `excluded` 都会阻断依赖它的保留对象。v4 只记录这些关联。v5 可执行部分整数默认值及外键。
 - 源扫描和规范值编码保留源名，目标 DDL、绑定写入、事务内回读、恢复与全量校验共用物理名。计划读取复算名称与审批，执行前还会重查源目录并重建计划。
 
 ## 读校验报告
@@ -80,7 +80,7 @@ policy:
 - 同一命令的[双库测试](../../cmd/dbark/scope_dm8_test.go)核对整库十项、所选八项、批准三项、排除五项。未映射同名表时无 DDL。批准后分别读回 11 和 22，长中文表名、主键和经批准的时间转换均通过恢复及校验。更改排除原因后装载与恢复均返回 7。向目标加一行后校验返回 6，`scope_complete=false`，五项排除记录仍在。
 - 双库测试将检查端平台模拟为 `windows/amd64`，由 `linux/amd64` 执行封存、装载、恢复和校验。该实验只验证跨客户端重查时的摘要一致性，Windows 实机连接仍需另行验证。[审批回归测试](../../internal/plan/scope_test.go)还验证了改变源库排序规则会使旧审批失效。
 
-既有 v1–v3 计划保留原清单、配置、审批、目标档案和编码。重验时识别匹配的旧报告，生成 v3 报告，标明 `legacy_selected_only`，不补造整库范围。旧程序不能读取新报告，升级前请归档旧报告。需要新映射、预期清单或排除时，重新检查、审批和封存。v1 和 v2 的复现见[类型](../types/README.md)与[转换](../transformations/README.md)实验。以下命令增加从 #59 创建的 v3 运行复验。
+既有 v1–v3 计划保留原清单、配置、审批、目标档案和编码。重验时识别匹配的旧报告，生成包含范围披露的报告，标明 `legacy_selected_only`，不补造整库范围。旧程序不能读取新报告，升级前请归档旧报告。需要新映射、预期清单或排除时，重新检查、审批和封存。v1 和 v2 的复现见[类型](../types/README.md)与[转换](../transformations/README.md)实验。以下命令增加从 #59 创建的 v3 运行复验。
 
 ```sh
 v3=$(mktemp -d)

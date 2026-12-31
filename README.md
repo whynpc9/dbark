@@ -29,8 +29,9 @@ bin/dbark plan --config migration.yaml --inventory work/inventory.json --out wor
 
 - `inspect` 读取 SQL Server 2022 系统目录，先记录整库可见对象，再按 `source.schemas` 原名选择范围。可用 `source.expected_objects` 核对整库清单。需要数据库级 `VIEW DEFINITION` 和范围内的 `SELECT`，有表达式依赖时还需读取 `sys.sql_expression_dependencies`。权限缺口、行过滤或清单差异会使 `inventory_complete=false`，返回 3。
 - `plan` 离线读取清单和目标能力证据，不连接源库或目标库。它在新目录生成 `plan.json` 和 `ddl.sql`。审批时请单独保存 `plan_hash`，检查每个对象的裁决、目标映射和数据前提。工件和目录均拒绝覆盖，stdout 输出阶段摘要。
-- 新建 v4 计划需要 v2 清单和含 `max_identifier_bytes` 的实测档案。在 `target.schema_mappings` 中逐个列出源 schema，包括 `dbo`。多个 schema 迁入同一命名空间还要分别指定前缀并批准整套映射。排除对象需填写原因及逐项审批。见[整库清单、名称规则与审批示例](evidence/scope/README.md)。
+- 新建 v5 计划需要 v3 清单和含 `max_identifier_bytes` 的实测档案。在 `target.schema_mappings` 中逐个列出源 schema，包括 `dbo`。多个 schema 迁入同一命名空间还要分别指定前缀并批准整套映射。排除对象需填写原因及逐项审批。见[整库清单、名称规则与审批示例](evidence/scope/README.md)。
 - 当前可执行对象为单列整数主键的普通表，覆盖整数、布尔、精确十进制、金额、浮点、有限长文本和二进制、日期时间、UUID 及 rowversion 历史值。缺少关键实测证据、名称冲突或未处理的不支持项返回 3。工件格式、摘要或配置范围不符返回 7。
+- 整数唯一约束、普通及唯一索引、外键、整数默认值、CHECK 和生成列需要 `integer_structure` 实测证据。可空唯一键放宽、约束重新验证、生成列物化或改为虚拟列均须逐项批准。请核对[结构规则及审批示例](evidence/structure/README.md)。
 - 若返回 `type_behavior_approval_required`，逐表审阅 `type_mappings` 中的字符长度单位、时间范围和历史版本机制等变化，把同意的 `type_approval_hash` 加入 `policy.type_approvals`，再用新目录生成最终计划。该审批不能放行现有值的精度损失。见[类型规则与审批示例](evidence/types/README.md)。
 - 需要舍去 `time(7)` 的第七位小数秒或将 `datetimeoffset` 统一为 UTC 时，按[逐列审批流程](evidence/transformations/README.md)配置 `policy.transformations`。每列须单独核对影响和审批记录，目标档案须有 `checked_projection` 实测证据。保留 `allow_lossy: false`，禁止全局放宽。缺少批准或出现计划外损失时，规划或封存返回 3。
 
@@ -52,7 +53,7 @@ bin/dbark apply --config migration.yaml --plan work/plan/plan.json \
   --run-dir work/run --yes
 ```
 
-`apply` 会创建控制表和业务表并按块提交。目标命名空间必须由本次运行独占。已有对象时停止，`--yes` 仅确认执行。输出目录必须是新路径。成功时 `work/run/run.json` 记录 `DATA_LOADED`，`ready_for_cutover` 仍为 `false`。失败时保留目标与工件供核对，不要清空对象或以新 run 接管。
+`apply` 会创建控制表和业务表并按块提交。有显式索引时先确认 `CREATE INDEX` 权限。主键、唯一约束、CHECK 和索引在装载前建立，外键在所有表的回执齐全后建立。目标命名空间必须由本次运行独占。已有对象时停止，`--yes` 仅确认执行。输出目录必须是新路径。成功时 `work/run/run.json` 记录 `DATA_LOADED`，`ready_for_cutover` 仍为 `false`。失败时保留目标与工件供核对，不要清空对象或以新 run 接管。
 
 ## SQL Server → DM8 装载中断与恢复
 
@@ -65,7 +66,7 @@ bin/dbark resume --run-dir work/run
 
 - `status` 可在装载时读取目标账本，不连接源库、不修改缓存。查看 `target` 中的已提交块数和行数、`cache_state`、`cache` 以及 `differences`。进行中的块可能还没有可见回执。
 - 若提交响应丢失，进程返回 5，报告 `RECOVERY_REQUIRED` 和 `chunk_outcome=UNKNOWN`。确认旧控制器已停止、源持续停写且目标仍独占后运行 `resume`。它核对版本、审批、冻结证据与目标归属，先协调未决块，再用新的 `attempt_id` 继续原 `run_id`。若协调仍未完成，保留现场核查旧事务。
-- `resume` 使用与下方 `verify` 相同的工件路径参数和默认值。缺失或损坏的进度缓存可重建。旧版运行缺少 `recovery.json`、建表中断、目标对象被替换或证据不符时拒绝续跑。本命令不会删除、重建或接管目标对象。见[恢复协议和故障实测](evidence/recovery/README.md)。
+- `resume` 使用与下方 `verify` 相同的工件路径参数和默认值。缺失或损坏的进度缓存可重建。旧版运行缺少 `recovery.json`、建表中断、目标对象被替换或证据不符时拒绝续跑。只允许完成本次运行预先登记的外键步骤。已确认的约束缺失、同名约束定义不符或代次不符时停止，不自动修复。见[恢复协议和故障实测](evidence/recovery/README.md)。
 
 ## SQL Server → DM8 独立全量校验
 
@@ -79,7 +80,7 @@ bin/dbark verify --run-dir work/run --level full
 - `security.spool_dir` 相对配置文件所在目录解析。请指定本次运行专用的本地路径，禁止符号链接。临时文件加密存放，受 `limits.temp_disk_budget_bytes` 控制，超限时退出 3，不能降低校验等级。
 - 结果保存在 `work/run/verify.json`。差异返回 6，报告标明表和差异桶，不修复业务数据。重新校验会更新该 run 的校验报告，请先归档需要保留的历史报告。
 - `scope_complete=true` 仅表示本次批准范围通过全量校验。请对照 `scope` 中的整库预期、实际可见对象、未选 schema 和批准范围，逐项检查 `exclusions` 的原因与审批记录，并核实 `environment_unverified` 中的启动条件。
-- 核对 `conclusion` 和 `loss_report`。有批准转换的计划通过时结论为 `passed_with_approved_changes`，每列记录规则、损失类型、实际受影响行数和审批哈希。stdout 的 `approved_loss_count` 是批准的列数。
+- 复核 `constraint_status`、各表 `target_structure.members` 中的期望和实际指纹，以及 `structure_changes` 中的未来行为变化。通过且存在结构变更审批或逐列转换时，`conclusion` 为 `passed_with_approved_changes`。逐列转换的影响行数和审批哈希见 `loss_report`，stdout 的 `approved_loss_count` 只统计转换列。
 - 全部通过才将目标作业和本地运行清单置为 `READY_FOR_CUTOVER`。这代表本次批准范围已通过工具校验。程序不切换应用，权限、业务函数和触发器替代方案、应用 SQL 与事务行为仍需人工确认。详见[校验算法、实测结果与适用边界](evidence/verification/README.md)。
 
 ## 源端能力探测
@@ -131,7 +132,7 @@ bin/adapter-probe --target oceanbase_mysql --disposable-loopback --dsn-env OB_PR
 
 ## 视图与表达式语法原型
 
-`policy.views` 的 `view_subset_v1` 由[纯 Go 原型](internal/sqlsyntax)实现。它按源方言解析单层视图、DEFAULT、CHECK 和生成表达式，返回语法树或带对象 ID、行列和字节范围的拒绝。当前阶段只验证语法，目录绑定、目标转换和编译验收仍待后续实现。
+`policy.views` 的 `view_subset_v1` 由[纯 Go 原型](internal/sqlsyntax)实现。它按源方言解析单层视图、DEFAULT、CHECK 和生成表达式，返回语法树或带对象 ID、行列和字节范围的拒绝。SQL Server 表结构的受控整数表达式已有目录绑定、目标渲染和验收。视图仍处于语法验证阶段。
 
 使用 `CGO_ENABLED=0 go test -count=1 -v ./internal/sqlsyntax` 复核语料，无需数据库。详见[语法裁决](docs/adr/0001-view-subset-v1.md)、[逐条样本](internal/sqlsyntax/testdata/corpus.json)和[候选库及实库对照](evidence/parser/README.md)。
 
@@ -183,6 +184,7 @@ make integration-verify      # 同一线路的全量校验、差异检测和预�
 make integration-types       # 核心类型边界、精度与原生值回读
 make integration-transform   # 逐列批准、停写期漂移、损失报告和目标篡改
 make integration-scope       # 目录权限、同名表、长名称、依赖和审批范围
+make integration-structure   # 整数键、约束、生成列、外键恢复与结构篡改
 make cross TAGS=dm8    # 六个平台的 DM8 探测构建与导入检查
 make integration-kingbasees  # 还需 GOKB_ZIP 和 DBARK_TEST_KINGBASE_SERVER
 make integration-oceanbase   # 要求已有锁定版本的 OceanBase CE 镜像

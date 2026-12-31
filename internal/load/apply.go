@@ -96,6 +96,14 @@ func (r *Run) continueLoad(ctx context.Context, dir string, src *capture.Reader,
 			return err
 		}
 	}
+	for i, entry := range entries {
+		if err := src.CheckFreeze(); err != nil {
+			return err
+		}
+		if err := dst.Finalize(ctx, entry, r.Tables[i]); err != nil {
+			return err
+		}
+	}
 	if err := src.CheckFreeze(); err != nil {
 		return err
 	}

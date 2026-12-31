@@ -1,6 +1,6 @@
 # DM8 目标契约实测
 
-对应 #4、#11、#12、#13 和 PRD 的 T001、T002、T003。2026-12-31 在 Linux amd64 上用 Go 1.27.4 实测 DM8 单机，服务端构建号 `1-4-6-2024.10.09-244896-20119-ENT`，NORMAL、OPEN、兼容模式 0、UTF-8、16 KiB 页。两种写入路径都通过了认领、同事务回执、并发等待和丢失提交响应后的协调。
+对应 #4、#11、#12、#13、#14 和 PRD 的 T001、T002、T003。2026-12-31 在 Linux amd64 上用 Go 1.27.4 实测 DM8 单机，服务端构建号 `1-4-6-2024.10.09-244896-20119-ENT`，NORMAL、OPEN、兼容模式 0、UTF-8、16 KiB 页。两种写入路径都通过了认领、同事务回执、并发等待和丢失提交响应后的协调。
 
 | 连接 | 结果 | 档案与观察记录 |
 | --- | --- | --- |
@@ -13,15 +13,17 @@
 
 `checked_projection` 用于检验目标隐式转换。[同一事务内的回读实验](../../internal/target/dm8/readback.go)向 `DECIMAL(38,8)` 写入两个九位小数，两个写入均报告影响一行。回读确认 `1.200000000` 精确保留，并检测到 `1.200000001` 被改变。回滚后独立会话确认两行都未提交。带[逐列转换](../transformations/README.md)的计划要求这项证据。
 
-本次重测增加 `max_identifier_bytes`。[探测器](../../internal/target/dm8/schema.go)对带引号的 UTF-8 表名和列名分别实测，128 字节可在系统目录原样读回，129 字节返回 -2051。带引号的 `SELECT` 和内嵌双引号可读回，`ROWID` 作为列名返回 -2111。[v4 计划](../scope/README.md)要求这项证据。
+自 #13 起测量 `max_identifier_bytes`。[探测器](../../internal/target/dm8/schema.go)对带引号的 UTF-8 表名和列名分别实测，128 字节可在系统目录原样读回，129 字节返回 -2051。带引号的 `SELECT` 和内嵌双引号可读回，`ROWID` 作为列名返回 -2111。[v4 计划](../scope/README.md)要求这项证据。
+
+本次增加 [`integer_structure`](../structure/README.md)。[隔离探针](../../internal/target/dm8/structure_probe.go)分别测试复合唯一约束和唯一索引，包括全空和部分空键。它还测试默认值、虚拟列、CHECK、添加外键时检查存量行、更新置空、级联删除和外键定义回读。
 
 ## DBA 运行条件
 
 1. 使用获授权的一次性单机测试库。只开放本机 `127.0.0.1` 随机端口，设置专用登录角色和同名空 schema。不要连接业务实例。探测不创建用户，不修改全局参数，也不执行外部传入的 SQL。
-2. 测试用户为 `DBARK_PROBE` 或带自定义后缀的同类账号。需能创建表、使用 `DBMS_LOCK`、读取自己的目录，以及查询下列动态视图。以下是本次隔离容器为已创建的测试用户授予的权限。视图可能暴露其他会话信息，DBA 应评估授权范围。探测只读取所需字段，不读取 SQL 文本。
+2. 测试用户为 `DBARK_PROBE` 或带自定义后缀的同类账号。需能创建表和索引、使用 `DBMS_LOCK`、读取自己的目录及本用户的 `DBMS_METADATA.GET_DDL` 约束定义，以及查询下列动态视图。以下是本次隔离容器为已创建的测试用户授予的权限。视图可能暴露其他会话信息，DBA 应评估授权范围。探测只读取所需字段和自建测试约束的定义。
 
 ```sql
-GRANT CREATE SESSION, CREATE TABLE TO DBARK_PROBE;
+GRANT CREATE SESSION, CREATE TABLE, CREATE INDEX TO DBARK_PROBE;
 GRANT SELECT ON V$INSTANCE TO DBARK_PROBE;
 GRANT SELECT ON V$DM_INI TO DBARK_PROBE;
 GRANT SELECT ON V$SESSIONS TO DBARK_PROBE;
@@ -60,7 +62,7 @@ GRANT SELECT ON V$TRX TO DBARK_PROBE;
 - 本轮使用[达梦镜像归档](https://download.dameng.com/eco/dm8/dm8_20241022_x86_rh6_64_single.tar)，SHA256 为 `97cc976b618e0eb75a20c831fb4e258c74ccc574ffa3e59b187c0c9bb90f019c`。镜像为 `dm8_single:dm8_20241022_rev244896_x86_rh6_64`，镜像 ID 为 `sha256:f745b299b7623ece3a82fcb072b259d8dad4c131ee4cda4c316a2da91dea79a7`。运行前检查测试授权和有效期。可用 `DBARK_TEST_DM8_IMAGE` 指定具备同等运行参数和 disql 路径的本地镜像，换版本后需重测。
 - 2026-12-31 查阅[达梦 Go 编程指南](https://eco.dameng.com/document/dm/zh-cn/pm/go-rogramming-guide.html)、[DBMS_LOCK 包](https://eco.dameng.com/document/dm/zh-cn/pm/dbms_lock-package.html)和[锁等待分析资料](https://eco.dameng.com/document/dm/zh-cn/ops/troubleshooting-sql.html)。驱动原生证书校验限制见[锁定版本的 TLS 实现](https://gitee.com/chunanyong/dm/blob/v1.8.23/security/zzi.go)。文档用于选择测试条件，能力结论来自以上实测。
 
-在拥有本地 Docker 镜像的 Linux amd64 测试机上，从包含 #12 的源码版本导出不带 Git 元数据的快照。两个目录下的 `executable_sha256` 均应与构建记录中的 Linux amd64 项一致。实测时间、峰值内存和档案摘要会随运行变化。
+在拥有本地 Docker 镜像的 Linux amd64 测试机上，从包含 #14 的源码版本导出不带 Git 元数据的快照。两个目录下的 `executable_sha256` 均应与构建记录中的 Linux amd64 项一致。实测时间、峰值内存和档案摘要会随运行变化。
 
 ```sh
 out=$(mktemp -d)

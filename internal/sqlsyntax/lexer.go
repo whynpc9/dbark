@@ -1,10 +1,45 @@
 package sqlsyntax
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
+
+// TokenDigest pins opaque, rejected definitions without keeping their text.
+// Whitespace between tokens is immaterial. Text inside a literal, quoted
+// identifier or token is preserved. Fall back to exact bytes on lexer errors.
+func TokenDigest(src Source) (digest string) {
+	raw := func() string {
+		sum := sha256.Sum256([]byte(src.SQL))
+		return hex.EncodeToString(sum[:])
+	}
+	if len(src.SQL) > maxBytes {
+		return raw()
+	}
+	defer func() {
+		if v := recover(); v != nil {
+			if _, ok := v.(rejected); !ok {
+				panic(v)
+			}
+			digest = raw()
+		}
+	}()
+	l := lexer{Source: src}
+	h := sha256.New()
+	for {
+		t := l.next()
+		if t.kind == "eof" {
+			break
+		}
+		h.Write(binary.BigEndian.AppendUint32(nil, uint32(t.End-t.Start)))
+		h.Write([]byte(src.SQL[t.Start:t.End]))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
 
 const (
 	maxBytes  = 1 << 20

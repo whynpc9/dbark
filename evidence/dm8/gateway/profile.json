@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "profile_id": "f7fe48c9bd36bb626338ce886f6755ee603b6cbe41c21d90cce704f90be1a51f",
+  "profile_id": "7b6e7e51212f5399ce93612eedf08bcf77cd514ed848ed73799e2ea1c8cd9251",
   "environment": {
     "adapter": "dm8",
     "role": "target",
@@ -35,7 +35,7 @@
   },
   "environment_fingerprint": "964c1b8279b72a3835792f3542636fa09e0de9fafc22b403ae63b44241595d6b",
   "evidence_file": "evidence.json",
-  "evidence_sha256": "9bdf84477100d2cc244a1c08a2b7e487cee6f0bc61fba11d0910bd8d3685240c",
+  "evidence_sha256": "5c326bb7d9e897ca6ff11ea7b9ea1b3322d40c7d4f3da36f9e9a2d8e7284f14c",
   "capabilities": {
     "authentication": {
       "state": "supported",
@@ -167,6 +167,11 @@
       "provenance": "documented",
       "limitation": "outside this probe"
     },
+    "integer_structure": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "native integer keys, immediate constraints, virtual expressions and B-tree indexes"
+    },
     "lob_read_mode": {
       "state": "supported",
       "provenance": "tested",
@@ -263,7 +268,7 @@
       "state": "supported",
       "provenance": "tested",
       "limitation": "process high-water mark before publication, not a memory bound",
-      "verified_bytes": 94625792
+      "verified_bytes": 94408704
     },
     "query_timeout": {
       "state": "supported",

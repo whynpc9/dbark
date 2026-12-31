@@ -1,8 +1,8 @@
 {
   "format_version": 1,
-  "observed_at": "2026-12-31T16:57:07.595658833Z",
+  "observed_at": "2026-12-31T17:40:27.778548621Z",
   "environment_fingerprint": "964c1b8279b72a3835792f3542636fa09e0de9fafc22b403ae63b44241595d6b",
-  "executable_sha256": "e7254654a0eff51014a982ad8cb6ec220349a714da9b3781d248ebe3160f192c",
+  "executable_sha256": "0a6aadddcfaa691f36d22c41eae35b18d4ae64fc576a893ba98b7eb9bb9440b0",
   "observations": {
     "authentication": "password login succeeded",
     "auto_commit": "claim, writes and receipt shared session and transaction stamps; rollback removed both",
@@ -30,6 +30,7 @@
     "exact_decimal": "independent native SQL formatting, byte and NULL checks matched all golden values",
     "golden_write": "independent native SQL formatting, byte and NULL checks matched all golden values",
     "identity_explicit_insert": "not tested",
+    "integer_structure": "all-null duplicates accepted, partial-null duplicate rejected, CHECK and virtual writes enforced, default and generation read back, old orphan rejected, FK actions verified by DML and catalog",
     "lob_read_mode": "native lengths and every byte of both committed values matched",
     "lob_streaming": "not tested",
     "lob_write_mode": "native lengths and every byte of both committed values matched",

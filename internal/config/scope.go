@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 	"strings"
@@ -30,6 +31,13 @@ type Exclusion struct {
 	Approval `yaml:",inline"`
 }
 
+type StructureApproval struct {
+	ObjectID string `yaml:"object_id" json:"object_id"`
+	Column   int    `yaml:"column_ordinal,omitempty" json:"column_ordinal,omitempty"`
+	Action   string `yaml:"action" json:"action"`
+	Approval `yaml:",inline"`
+}
+
 func (c Config) NormalizeScope() error {
 	if catalog.NormalizeKeys(c.Source.ExpectedObjects) != nil {
 		return errors.New("source.expected_objects requires unique schema, kind, parent and name identities")
@@ -51,6 +59,18 @@ func (c Config) NormalizeScope() error {
 		if !lowerDigest.MatchString(e.ObjectID) || i > 0 && exclusions[i-1].ObjectID == e.ObjectID ||
 			strings.TrimSpace(e.Reason) == "" || strings.ContainsFunc(e.Reason, unicode.IsControl) || len(e.Reason) > 512 || !e.valid() {
 			return errors.New("policy.exclusions requires unique object_id, reason and approval_ref with an optional approval digest")
+		}
+	}
+	changes := c.Policy.StructureApprovals
+	slices.SortFunc(changes, func(a, b StructureApproval) int {
+		return cmp.Or(strings.Compare(a.ObjectID, b.ObjectID), cmp.Compare(a.Column, b.Column))
+	})
+	for i, a := range changes {
+		column := a.Action == "materialize" || a.Action == "virtualize"
+		if !a.valid() || !lowerDigest.MatchString(a.ObjectID) || a.Column < 0 || column != (a.Column > 0) ||
+			!column && a.Action != "accept_nulls" && a.Action != "validate" ||
+			i > 0 && changes[i-1].ObjectID == a.ObjectID && changes[i-1].Column == a.Column {
+			return errors.New("invalid or duplicate policy.structure_approvals object, column, action or approval")
 		}
 	}
 	return nil

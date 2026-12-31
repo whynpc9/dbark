@@ -6,7 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
+	"reflect"
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
@@ -93,7 +93,7 @@ func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *c
 	report.Conclusion = "failed"
 	if report.ReadyForCutover {
 		report.Conclusion = "passed"
-		if len(report.LossReport) > 0 {
+		if len(report.LossReport) > 0 || len(report.StructureChanges) > 0 {
 			report.Conclusion = "passed_with_approved_changes"
 		}
 	}
@@ -188,7 +188,7 @@ func (r *Report) check(ctx context.Context, root *os.Root, run load.Run, c confi
 	if err != nil {
 		return err
 	}
-	if !slices.Equal(before.Tables, after.Tables) || before.ExactScope != after.ExactScope {
+	if !reflect.DeepEqual(before.Tables, after.Tables) || before.ExactScope != after.ExactScope {
 		r.Coverage.ExactTargetScope = false
 		r.Unverified = append(r.Unverified, "target_catalog_changed")
 	}

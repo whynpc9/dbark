@@ -17,16 +17,21 @@ import (
 // from the user or the database are interpolated into the queries. A grant
 // on one schema alone cannot establish visibility of cross-schema policies.
 func InspectSQLServer(ctx context.Context, db *sql.DB, schemas []string, expected []Key) (Inventory, error) {
-	return inspectSQLServer(ctx, db, schemas, &Discovery{Expected: slices.Clone(expected)})
+	return inspectSQLServer(ctx, db, schemas, &Discovery{Expected: slices.Clone(expected)}, FormatVersion)
+}
+
+// InspectScopeSQLServer reproduces the inventory approved by v4 plans.
+func InspectScopeSQLServer(ctx context.Context, db *sql.DB, schemas []string, expected []Key) (Inventory, error) {
+	return inspectSQLServer(ctx, db, schemas, &Discovery{Expected: slices.Clone(expected)}, ScopeVersion)
 }
 
 // Pre-scope plans bind the original v1 snapshot byte for byte. They cannot
 // consume a new checklist, schema map or exclusion approval.
 func InspectLegacySQLServer(ctx context.Context, db *sql.DB, schemas []string) (Inventory, error) {
-	return inspectSQLServer(ctx, db, schemas, nil)
+	return inspectSQLServer(ctx, db, schemas, nil, 1)
 }
 
-func inspectSQLServer(ctx context.Context, db *sql.DB, schemas []string, discovery *Discovery) (Inventory, error) {
+func inspectSQLServer(ctx context.Context, db *sql.DB, schemas []string, discovery *Discovery, version int) (Inventory, error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return Inventory{}, err
@@ -56,7 +61,7 @@ func inspectSQLServer(ctx context.Context, db *sql.DB, schemas []string, discove
 			discovery.Environment.Driver = &driver
 		}
 	}
-	if err := s.readSQLServer(ctx, conn); err != nil {
+	if err := s.readSQLServer(ctx, conn, version); err != nil {
 		// Preserve the identities we could observe on a catalog SELECT
 		// denial. Timeouts, connection loss and other query errors are fatal.
 		var serverErr interface{ SQLErrorNumber() int32 }
@@ -68,10 +73,10 @@ func inspectSQLServer(ctx context.Context, db *sql.DB, schemas []string, discove
 	if discovery == nil {
 		return seal(s)
 	}
-	return Seal(s)
+	return sealScope(s, version)
 }
 
-func (s *Snapshot) readSQLServer(ctx context.Context, conn *sql.Conn) error {
+func (s *Snapshot) readSQLServer(ctx context.Context, conn *sql.Conn, version int) error {
 	schemas, discovery := s.Source.Schemas, s.Discovery
 	// A lower-level DENY can hide the entire row from sys.objects even
 	// with VIEW DEFINITION at the database level. Its scope may be unknowable.
@@ -187,7 +192,10 @@ func (s *Snapshot) readSQLServer(ctx context.Context, conn *sql.Conn) error {
 	if discovery == nil {
 		return nil
 	}
-	return s.details(ctx, conn, byID, inScope)
+	if err := s.details(ctx, conn, byID, inScope); err != nil || version < FormatVersion {
+		return err
+	}
+	return s.structures(ctx, conn, inScope)
 }
 
 func (s *Snapshot) gap(scope, reason string) {
