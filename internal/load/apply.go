@@ -39,11 +39,21 @@ func Apply(ctx context.Context, dir string, src *capture.Reader, m capture.Manif
 	if err = dst.Bootstrap(ctx, run.Identity); err != nil {
 		return run, err
 	}
+	for _, entry := range src.Plan.Generators() {
+		if entry.Kind == "sequence" {
+			if err = src.CheckFreeze(); err != nil {
+				return run, err
+			}
+			if err = dst.CreateSequence(ctx, entry); err != nil {
+				return run, err
+			}
+		}
+	}
 	for _, entry := range src.Plan.Tables() {
 		if err = src.CheckFreeze(); err != nil {
 			return run, err
 		}
-		ddl, e := src.Plan.CreateTable(entry)
+		ddl, e := m.CreateTable(src.Plan, entry)
 		if e != nil {
 			return run, e
 		}
@@ -106,6 +116,17 @@ func (r *Run) continueLoad(ctx context.Context, dir string, src *capture.Reader,
 	}
 	if err := src.CheckFreeze(); err != nil {
 		return err
+	}
+	if len(m.Generators) > 0 {
+		if err := src.CheckGenerators(ctx); err != nil {
+			return err
+		}
+		if err := dst.FinalizeGenerators(ctx, src.Plan, m, r.Tables); err != nil {
+			return err
+		}
+		if err := src.CheckGenerators(ctx); err != nil {
+			return err
+		}
 	}
 	if err := dst.Loaded(ctx, len(m.Tables), r.CompletedChunks, r.LoadedRows); err != nil {
 		return err

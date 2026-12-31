@@ -57,7 +57,7 @@ func (b Binding) valid() bool {
 	id, err := artifact.Hash(b.Identity)
 	if err != nil || id != b.IdentityHash || b.FormatVersion != RecoveryVersion || b.RunVersion != FormatVersion ||
 		b.RunID == "" || b.Encoding == "" || b.Encoding != capture.EncodingFor(b.Rules) || b.Strategy != "prepared_row" ||
-		!digest(b.ControlHash) || len(b.Tables) == 0 {
+		!digest(b.ControlHash) || b.Tables == nil {
 		return false
 	}
 	for _, g := range b.Tables {
@@ -84,6 +84,7 @@ func ReadBinding(dir string) (Binding, error) {
 
 // ValidateInputs is shared with independent verification. The plan and
 // capture have already been opened using the externally bound approvals.
+// An explicit empty table list is only valid for a sequence-only manifest.
 func (r Run) ValidateInputs(p plan.Plan, m capture.Manifest) error {
 	if p.Policy.Consistency != "frozen_writes" || m.Validate(p) != nil || len(r.Tables) != len(m.Tables) ||
 		r.PlanHash != p.PlanHash || r.ProfileID != p.Target.ProfileID || r.Namespace != p.Target.Namespace ||

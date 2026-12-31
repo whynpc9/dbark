@@ -59,6 +59,14 @@ func pause(point string) {
 	}
 }
 
+func sequenceCheckpoint(after bool) {
+	if after {
+		pause("after_sequence_alter")
+	} else {
+		pause("before_sequence_alter")
+	}
+}
+
 func (t *faultTx) Claim(ctx context.Context, k target.Key) error {
 	pause("before_claim")
 	if err := t.chunkTx.Claim(ctx, k); err != nil {

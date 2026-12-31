@@ -48,6 +48,20 @@ func (d *Rule) Parse(text string) {
 	}
 }
 
+// Only a whole NEXT VALUE FOR expression qualifies. The planner separately
+// requires its resolved object ID and binds the mapped name.
+func (d *Rule) SequenceDefault(text string) bool {
+	if d.Kind != Default || !strings.Contains(strings.ToUpper(text), "NEXT") {
+		return false
+	}
+	tree, err := sqlsyntax.Parse(sqlsyntax.Source{Kind: sqlsyntax.Default, Dialect: sqlsyntax.SQLServer, SQL: text})
+	if err != nil || tree.Expr.Kind != "sequence" || len(tree.Expr.Name) != 2 {
+		return false
+	}
+	d.Sequence = &SequenceName{Schema: tree.Expr.Name[0].Text, Name: tree.Expr.Name[1].Text}
+	return true
+}
+
 func normalize(x *sqlsyntax.Expr, depth int) *Expr {
 	if x == nil || depth > 12 {
 		return nil

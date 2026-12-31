@@ -195,7 +195,7 @@ target: {kind: dm8, dsn_env: DEST7, namespace: DBARK_PROBE, schema_mappings: [{s
 		t.Fatal("non-deterministic approval")
 	}
 	for _, replacement := range [][2]string{
-		{`"format_version":3`, `"format_version":3,"format_version":3`},
+		{`"format_version":4`, `"format_version":4,"format_version":4`},
 		{`"precision":38`, `"precision":38,"override":true`},
 		{`"scale":8`, `"scale":8.0`},
 		{`"type":"int"`, `"type":"bigint"`},
@@ -271,7 +271,13 @@ CREATE VIEW dbo.projection AS SELECT 'NEVER_COPY_VIEW' AS label`)
 	unsupported := inspect("unsupported", 0)
 	blocked, sql := makePlan("blocked", "unsupported", 3)
 	decisions := map[string]bool{}
+	changes := map[string]string{"special": "reseed_identity", "seq": "disable_cache"}
 	for _, o := range blocked.Objects {
+		if action, ok := changes[o.Name]; ok && o.Decision == plan.OverrideRequired &&
+			slices.Contains(o.Reasons, "structure_approval_required") && len(o.Changes) == 1 &&
+			o.Changes[0].Action == action && !o.Changes[0].Approved {
+			delete(changes, o.Name)
+		}
 		if o.Decision == "blocked" && len(o.Reasons) > 0 {
 			decisions[o.Name] = true
 		}
@@ -279,7 +285,10 @@ CREATE VIEW dbo.projection AS SELECT 'NEVER_COPY_VIEW' AS label`)
 			t.Fatal("lost key order")
 		}
 	}
-	for _, name := range []string{"bad_type", "wide_char", "wide_binary", "no_key", "special", "with_default", "ix_tag", "seq", "projection", "composite"} {
+	if len(changes) != 0 {
+		t.Errorf("missing generator approval requests %v", changes)
+	}
+	for _, name := range []string{"bad_type", "wide_char", "wide_binary", "no_key", "with_default", "ix_tag", "projection", "composite"} {
 		if !decisions[name] {
 			t.Errorf("missing blocking decision for %s", name)
 		}

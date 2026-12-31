@@ -5,9 +5,11 @@ package dm8
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
@@ -88,12 +90,19 @@ func (s *chunkStore) begin(ctx context.Context, db *sql.DB) (*chunkTx, error) {
 	if err != nil {
 		return nil, err
 	}
+	t := &chunkTx{chunkStore: s, conn: c}
+	// The switch is session-scoped. Never change it through the pool
+	// or between the unique claim and its receipt in the transaction.
+	if s.work.Entry.Counter != nil {
+		if _, err = c.ExecContext(ctx, "SET IDENTITY_INSERT "+s.work.Entry.TargetName+" ON"); err != nil {
+			return nil, errors.Join(err, t.retire())
+		}
+	}
 	tx, err := c.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		c.Close()
-		return nil, err
+		return nil, errors.Join(err, t.retire())
 	}
-	t := &chunkTx{chunkStore: s, conn: c, tx: tx}
+	t.tx = tx
 	if s.owner.Rules == plan.TransformRules {
 		t.projection, err = newWriteCheck(s.work.Entry)
 		if err != nil {
@@ -203,16 +212,32 @@ func (t *chunkTx) Complete(ctx context.Context, r target.Receipt) error {
 		r.Rows, r.Digest, t.owner.RunID, g.TableID, g.Number, r.ID, r.Descriptor))
 }
 
-func (t *chunkTx) Commit() error {
+// Even cancellation must try OFF on the same physical session. If that
+// cannot be confirmed, discard the connection instead of recycling it.
+func (t *chunkTx) retire() error {
 	defer t.conn.Close()
+	if t.work.Entry.Counter == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := t.conn.ExecContext(ctx, "SET IDENTITY_INSERT "+t.work.Entry.TargetName+" OFF"); err != nil {
+		_ = t.conn.Raw(func(any) error { return driver.ErrBadConn })
+		return errors.Join(load.ErrUnknown, err)
+	}
+	return nil
+}
+
+func (t *chunkTx) Commit() (result error) {
+	defer func() { result = errors.Join(result, t.retire()) }()
 	if err := t.tx.Commit(); err != nil {
 		return errors.Join(load.ErrUnknown, err)
 	}
 	return nil
 }
 
-func (t *chunkTx) Rollback() error {
-	defer t.conn.Close()
+func (t *chunkTx) Rollback() (result error) {
+	defer func() { result = errors.Join(result, t.retire()) }()
 	if err := t.tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
 		return errors.Join(load.ErrUnknown, err)
 	}

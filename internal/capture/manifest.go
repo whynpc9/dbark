@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	FormatVersion     = 1
+	FormatVersion     = 2
 	LegacyEncoding    = "sqlserver_basic_v1"
 	Encoding          = "sqlserver_core_v2"
 	TransformEncoding = "sqlserver_transform_v3"
@@ -33,31 +33,42 @@ var (
 )
 
 type Freeze struct {
-	FormatVersion     int        `json:"format_version"`
-	Level             string     `json:"level"`
-	ServerFingerprint string     `json:"server_fingerprint"`
-	Database          string     `json:"database"`
-	Description       string     `json:"epoch"`
-	FrozenAt          time.Time  `json:"frozen_at"`
-	ValidUntil        *time.Time `json:"valid_until,omitempty"`
-	WritesStopped     bool       `json:"writes_stopped"`
-	Drained           bool       `json:"transactions_drained"`
-	SchemaFrozen      bool       `json:"schema_frozen"`
+	FormatVersion     int               `json:"format_version"`
+	Level             string            `json:"level"`
+	ServerFingerprint string            `json:"server_fingerprint"`
+	Database          string            `json:"database"`
+	Description       string            `json:"epoch"`
+	FrozenAt          time.Time         `json:"frozen_at"`
+	ValidUntil        *time.Time        `json:"valid_until,omitempty"`
+	WritesStopped     bool              `json:"writes_stopped"`
+	Drained           bool              `json:"transactions_drained"`
+	SchemaFrozen      bool              `json:"schema_frozen"`
+	GeneratorsFrozen  bool              `json:"generators_frozen,omitempty"`
+	SequenceUsage     map[string]string `json:"sequence_usage,omitempty"`
 }
 
 type Epoch struct {
-	Evidence       Freeze `json:"evidence"`
-	EvidenceHash   string `json:"evidence_hash"`
-	SourceIdentity string `json:"source_identity"`
-	DriverSHA256   string `json:"driver_sha256"`
+	Evidence       Freeze     `json:"evidence"`
+	EvidenceHash   string     `json:"evidence_hash"`
+	SourceIdentity string     `json:"source_identity"`
+	DriverSHA256   string     `json:"driver_sha256"`
+	Positions      []Position `json:"generator_positions,omitempty"`
 }
 
 type Manifest struct {
-	FormatVersion int     `json:"format_version"`
-	Encoding      string  `json:"encoding_version"`
-	PlanHash      string  `json:"plan_hash"`
-	Epoch         Epoch   `json:"source_epoch"`
-	Tables        []Table `json:"tables"`
+	FormatVersion int            `json:"format_version"`
+	Encoding      string         `json:"encoding_version"`
+	PlanHash      string         `json:"plan_hash"`
+	Epoch         Epoch          `json:"source_epoch"`
+	Tables        []Table        `json:"tables"`
+	Generators    []Continuation `json:"generators,omitempty"`
+}
+
+func versionFor(p plan.Plan) int {
+	if p.FormatVersion < plan.FormatVersion {
+		return 1
+	}
+	return FormatVersion
 }
 
 type Table struct {
@@ -153,8 +164,8 @@ func (m Manifest) Hash() (string, error) {
 func (m Manifest) Validate(p plan.Plan) error {
 	entries := p.Tables()
 	if !p.Executable || p.Chunking.Strategy != "integer_key_ranges" || p.Chunking.TargetRows < 1 ||
-		m.FormatVersion != FormatVersion || m.Encoding == "" || m.Encoding != EncodingFor(p.Rules) || m.PlanHash != p.PlanHash ||
-		len(m.Tables) == 0 || len(m.Tables) != len(entries) {
+		m.FormatVersion != versionFor(p) || m.Encoding == "" || m.Encoding != EncodingFor(p.Rules) || m.PlanHash != p.PlanHash ||
+		m.Tables == nil || len(m.Tables) != len(entries) || len(m.Tables) == 0 && (m.FormatVersion < FormatVersion || len(m.Generators) == 0) {
 		return artifact.ErrInvalid
 	}
 	for i, t := range m.Tables {
@@ -180,7 +191,7 @@ func (m Manifest) Validate(p plan.Plan) error {
 			return artifact.ErrInvalid
 		}
 	}
-	return nil
+	return m.validateGenerators(p)
 }
 
 // Header is authenticated as associated data. Nonces are generated and
@@ -223,7 +234,7 @@ func (m Manifest) Publish(path string, p plan.Plan, key cipher.AEAD) (Header, er
 	if err != nil {
 		return Header{}, err
 	}
-	h := Header{FormatVersion: FormatVersion, Status: "captured", CreatedAt: time.Now().UTC(), PlanHash: p.PlanHash,
+	h := Header{FormatVersion: m.FormatVersion, Status: "captured", CreatedAt: time.Now().UTC(), PlanHash: p.PlanHash,
 		CaptureHash: sum, Level: m.Epoch.Evidence.Level, SourceIdentity: m.Epoch.SourceIdentity, EvidenceHash: m.Epoch.EvidenceHash}
 	aad, err := json.Marshal(h)
 	if err != nil {
@@ -246,7 +257,7 @@ func (m Manifest) Publish(path string, p plan.Plan, key cipher.AEAD) (Header, er
 func Read(path string, p plan.Plan, expected string, key cipher.AEAD) (Manifest, error) {
 	var e envelope
 	data, err := artifact.ReadFile(path, maxFile)
-	if err != nil || artifact.Decode(data, &e) != nil || e.FormatVersion != FormatVersion || e.Status != "captured" ||
+	if err != nil || artifact.Decode(data, &e) != nil || e.FormatVersion != versionFor(p) || e.Status != "captured" ||
 		e.ReadyForCutover || e.PlanHash != p.PlanHash || expected == "" || e.CaptureHash != expected {
 		return Manifest{}, artifact.ErrInvalid
 	}

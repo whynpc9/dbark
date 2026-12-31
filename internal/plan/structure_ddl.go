@@ -19,7 +19,7 @@ type StructureStep struct {
 // A blocked draft may still preview independent tables. Omit the whole
 // dependent chain if a referenced table cannot be rendered, including cycles.
 func (c Contract) omittedTables() map[string]bool {
-	if c.FormatVersion < FormatVersion || c.Executable {
+	if c.FormatVersion < StructureVersion || c.Executable {
 		return nil
 	}
 	dependents := map[string][]string{}
@@ -86,7 +86,7 @@ func (o Entry) StructureSteps() ([]StructureStep, error) {
 	return steps, nil
 }
 
-func (l *Layout) column(c catalog.Column, typ string) (string, bool) {
+func (l *Layout) column(c catalog.Column, typ string, identity bool) (string, bool) {
 	if l == nil {
 		return typ, len(c.Features) == 0
 	}
@@ -96,9 +96,14 @@ func (l *Layout) column(c catalog.Column, typ string) (string, bool) {
 		if d.Column != c.Name {
 			continue
 		}
-		sql, err := d.Expression.SQL()
-		if err != nil {
-			return "", false
+		var sql string
+		if d.Kind == structure.Default && d.Sequence != nil {
+			sql = d.Sequence.SQL()
+		} else {
+			var err error
+			if sql, err = d.Expression.SQL(); err != nil {
+				return "", false
+			}
 		}
 		switch d.Kind {
 		case structure.Default:
@@ -119,7 +124,7 @@ func (l *Layout) column(c catalog.Column, typ string) (string, bool) {
 		}
 	}
 	for _, flag := range c.Features {
-		if flag == "computed" && c.Generated != nil || flag == "default_or_rule" && hasDefault {
+		if flag == "identity" && identity || flag == "computed" && c.Generated != nil || flag == "default_or_rule" && hasDefault {
 			continue
 		}
 		return "", false

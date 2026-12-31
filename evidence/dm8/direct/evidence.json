@@ -1,8 +1,8 @@
 {
   "format_version": 1,
-  "observed_at": "2026-12-31T17:40:22.899355836Z",
+  "observed_at": "2026-12-31T18:41:11.745830133Z",
   "environment_fingerprint": "ae760876f580dc4c1d493cb284df1e264396d9f758ea6f8fb3a0b9bba5bbd8a3",
-  "executable_sha256": "0a6aadddcfaa691f36d22c41eae35b18d4ae64fc576a893ba98b7eb9bb9440b0",
+  "executable_sha256": "744977ea1204cfdc48d5d3a6a037446cc322670283fd37ca4a033f5060185c14",
   "observations": {
     "authentication": "password login succeeded",
     "auto_commit": "claim, writes and receipt shared session and transaction stamps; rollback removed both",
@@ -29,7 +29,7 @@
     "empty_string": "independent native SQL formatting, byte and NULL checks matched all golden values",
     "exact_decimal": "independent native SQL formatting, byte and NULL checks matched all golden values",
     "golden_write": "independent native SQL formatting, byte and NULL checks matched all golden values",
-    "identity_explicit_insert": "not tested",
+    "identity_explicit_insert": "pinned explicit insert preserved negative, zero and positive IDs, peer and reset session refused explicit IDs, first generated ID matched the seed",
     "integer_structure": "all-null duplicates accepted, partial-null duplicate rejected, CHECK and virtual writes enforced, default and generation read back, old orphan rejected, FK actions verified by DML and catalog",
     "lob_read_mode": "native lengths and every byte of both committed values matched",
     "lob_streaming": "not tested",
@@ -52,7 +52,7 @@
     "query_timeout": "worker interrupted and transaction absent from V$TRX while the blocking lock was still held",
     "redistribution_license": "no redistribution decision",
     "reliable_chunk_recovery": "unique serialization and reconciliation confirmed for prepared inserts",
-    "sequence_reseed": "not tested",
+    "sequence_reseed": "CURRENT VALUE and LAST_NUMBER agreed across sessions, explicit NULL did not allocate, isolated default consumed one value and advanced the catalog",
     "session_reconnect": "fresh connection matched mode, schema, character set, time zone and autocommit",
     "strong_read_route": "independent read saw no in-flight writes and matched committed rows and receipt",
     "temporary_files": "not tested",

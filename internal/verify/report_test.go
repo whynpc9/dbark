@@ -23,6 +23,7 @@ func TestReportVersionAndLossDisclosure(t *testing.T) {
 		{"previous with changes", Report{FormatVersion: 1, Conclusion: "passed", LossReport: []Loss{}}, false, false},
 		{"previous with disclosure", Report{FormatVersion: 2, Conclusion: "passed", LossReport: []Loss{}}, true, true},
 		{"previous with scope", Report{FormatVersion: 3, Conclusion: "passed", LossReport: []Loss{}}, true, true},
+		{"previous with structure", Report{FormatVersion: 4, Conclusion: "passed", LossReport: []Loss{}}, true, true},
 		{"new without conclusion", Report{FormatVersion: FormatVersion, LossReport: []Loss{}}, false, false},
 		{"new without loss report", Report{FormatVersion: FormatVersion, Conclusion: "passed"}, false, false},
 		{"new", Report{FormatVersion: FormatVersion, Conclusion: "incomplete", LossReport: []Loss{}}, true, true},
@@ -32,6 +33,9 @@ func TestReportVersionAndLossDisclosure(t *testing.T) {
 			report := newReport(load.Run{}, plan.Plan{}, capture.Manifest{})
 			report.FormatVersion, report.Conclusion, report.LossReport = tc.r.FormatVersion, tc.r.Conclusion, tc.r.LossReport
 			if tc.r.FormatVersion < FormatVersion {
+				report.Generators = nil
+			}
+			if tc.r.FormatVersion < 4 {
 				report.StructureChanges = nil
 			}
 			if tc.r.FormatVersion < 3 {
@@ -53,7 +57,8 @@ func TestReportVersionAndLossDisclosure(t *testing.T) {
 				r.compatibleWith(plan.Plan{Contract: plan.Contract{FormatVersion: 1, Rules: plan.LegacyRules}}) != tc.core ||
 				r.compatibleWith(plan.Plan{Contract: plan.Contract{FormatVersion: 3, Rules: plan.TransformRules}}) != tc.transformed ||
 				r.compatibleWith(plan.Plan{Contract: plan.Contract{FormatVersion: 4, Rules: plan.Rules}}) != (tc.core && r.FormatVersion >= 3) ||
-				r.compatibleWith(plan.Plan{Contract: plan.Contract{FormatVersion: 5, Rules: plan.Rules}}) != (tc.core && r.FormatVersion == FormatVersion) {
+				r.compatibleWith(plan.Plan{Contract: plan.Contract{FormatVersion: 5, Rules: plan.Rules}}) != (tc.core && r.FormatVersion >= 4) ||
+				r.compatibleWith(plan.Plan{Contract: plan.Contract{FormatVersion: 6, Rules: plan.Rules}}) != (tc.core && r.FormatVersion == FormatVersion) {
 				t.Fatal("incorrect report compatibility")
 			}
 		})

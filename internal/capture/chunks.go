@@ -85,12 +85,23 @@ func (b *partition) visit(key int64, row decoded) error {
 }
 
 func (r *Reader) Capture(ctx context.Context) (Manifest, error) {
-	m := Manifest{FormatVersion: FormatVersion, Encoding: EncodingFor(r.Plan.Rules), PlanHash: r.Plan.PlanHash, Epoch: r.Epoch}
+	m := Manifest{FormatVersion: versionFor(r.Plan), Encoding: EncodingFor(r.Plan.Rules), PlanHash: r.Plan.PlanHash, Epoch: r.Epoch}
+	gens, tables := r.Plan.Generators(), r.Plan.Tables()
+	m.Tables = make([]Table, 0, len(tables))
+	columns := m.bindGenerators(gens, tables)
 	budget := maxFile / 256
-	for _, o := range r.Plan.Tables() {
+	for _, o := range tables {
 		b := partition{table: Table{ID: o.StableID}, target: int64(r.Plan.Chunking.TargetRows), digest: newDigest(o.StableID), budget: &budget}
 		b.table.Preflight = domains(o)
-		if err := r.scan(ctx, o, Chunk{}, b.table.Preflight, b.visit); err != nil {
+		bound := columns[o.StableID]
+		if err := r.scan(ctx, o, Chunk{}, b.table.Preflight, func(key int64, row decoded) error {
+			for _, c := range bound {
+				if err := m.Generators[c.index].observe(row.projected[c.field]); err != nil {
+					return err
+				}
+			}
+			return b.visit(key, row)
+		}); err != nil {
 			return Manifest{}, err
 		}
 		// Empty tables also produce one (-inf,+inf) read and a receipt.
@@ -98,6 +109,16 @@ func (r *Reader) Capture(ctx context.Context) (Manifest, error) {
 			return Manifest{}, err
 		}
 		m.Tables = append(m.Tables, b.table)
+	}
+	for i, o := range gens {
+		next, ok := continuation(*o.Counter, m.Epoch.Positions[i], m.Generators[i].Maximum)
+		if !ok {
+			return Manifest{}, &PreflightError{o.StableID, o.Counter.Column, "generator_range", ErrValue}
+		}
+		m.Generators[i].Next = next
+	}
+	if err := r.CheckGenerators(ctx); err != nil {
+		return Manifest{}, err
 	}
 	if err := r.CheckFreeze(); err != nil {
 		return Manifest{}, err

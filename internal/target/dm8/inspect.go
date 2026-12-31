@@ -111,7 +111,11 @@ func (m *migration) inspectTable(ctx context.Context, entry plan.Entry) (verify.
 			if virtual == "YES" {
 				d.Kind = structure.Generated
 			}
-			d.Parse(def.String)
+			if seq := sequenceDefault(entry, col.Name); d.Kind == structure.Default && seq != nil && def.String == seq.SQL() {
+				d.Sequence = seq
+			} else {
+				d.Parse(def.String)
+			}
 			if virtual != "YES" && virtual != "NO" {
 				d.Rejected = "unknown_generation"
 			}

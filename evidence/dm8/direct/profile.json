@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "profile_id": "1aa107fa5887e1f43ff1ab419418f9148e2e7439608dc2ab47cb210470aa1e4d",
+  "profile_id": "bb3f9838807ad6961c62dc9283d01bbf1b344e034d86d15e1e7a35351e7e01c7",
   "environment": {
     "adapter": "dm8",
     "role": "target",
@@ -35,7 +35,7 @@
   },
   "environment_fingerprint": "ae760876f580dc4c1d493cb284df1e264396d9f758ea6f8fb3a0b9bba5bbd8a3",
   "evidence_file": "evidence.json",
-  "evidence_sha256": "7a16a4eca3c841e2439f28ad0d1ceb8e0911b58f6d67b328236cb2e1dc436711",
+  "evidence_sha256": "f739c52da2df4acb3cddfbbefcc3b88a63caa73d595ca224f81f969e25d22169",
   "capabilities": {
     "authentication": {
       "state": "supported",
@@ -163,9 +163,9 @@
       "limitation": "DECIMAL(38,8) via text, UTF-8, six fractional digits, +05:45, UUID network bytes"
     },
     "identity_explicit_insert": {
-      "state": "unverified",
-      "provenance": "documented",
-      "limitation": "outside this probe"
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "native signed integer identity with increment 1 and a sealed seed"
     },
     "integer_structure": {
       "state": "supported",
@@ -268,7 +268,7 @@
       "state": "supported",
       "provenance": "tested",
       "limitation": "process high-water mark before publication, not a memory bound",
-      "verified_bytes": 95055872
+      "verified_bytes": 94822400
     },
     "query_timeout": {
       "state": "supported",
@@ -286,9 +286,9 @@
       "limitation": "isolated standalone instance and verified row shape only"
     },
     "sequence_reseed": {
-      "state": "unverified",
-      "provenance": "documented",
-      "limitation": "outside this probe"
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "ascending increment 1, NOCYCLE NOCACHE, dedicated sequence"
     },
     "session_reconnect": {
       "state": "supported",

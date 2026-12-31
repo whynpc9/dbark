@@ -20,6 +20,11 @@ func InspectSQLServer(ctx context.Context, db *sql.DB, schemas []string, expecte
 	return inspectSQLServer(ctx, db, schemas, &Discovery{Expected: slices.Clone(expected)}, FormatVersion)
 }
 
+// InspectStructureSQLServer reproduces inventory v3 for an approved v5 plan.
+func InspectStructureSQLServer(ctx context.Context, db *sql.DB, schemas []string, expected []Key) (Inventory, error) {
+	return inspectSQLServer(ctx, db, schemas, &Discovery{Expected: slices.Clone(expected)}, StructureVersion)
+}
+
 // InspectScopeSQLServer reproduces the inventory approved by v4 plans.
 func InspectScopeSQLServer(ctx context.Context, db *sql.DB, schemas []string, expected []Key) (Inventory, error) {
 	return inspectSQLServer(ctx, db, schemas, &Discovery{Expected: slices.Clone(expected)}, ScopeVersion)
@@ -192,10 +197,13 @@ func (s *Snapshot) readSQLServer(ctx context.Context, conn *sql.Conn, version in
 	if discovery == nil {
 		return nil
 	}
-	if err := s.details(ctx, conn, byID, inScope); err != nil || version < FormatVersion {
+	if err := s.details(ctx, conn, byID, inScope); err != nil || version < StructureVersion {
 		return err
 	}
-	return s.structures(ctx, conn, inScope)
+	if err := s.structures(ctx, conn, inScope, version); err != nil || version < FormatVersion {
+		return err
+	}
+	return s.generators(ctx, conn, byID, inScope)
 }
 
 func (s *Snapshot) gap(scope, reason string) {
