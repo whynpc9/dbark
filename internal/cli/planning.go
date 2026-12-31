@@ -1,0 +1,127 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"time"
+
+	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/catalog"
+	"github.com/whynpc9/dbark/internal/config"
+	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/profile"
+	"github.com/whynpc9/dbark/internal/source"
+)
+
+func planning(args []string, stdout, stderr io.Writer) int {
+	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	path := f.String("config", "", "migration YAML")
+	out := f.String("out", "", "new file or directory")
+	var input string
+	if args[0] == "plan" {
+		f.StringVar(&input, "inventory", "", "source inventory")
+	}
+	if f.Parse(args[1:]) != nil || f.NArg() != 0 || *path == "" || *out == "" || (args[0] == "plan" && input == "") {
+		fmt.Fprintln(stderr, "usage: dbark inspect --config FILE --out FILE | plan --config FILE --inventory FILE --out DIR")
+		return Usage
+	}
+	c, err := config.Load(*path)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return Usage
+	}
+	if c.Source.Kind != source.SQLServer || c.Target.Kind != "dm8" {
+		fmt.Fprintln(stderr, "this route requires SQL Server and DM8")
+		return Blocked
+	}
+	if args[0] == "inspect" {
+		return inspect(c, *out, stdout, stderr)
+	}
+	fmt.Fprintln(stderr, "verifying inventory and offline target evidence")
+	inv, err := catalog.Read(input)
+	if err != nil {
+		fmt.Fprintln(stderr, "cannot verify inventory")
+		return Unsafe
+	}
+	r, err := profile.Read(c.Target.ProfileFile)
+	if err != nil {
+		fmt.Fprintln(stderr, "cannot verify target profile or evidence")
+		return Unsafe
+	}
+	p, err := plan.Build(inv, c, r)
+	if err != nil {
+		fmt.Fprintln(stderr, "inventory does not match configuration")
+		return Unsafe
+	}
+	if p.Publish(*out) != nil {
+		fmt.Fprintln(stderr, "cannot publish to a new plan directory")
+		return Unsafe
+	}
+	result := struct {
+		Result
+		PlanHash   string `json:"plan_hash"`
+		Executable bool   `json:"executable"`
+	}{Result{Status: p.Status}, p.PlanHash, p.Executable}
+	if json.NewEncoder(stdout).Encode(result) != nil {
+		return Unsafe
+	}
+	if !p.Executable {
+		return Blocked
+	}
+	return OK
+}
+
+func inspect(c config.Config, out string, stdout, stderr io.Writer) int {
+	dsn, err := c.Source.Resolve()
+	if err != nil {
+		fmt.Fprintln(stderr, "cannot resolve source credential")
+		return Usage
+	}
+	db, err := source.Open(c.Source.Kind, dsn, c.Source.CAFile)
+	if err != nil {
+		fmt.Fprintln(stderr, "invalid source URL or trust root")
+		return Usage
+	}
+	defer db.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	fmt.Fprintln(stderr, "reading SQL Server catalog and effective permissions")
+	inv, err := catalog.InspectSQLServer(ctx, db, c.Source.Schemas)
+	if ctx.Err() == context.Canceled {
+		return Interrupted
+	}
+	if err != nil {
+		if source.IsCertificateError(c.Source.Kind, err) {
+			fmt.Fprintln(stderr, "source TLS verification failed")
+			return Unsafe
+		}
+		fmt.Fprintln(stderr, "cannot read SQL Server catalog (requires SQL Server 2022 or later)")
+		return Blocked
+	}
+	data, err := json.MarshalIndent(inv, "", "  ")
+	if err != nil || len(data) >= catalog.MaxBytes || artifact.WriteNew(out, append(data, '\n')) != nil {
+		fmt.Fprintln(stderr, "cannot publish to a new inventory file")
+		return Unsafe
+	}
+	result := struct {
+		Result
+		InventoryHash string `json:"inventory_hash"`
+		Complete      bool   `json:"inventory_complete"`
+		Objects       int    `json:"object_count"`
+	}{Result{Status: inv.Status}, inv.InventoryHash, inv.Complete, len(inv.Objects)}
+	if json.NewEncoder(stdout).Encode(result) != nil {
+		return Unsafe
+	}
+	if !inv.Complete {
+		return Blocked
+	}
+	return OK
+}

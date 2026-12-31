@@ -1,0 +1,188 @@
+// Package catalog describes source metadata. No connection, row, key
+// boundary or SQL expression belongs in an inventory.
+package catalog
+
+import (
+	"cmp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/whynpc9/dbark/internal/artifact"
+)
+
+const FormatVersion = 1
+const MaxBytes = 64 << 20
+
+type Source struct {
+	Kind              string   `json:"kind"`
+	ServerFingerprint string   `json:"server_fingerprint"`
+	Database          string   `json:"database"`
+	ProductVersion    string   `json:"product_version"`
+	Schemas           []string `json:"schemas"`
+}
+
+type Column struct {
+	Ordinal   int      `json:"ordinal"`
+	Name      string   `json:"name"`
+	Type      string   `json:"type"`
+	MaxBytes  int      `json:"max_bytes"`
+	Precision int      `json:"precision"`
+	Scale     int      `json:"scale"`
+	Nullable  bool     `json:"nullable"`
+	Collation string   `json:"collation,omitempty"`
+	Features  []string `json:"features,omitempty"`
+}
+
+type Structure struct {
+	Columns    []Column `json:"columns,omitempty"`
+	PrimaryKey []string `json:"primary_key,omitempty"`
+	Features   []string `json:"features,omitempty"`
+}
+
+type Object struct {
+	StableID      string `json:"stable_id"`
+	Schema        string `json:"schema"`
+	Name          string `json:"name"`
+	Parent        string `json:"parent,omitempty"`
+	QualifiedName string `json:"qualified_name"`
+	Kind          string `json:"kind"`
+	Fingerprint   string `json:"structure_fingerprint"`
+	Structure
+}
+
+type Gap struct {
+	Scope  string `json:"scope"`
+	Reason string `json:"reason"`
+}
+
+type Snapshot struct {
+	Source   Source   `json:"source"`
+	Complete bool     `json:"inventory_complete"`
+	Gaps     []Gap    `json:"permission_gaps"`
+	Objects  []Object `json:"objects"`
+}
+
+type Inventory struct {
+	FormatVersion   int       `json:"format_version"`
+	Status          string    `json:"status"`
+	ReadyForCutover bool      `json:"ready_for_cutover"`
+	CreatedAt       time.Time `json:"created_at"`
+	DisplayOrder    []string  `json:"display_order,omitempty"`
+	InventoryHash   string    `json:"inventory_hash"`
+	Snapshot
+}
+
+func QuoteSQLServer(name string) string {
+	return "[" + strings.ReplaceAll(name, "]", "]]") + "]"
+}
+
+func (o Object) Qualified() string {
+	q := QuoteSQLServer(o.Schema) + "."
+	if o.Kind == "index" {
+		q += QuoteSQLServer(o.Parent) + "."
+	}
+	return q + QuoteSQLServer(o.Name)
+}
+
+func (o *Object) identify(s Source, verify bool) error {
+	if o.Name == "" || o.Schema == "" || o.Kind == "" ||
+		(len(s.Schemas) > 0 && !slices.Contains(s.Schemas, o.Schema)) {
+		return artifact.ErrInvalid
+	}
+	id, err := artifact.Hash([]string{s.Kind, s.ServerFingerprint, s.Database, o.Schema, o.Kind, o.Parent, o.Name})
+	if err != nil {
+		return err
+	}
+	slices.Sort(o.Features)
+	slices.SortFunc(o.Columns, func(a, b Column) int { return cmp.Compare(a.Ordinal, b.Ordinal) })
+	names := make(map[string]bool)
+	for i, c := range o.Columns {
+		if c.Ordinal < 1 || (i > 0 && o.Columns[i-1].Ordinal == c.Ordinal) ||
+			names[c.Name] || c.Name == "" || c.Type == "" {
+			return artifact.ErrInvalid
+		}
+		names[c.Name] = true
+		slices.Sort(c.Features)
+	}
+	for _, key := range o.PrimaryKey {
+		if !names[key] {
+			return artifact.ErrInvalid
+		}
+		delete(names, key)
+	}
+	fingerprint, err := artifact.Hash(o.Structure)
+	if err != nil {
+		return err
+	}
+	if verify && (o.QualifiedName != o.Qualified() || o.StableID != id || o.Fingerprint != fingerprint) {
+		return artifact.ErrInvalid
+	}
+	o.QualifiedName, o.StableID, o.Fingerprint = o.Qualified(), id, fingerprint
+	return nil
+}
+
+// Seal takes ownership of the snapshot. Primary key order is semantic. Column
+// order follows the catalog ordinal, independent of the order of delivery.
+func Seal(s Snapshot) (Inventory, error) {
+	i := Inventory{FormatVersion: FormatVersion, CreatedAt: time.Now().UTC(), Snapshot: s}
+	i.Complete, i.Status = len(i.Gaps) == 0, "inspected"
+	if !i.Complete {
+		i.Status = "incomplete"
+	}
+	if err := i.normalize(false); err != nil {
+		return Inventory{}, err
+	}
+	return i, nil
+}
+
+func (i *Inventory) normalize(verify bool) error {
+	if i.Source.Kind != "sqlserver" || i.Source.Database == "" || i.Source.ServerFingerprint == "" ||
+		i.Source.ProductVersion == "" {
+		return artifact.ErrInvalid
+	}
+	if i.Source.Schemas == nil {
+		i.Source.Schemas = []string{}
+	}
+	if i.Gaps == nil {
+		i.Gaps = []Gap{}
+	}
+	if i.Objects == nil {
+		i.Objects = []Object{}
+	}
+	slices.Sort(i.Source.Schemas)
+	slices.SortFunc(i.Gaps, func(a, b Gap) int {
+		return cmp.Or(strings.Compare(a.Scope, b.Scope), strings.Compare(a.Reason, b.Reason))
+	})
+	for n := range i.Objects {
+		if err := i.Objects[n].identify(i.Source, verify); err != nil {
+			return err
+		}
+	}
+	slices.SortFunc(i.Objects, func(a, b Object) int { return strings.Compare(a.StableID, b.StableID) })
+	for n := 1; n < len(i.Objects); n++ {
+		if i.Objects[n].StableID == i.Objects[n-1].StableID {
+			return artifact.ErrInvalid
+		}
+	}
+	hash, err := artifact.Hash(i.Snapshot)
+	if err != nil {
+		return err
+	}
+	if verify && hash != i.InventoryHash {
+		return artifact.ErrInvalid
+	}
+	i.InventoryHash = hash
+	return nil
+}
+
+func Read(path string) (Inventory, error) {
+	data, err := artifact.ReadFile(path, MaxBytes)
+	var i Inventory
+	if err != nil || artifact.Decode(data, &i) != nil || i.FormatVersion != FormatVersion || i.ReadyForCutover ||
+		i.Complete != (len(i.Gaps) == 0) || (i.Complete && i.Status != "inspected") ||
+		(!i.Complete && i.Status != "incomplete") || i.normalize(true) != nil {
+		return Inventory{}, artifact.ErrInvalid
+	}
+	return i, nil
+}

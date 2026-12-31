@@ -18,7 +18,7 @@ type Result struct {
 
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: dbark version [--verbose] | check-config --config FILE [--out FILE]")
+		fmt.Fprintln(stderr, "usage: dbark version [--verbose] | check-config --config FILE [--out FILE] | inspect | plan")
 		return Usage
 	}
 
@@ -29,6 +29,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	flags.StringVar(&out, "out", "", "write JSON to a new file")
 	var result any
 	switch args[0] {
+	case "inspect", "plan":
+		return planning(args, stdout, stderr)
 	case "version":
 		verbose := flags.Bool("verbose", false, "include build and protocol information")
 		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {

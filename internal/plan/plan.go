@@ -1,0 +1,261 @@
+// Package plan turns an inventory and a verified target profile into an
+// offline approval contract. It has no database handles or credential fields.
+package plan
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/catalog"
+	"github.com/whynpc9/dbark/internal/config"
+	"github.com/whynpc9/dbark/internal/profile"
+)
+
+const FormatVersion = 1
+const rules = "sqlserver_dm8_basic_v1"
+
+type Decision string
+
+const (
+	Auto             Decision = "auto"
+	OverrideRequired Decision = "override_required"
+	Excluded         Decision = "excluded"
+	Blocked          Decision = "blocked"
+	Unverified       Decision = "unverified"
+)
+
+type Target struct {
+	Kind                   string   `json:"kind"`
+	Namespace              string   `json:"namespace"`
+	ProfileID              string   `json:"profile_id"`
+	EnvironmentFingerprint string   `json:"environment_fingerprint"`
+	Required               []string `json:"required_capabilities"`
+	Missing                []string `json:"unverified,omitempty"`
+	Unsupported            []string `json:"unsupported,omitempty"`
+}
+
+type Entry struct {
+	catalog.Object
+	TargetName string   `json:"target_name,omitempty"`
+	Decision   Decision `json:"decision"`
+	Reasons    []string `json:"reasons,omitempty"`
+}
+
+type Chunking struct {
+	Strategy   string `json:"strategy"`
+	TargetRows int    `json:"target_rows"`
+}
+
+// Contract is the complete semantic hash input. The linear DAG and primary
+// keys are ordered. Object discovery order has no meaning.
+type Contract struct {
+	FormatVersion     int                 `json:"format_version"`
+	Rules             string              `json:"rules"`
+	Executable        bool                `json:"executable"`
+	Blockers          []string            `json:"blockers,omitempty"`
+	InventoryHash     string              `json:"inventory_hash"`
+	Source            catalog.Source      `json:"source"`
+	InventoryComplete bool                `json:"inventory_complete"`
+	Gaps              []catalog.Gap       `json:"permission_gaps"`
+	Target            Target              `json:"target"`
+	Policy            config.Policy       `json:"policy"`
+	Verification      config.Verification `json:"verification"`
+	Chunking          Chunking            `json:"chunking"`
+	DAG               []string            `json:"dag"`
+	Preconditions     []string            `json:"preconditions"`
+	Objects           []Entry             `json:"objects"`
+	DDLSHA256         string              `json:"ddl_sha256"`
+}
+
+type Plan struct {
+	Status          string    `json:"status"`
+	ReadyForCutover bool      `json:"ready_for_cutover"`
+	CreatedAt       time.Time `json:"created_at"`
+	DisplayOrder    []string  `json:"display_order,omitempty"`
+	PlanHash        string    `json:"plan_hash"`
+	Contract
+}
+
+func Build(inv catalog.Inventory, c config.Config, r profile.Report) (Plan, error) {
+	schemas := slices.Clone(c.Source.Schemas)
+	slices.Sort(schemas)
+	if c.Source.Kind != "sqlserver" || c.Target.Kind != "dm8" || c.Source.Kind != inv.Source.Kind ||
+		!slices.Equal(inv.Source.Schemas, schemas) {
+		return Plan{}, artifact.ErrInvalid
+	}
+	target := dm8Target(c.Target.Namespace, r)
+	p := Plan{Status: "planned", CreatedAt: time.Now().UTC(), Contract: Contract{
+		FormatVersion: FormatVersion, Rules: rules, Executable: len(inv.Objects) > 0,
+		InventoryHash: inv.InventoryHash, Source: inv.Source, InventoryComplete: inv.Complete, Gaps: inv.Gaps,
+		Target: target, Policy: c.Policy, Verification: c.Verification, Chunking: Chunking{"integer_key_ranges", c.Limits.ChunkTargetRows},
+		DAG: []string{"approve", "capture", "namespace_guard", "control_tables", "create_tables", "load", "verify"},
+		Preconditions: []string{"recheck_source_identity_and_schema", "freeze_source", "empty_target_namespace",
+			"recheck_target_profile", "exact_value_and_row_sizes", "fixed_character_width_matches"},
+		Objects: make([]Entry, 0, len(inv.Objects)),
+	}}
+	if len(inv.Objects) == 0 {
+		p.Blockers = []string{"empty_scope"}
+	}
+	byName := map[string]int{}
+	from := map[string]bool{}
+	for _, o := range inv.Objects {
+		if o.Kind == "table" {
+			byName[o.Name]++
+			from[o.Schema] = true
+		}
+	}
+	for _, o := range inv.Objects {
+		entry := Entry{Object: o, Decision: Auto}
+		if o.Kind == "table" {
+			entry.TargetName = quote(target.Namespace) + "." + quote(o.Name)
+		}
+		ddl, reasons := tableDDL(target.Namespace, o)
+		caps := r.Profile.Capabilities
+		if n := caps["max_bind_parameters"].VerifiedCount; n > 0 && int64(len(o.Columns)) > n {
+			reasons = append(reasons, "bind_limit")
+		}
+		if n := caps["max_statement_bytes"].VerifiedBytes; n > 0 && int64(len(ddl)) > n {
+			reasons = append(reasons, "statement_limit")
+		}
+		if o.Kind == "table" && byName[o.Name] > 1 {
+			reasons = append(reasons, "name_collision")
+		}
+		if len(target.Unsupported) > 0 {
+			reasons = append(reasons, "unsupported_capability")
+		}
+		switch {
+		case len(reasons) > 0:
+			entry.Decision, entry.Reasons = Blocked, reasons
+		case len(from) > 1:
+			entry.Decision, entry.Reasons = OverrideRequired, []string{"schema_mapping_required"}
+		case !inv.Complete || len(target.Missing) > 0:
+			entry.Decision = Unverified
+			if !inv.Complete {
+				entry.Reasons = append(entry.Reasons, "incomplete_inventory")
+			}
+			if len(target.Missing) > 0 {
+				entry.Reasons = append(entry.Reasons, "target_evidence_required")
+			}
+		}
+		if entry.Decision != Auto {
+			p.Executable = false
+		}
+		p.Objects = append(p.Objects, entry)
+	}
+	if !p.Executable {
+		p.Status = "blocked"
+	}
+	ddl, err := p.DDL()
+	if err != nil {
+		return Plan{}, err
+	}
+	p.DDLSHA256 = artifact.SHA256(ddl)
+	p.PlanHash, err = p.Hash()
+	return p, err
+}
+
+func (c Contract) ordered() []Entry {
+	entries := slices.Clone(c.Objects)
+	slices.SortFunc(entries, func(a, b Entry) int { return strings.Compare(a.StableID, b.StableID) })
+	return entries
+}
+
+func (c Contract) Hash() (string, error) {
+	c.Objects = c.ordered()
+	for i, o := range c.Objects {
+		if o.StableID == "" || (i > 0 && o.StableID == c.Objects[i-1].StableID) {
+			return "", artifact.ErrInvalid
+		}
+	}
+	return artifact.Hash(c)
+}
+
+// DDL is derived only from typed catalog fields. Blocked objects never
+// generate partial CREATE statements. Unverified DDL is for review only.
+func (c Contract) DDL() ([]byte, error) {
+	var ddl strings.Builder
+	for _, o := range c.ordered() {
+		switch o.Decision {
+		case Blocked, OverrideRequired:
+			continue
+		case Auto, Unverified:
+			if o.TargetName != quote(c.Target.Namespace)+"."+quote(o.Name) {
+				return nil, artifact.ErrInvalid
+			}
+			sql, reasons := tableDDL(c.Target.Namespace, o.Object)
+			if len(reasons) > 0 {
+				return nil, artifact.ErrInvalid
+			}
+			ddl.WriteString(sql)
+		default:
+			return nil, artifact.ErrInvalid // No exclusion approvals in v1.
+		}
+	}
+	return []byte(ddl.String()), nil
+}
+
+func (p Plan) verify(expected string, ddl []byte) error {
+	hash, err := p.Hash()
+	if err != nil || hash != expected || hash != p.PlanHash || p.FormatVersion != FormatVersion || p.Rules != rules ||
+		p.ReadyForCutover || (p.Executable && p.Status != "planned") || (!p.Executable && p.Status != "blocked") ||
+		p.DDLSHA256 != artifact.SHA256(ddl) {
+		return artifact.ErrInvalid
+	}
+	if p.Executable {
+		if len(p.Blockers) > 0 || !p.InventoryComplete || len(p.Gaps) != 0 || len(p.Objects) == 0 ||
+			p.Target.ProfileID == "" || len(p.Target.Missing) > 0 || len(p.Target.Unsupported) > 0 {
+			return artifact.ErrInvalid
+		}
+		for _, o := range p.Objects {
+			if o.Decision != Auto || len(o.Reasons) > 0 {
+				return artifact.ErrInvalid
+			}
+		}
+	}
+	return nil
+}
+
+// Publish creates the completion marker last and never reuses a directory.
+func (p Plan) Publish(dir string) error {
+	ddl, err := p.DDL()
+	if err != nil || p.verify(p.PlanHash, ddl) != nil {
+		return artifact.ErrInvalid
+	}
+	data, err := json.MarshalIndent(p, "", "  ")
+	if err != nil || len(data) >= catalog.MaxBytes || len(ddl) > catalog.MaxBytes {
+		return artifact.ErrInvalid
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		return err
+	}
+	if err := artifact.WriteNew(filepath.Join(dir, "ddl.sql"), ddl); err != nil {
+		return err
+	}
+	return artifact.WriteNew(filepath.Join(dir, "plan.json"), append(data, '\n'))
+}
+
+// Read checks the reviewer's expected digest and the sibling SQL.
+// The caller must still check Executable and enforce every precondition.
+func Read(path, expected string) (Plan, error) {
+	data, err := artifact.ReadFile(path, catalog.MaxBytes)
+	var p Plan
+	if err != nil || artifact.Decode(data, &p) != nil {
+		return Plan{}, artifact.ErrInvalid
+	}
+	ddl, err := artifact.ReadFile(filepath.Join(filepath.Dir(path), "ddl.sql"), catalog.MaxBytes)
+	if err != nil || p.verify(expected, ddl) != nil {
+		return Plan{}, artifact.ErrInvalid
+	}
+	rendered, err := p.DDL()
+	if err != nil || !bytes.Equal(ddl, rendered) {
+		return Plan{}, artifact.ErrInvalid
+	}
+	p.Objects = p.ordered()
+	return p, nil
+}
