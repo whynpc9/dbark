@@ -40,11 +40,15 @@ func (m *migration) initialSteps(p plan.Plan, sealed capture.Manifest) ([]initia
 		}
 	}
 	for _, o := range p.Tables() {
-		ddl, err := sealed.CreateTable(p, o)
+		physical := o
+		if o.Direct != nil {
+			physical = m.stage(o, 1)
+		}
+		ddl, err := sealed.CreateTable(p, physical)
 		if err != nil {
 			return nil, err
 		}
-		if err := add(o, "TABLE", o.PhysicalName(), o.StableID, ddl); err != nil {
+		if err := add(o, "TABLE", physical.PhysicalName(), o.StableID, ddl); err != nil {
 			return nil, err
 		}
 		members, err := o.StructureSteps()
@@ -270,7 +274,7 @@ func initialEntry(o plan.Entry, installed map[string]string) plan.Entry {
 	if o.Layout != nil {
 		layout := *o.Layout
 		layout.Items = slices.DeleteFunc(slices.Clone(layout.Items), func(it plan.Item) bool {
-			return it.Rule.Kind == structure.Foreign || it.Rule.Kind == structure.Index && installed[it.ID] == ""
+			return deferredMember(o, it.Rule.Kind) || it.Rule.Kind == structure.Index && installed[it.ID] == ""
 		})
 		for i, it := range layout.Items {
 			if it.Rule.Kind == structure.Index {
@@ -397,14 +401,24 @@ func (m *migration) startLoading(ctx context.Context, steps []initialStep) error
 				return err
 			}
 		case "TABLE":
+			state := "LOADING"
+			if o.Direct != nil {
+				state = "READY"
+			}
 			if err := exactlyOne(tx.ExecContext(ctx, `INSERT INTO TABLE_GENERATIONS
-				(RUN_ID,TABLE_ID,GENERATION_NO,PHYSICAL_ID,SHAPE_HASH,LOAD_STATE) VALUES (?,?,1,?,?,'LOADING')`,
-				run, s.id, s.physical, o.Fingerprint)); err != nil {
+				(RUN_ID,TABLE_ID,GENERATION_NO,PHYSICAL_ID,SHAPE_HASH,LOAD_STATE) VALUES (?,?,1,?,?,?)`,
+				run, s.id, s.physical, o.Fingerprint, state)); err != nil {
 				return err
 			}
 			pending := func(id, hash string) error {
 				return exactlyOne(tx.ExecContext(ctx, `INSERT INTO DDL_STEPS (RUN_ID,STEP_ID,EXPECTED_HASH,STEP_STATE,PHYSICAL_ID)
 					VALUES (?,?,?,'PENDING',?)`, run, id, hash, s.physical))
+			}
+			if o.Direct != nil {
+				pub := m.publication(o, load.Generation{TableID: s.id, Number: 1, PhysicalID: s.physical})
+				if err := pending(pub.id, pub.hash); err != nil {
+					return err
+				}
 			}
 			if o.Counter != nil {
 				if err := pending(o.GeneratorStep(), m.generatorHash(o, s.physical)); err != nil {

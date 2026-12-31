@@ -14,7 +14,7 @@ import (
 	"github.com/whynpc9/dbark/internal/plan"
 )
 
-const RecoveryVersion = 2
+const RecoveryVersion = 3
 
 // A preparation binding authorizes only the initial DDL of this run. The
 // immutable recovery binding seals physical IDs before the first claim.
@@ -26,6 +26,7 @@ type Binding struct {
 	IdentityHash string       `json:"identity_hash"`
 	ControlHash  string       `json:"control_hash"`
 	Tables       []Generation `json:"tables"`
+	Retired      []Generation `json:"retired_generations,omitempty"`
 	Preparing    bool         `json:"preparing,omitempty"`
 	Hash         string       `json:"binding_hash,omitempty"`
 }
@@ -61,22 +62,34 @@ func digest(s string) bool {
 
 func (b Binding) valid() bool {
 	id, err := artifact.Hash(b.Identity)
-	if err != nil || id != b.IdentityHash || b.FormatVersion != RecoveryVersion && (b.FormatVersion != 1 || b.Preparing) || b.RunVersion != FormatVersion ||
+	if err != nil || id != b.IdentityHash || b.FormatVersion < 1 || b.FormatVersion > RecoveryVersion || b.FormatVersion == 1 && b.Preparing || b.RunVersion != FormatVersion ||
 		b.RunID == "" || b.Encoding == "" || b.Encoding != capture.EncodingFor(b.Rules) || b.Strategy != "prepared_row" ||
 		b.Tables == nil || b.Preparing && (b.ControlHash != "" || len(b.Tables) != 0) || !b.Preparing && !digest(b.ControlHash) {
 		return false
 	}
-	for _, g := range b.Tables {
-		if !digest(g.TableID) || g.Number != 1 || g.PhysicalID <= 0 {
-			return false
-		}
+	if !b.validGenerations() {
+		return false
 	}
 	sum, err := b.hash()
 	return err == nil && sum == b.Hash
 }
 
 func ReadBinding(dir string) (Binding, error) {
-	return readBinding(dir, "recovery.json", false)
+	base, err := readBinding(dir, "recovery.json", false)
+	if err != nil || len(base.Retired) != 0 {
+		return Binding{}, artifact.ErrInvalid
+	}
+	if base.FormatVersion < RecoveryVersion {
+		return base, nil
+	}
+	if _, err := os.Lstat(filepath.Join(dir, generationFile)); errors.Is(err, os.ErrNotExist) {
+		return base, nil
+	}
+	current, err := readBinding(dir, generationFile, false)
+	if err != nil || len(current.Retired) == 0 || current.originalHash() != base.Hash {
+		return Binding{}, artifact.ErrInvalid
+	}
+	return current, nil
 }
 
 // Never fall back on an invalid or torn binding. The target independently
@@ -110,7 +123,7 @@ func (r Run) ValidateInputs(p plan.Plan, m capture.Manifest) error {
 	}
 	for i, t := range m.Tables {
 		g := r.Tables[i]
-		if g.TableID != t.ID || g.PhysicalID <= 0 || g.Number != 1 {
+		if g.TableID != t.ID || g.PhysicalID <= 0 || g.Number < 1 || g.Number != 1 && t.Whole == nil {
 			return artifact.ErrInvalid
 		}
 	}
@@ -156,7 +169,7 @@ func (b Binding) cache(dir string) (Run, string, error) {
 				Tables       []Generation `json:"tables"`
 			}{b.RunVersion, b.Identity, b.IdentityHash, slices.Clone(b.Tables)}
 			if json.Unmarshal(raw, &header) != nil || header.Version != b.RunVersion || header.Identity != b.Identity ||
-				header.IdentityHash != b.IdentityHash || !slices.Equal(header.Tables, b.Tables) {
+				header.IdentityHash != b.IdentityHash || !b.knownTables(header.Tables) {
 				return Run{}, "identity_mismatch", nil
 			}
 		}
@@ -167,7 +180,7 @@ func (b Binding) cache(dir string) (Run, string, error) {
 	}
 	if !slices.Equal(r.Tables, b.Tables) {
 		// The new binding can reach disk before the first LOADING cache.
-		if r.Status == "PREPARING" && len(r.Tables) == 0 && !b.Preparing {
+		if r.Status == "PREPARING" && len(r.Tables) == 0 && !b.Preparing || b.knownTables(r.Tables) {
 			return Run{}, "stale", nil
 		}
 		return Run{}, "identity_mismatch", nil

@@ -35,6 +35,7 @@ func (m *migration) checkBinding(ctx context.Context, b load.Binding) (string, e
 	if sum != b.ControlHash {
 		return "", artifact.ErrInvalid
 	}
+	m.binding = b
 	m.legacySteps = b.FormatVersion == 1
 	return m.job(ctx, b.Identity)
 }
@@ -70,13 +71,15 @@ func (m *migration) Progress(ctx context.Context, dir string, b load.Binding) (l
 		(SELECT COUNT(*) FROM MIGRATION_JOBS),
 		(SELECT COUNT(*) FROM TABLE_GENERATIONS),
 		(SELECT COUNT(*) FROM TABLE_GENERATIONS G JOIN USER_OBJECTS O ON O.OBJECT_ID=G.PHYSICAL_ID
-			WHERE G.RUN_ID=? AND G.GENERATION_NO=1 AND O.OBJECT_TYPE='TABLE' AND O.STATUS='VALID'),
-		(SELECT COUNT(*) FROM CHUNK_RECEIPTS),R.QTY,R.LOADED
+			WHERE G.RUN_ID=? AND O.OBJECT_TYPE='TABLE' AND O.STATUS='VALID'),
+		(SELECT COUNT(*) FROM CHUNK_RECEIPTS C WHERE NOT EXISTS
+			(SELECT 1 FROM TABLE_GENERATIONS G WHERE G.RUN_ID=C.RUN_ID AND G.TABLE_ID=C.TABLE_ID AND
+			G.GENERATION_NO=C.GENERATION_NO AND G.PHYSICAL_ID=C.PHYSICAL_ID AND G.LOAD_STATE='RETIRED')),R.QTY,R.LOADED
 		FROM MIGRATION_JOBS J CROSS JOIN
 			(SELECT COUNT(*) QTY,COALESCE(SUM(C.ROW_QTY),0) LOADED FROM CHUNK_RECEIPTS C
 			JOIN TABLE_GENERATIONS G ON G.RUN_ID=C.RUN_ID AND G.TABLE_ID=C.TABLE_ID
 				AND G.GENERATION_NO=C.GENERATION_NO AND G.PHYSICAL_ID=C.PHYSICAL_ID
-			WHERE C.RUN_ID=? AND C.PLAN_HASH=? AND C.CAPTURE_HASH=? AND C.COMPLETED=1
+			WHERE C.RUN_ID=? AND C.PLAN_HASH=? AND C.CAPTURE_HASH=? AND C.COMPLETED=1 AND G.LOAD_STATE<>'RETIRED'
 				AND C.ROW_QTY>=0 AND C.DATA_DIGEST IS NOT NULL
 				AND C.CLAIM_SID=C.FINAL_SID AND C.CLAIM_XID=C.FINAL_XID) R
 		WHERE J.NAMESPACE_KEY=? AND J.OWNER_RUN_ID=?`, b.RunID, b.RunID, b.PlanHash, b.CaptureHash, b.NamespaceKey, b.RunID).
@@ -84,22 +87,61 @@ func (m *migration) Progress(ctx context.Context, dir string, b load.Binding) (l
 	if err != nil {
 		return p, err
 	}
-	wantGens := len(b.Tables)
+	wantGens := len(b.Tables) + len(b.Retired)
 	if p.Status == "PREPARING" && !m.legacySteps {
 		wantGens = 0
 	}
 	if jobs != 1 || gens != wantGens || live != gens || total != p.CompletedChunks {
 		return p, target.ErrReceipt
 	}
+	if wantGens != 0 {
+		if err := m.checkGenerations(ctx, b); err != nil {
+			return p, err
+		}
+	}
 	return p, nil
 }
 
-func (m *migration) InspectLoad(ctx context.Context, b load.Binding, p plan.Plan, sealed capture.Manifest) (load.Ledger, error) {
+func (m *migration) checkGenerations(ctx context.Context, b load.Binding) error {
+	want := make(map[load.Generation]bool)
+	for _, g := range b.Tables {
+		want[g] = false
+	}
+	for _, g := range b.Retired {
+		want[g] = true
+	}
+	rows, err := m.control.QueryContext(ctx, `SELECT TABLE_ID,GENERATION_NO,PHYSICAL_ID,LOAD_STATE
+		FROM TABLE_GENERATIONS WHERE RUN_ID=?`, b.RunID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var g load.Generation
+		var state string
+		if err := rows.Scan(&g.TableID, &g.Number, &g.PhysicalID, &state); err != nil {
+			return err
+		}
+		if retired, ok := want[g]; !ok || retired != (state == "RETIRED") {
+			return target.ErrReceipt
+		}
+		delete(want, g)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(want) != 0 {
+		return target.ErrReceipt
+	}
+	return nil
+}
+
+func (m *migration) InspectLoad(ctx context.Context, dir string, b *load.Binding, p plan.Plan, sealed capture.Manifest, freeze func() error) (load.Ledger, error) {
 	var l load.Ledger
 	if err := m.Check(ctx); err != nil {
 		return l, err
 	}
-	state, err := m.checkBinding(ctx, b)
+	state, err := m.checkBinding(ctx, *b)
 	if err != nil {
 		return l, err
 	}
@@ -108,7 +150,7 @@ func (m *migration) InspectLoad(ctx context.Context, b load.Binding, p plan.Plan
 		if m.legacySteps {
 			return l, artifact.ErrInvalid
 		}
-		if err := m.activate(ctx, b, p, sealed); err != nil {
+		if err := m.activate(ctx, *b, p, sealed); err != nil {
 			return l, err
 		}
 		state = "LOADING"
@@ -116,7 +158,17 @@ func (m *migration) InspectLoad(ctx context.Context, b load.Binding, p plan.Plan
 	if state != "LOADING" && state != "DATA_LOADED" {
 		return l, artifact.ErrInvalid
 	}
-	scope, err := m.scope(ctx, p)
+	if state == "LOADING" && p.Chunking.Strategy == "per_table" {
+		if err := m.recoverRotation(ctx, dir, p, sealed, freeze); err != nil {
+			return l, err
+		}
+		*b = m.binding
+	}
+	whole, err := m.inspectWhole(ctx, p, sealed)
+	if err != nil {
+		return l, err
+	}
+	scope, err := m.scope(ctx, p, whole)
 	if err != nil {
 		return l, err
 	}
@@ -128,25 +180,52 @@ func (m *migration) InspectLoad(ctx context.Context, b load.Binding, p plan.Plan
 	if err != nil {
 		return l, err
 	}
+	// Direct runs have already drained all old writers. In range-only
+	// recovery a late commit may legitimately land between these queries.
+	if len(whole.current) > 0 && scope.chunks != len(l.Completed)+whole.batches+whole.oldBatches {
+		return l, target.ErrReceipt
+	}
+	l.Sealed = make(map[string]load.Batches)
 	pending := false
+	unpublished := 0
 	for i, o := range p.Tables() {
 		g, t := b.Tables[i], sealed.Tables[i]
-		steps, err := m.reconcileSteps(ctx, o, g, state == "DATA_LOADED")
-		if err != nil {
-			return l, err
-		}
-		for _, s := range steps {
-			if s.Deferred && s.state != "PENDING" && scope.tables != len(b.Tables) {
-				return l, artifact.ErrInvalid
+		live := o
+		published := false
+		if r, ok := whole.current[t.ID]; ok {
+			live = r.entry
+			published = r.state == "DATA_LOADED"
+			if pending && r.state != "READY" {
+				return l, target.ErrReceipt
+			}
+			if published || r.state == "SEALED" {
+				l.Sealed[t.ID] = r.proof
+				if !published {
+					unpublished++
+				}
+			}
+		} else {
+			ddl, err := sealed.CreateTable(p, o)
+			if err != nil {
+				return l, err
+			}
+			published, err = m.tableState(ctx, o, g, t, ddl)
+			if err != nil {
+				return l, err
 			}
 		}
-		ddl, err := sealed.CreateTable(p, o)
+		steps, err := m.readSteps(ctx, o, g, state == "DATA_LOADED")
 		if err != nil {
 			return l, err
 		}
-		published, err := m.tableState(ctx, o, g, t, ddl)
-		if err != nil {
+		if err := m.confirmKeys(ctx, live, g, steps); err != nil {
 			return l, err
+		}
+		scope.indexes -= installedIndexes(steps)
+		for _, s := range steps {
+			if s.Deferred && s.state != "PENDING" && (scope.tables != len(b.Tables) || len(whole.staged) > 0) {
+				return l, artifact.ErrInvalid
+			}
 		}
 		if published && pending || !published && state == "DATA_LOADED" {
 			return l, target.ErrReceipt
@@ -162,10 +241,13 @@ func (m *migration) InspectLoad(ctx context.Context, b load.Binding, p plan.Plan
 			pending = true
 		}
 	}
-	if scope.tables != len(l.Published) {
+	if scope.indexes != 0 {
+		return l, artifact.ErrInvalid
+	}
+	if scope.tables != len(l.Published)+unpublished {
 		return l, target.ErrReceipt
 	}
-	if err := m.checkGeneratorSteps(ctx, p, sealed, b.Tables, scope.tables == len(b.Tables), state == "DATA_LOADED"); err != nil {
+	if err := m.checkGeneratorSteps(ctx, p, sealed, b.Tables, whole.staged, len(l.Published) == len(b.Tables), state == "DATA_LOADED"); err != nil {
 		return l, err
 	}
 	return l, m.Check(ctx)

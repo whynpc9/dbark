@@ -19,7 +19,8 @@ import (
 
 func (m *migration) Store(w load.Work) target.Store[capture.Row] {
 	s := &chunkStore{migration: m, work: w}
-	if w.Chunk.ID != os.Getenv("DBARK_TEST_CHUNK") {
+	selector := os.Getenv("DBARK_TEST_CHUNK")
+	if w.Chunk.ID != selector && !(selector == "direct_second" && w.Entry.Direct != nil && w.Chunk.ID == w.Generation.BatchID(1)) {
 		return s
 	}
 	return &faultStore{s}
@@ -136,3 +137,5 @@ func ddlCheckpoint(d creation, rename, after bool) {
 	}
 	pause(when + "_" + action + "_" + kind)
 }
+
+func generationCheckpoint(point string) { pause(point) }

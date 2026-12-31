@@ -133,6 +133,13 @@ func (c recoveryCase) disrupt(t *testing.T, instrumented testkit.Binary, point, 
 	if err != nil || before.Status != "LOADING" {
 		t.Fatal("no resumable run before interruption")
 	}
+	direct := c.chunk == "direct_second"
+	if direct {
+		if len(before.Tables) != 1 {
+			t.Fatal("expected one direct table")
+		}
+		c.chunk = before.Tables[0].BatchID(1)
+	}
 	if s := c.status(t); s.RunID != before.RunID || s.Target.LoadedRows != 2 || s.Status != "LOADING" {
 		t.Fatal("status must see only committed work during an active load")
 	}
@@ -217,7 +224,9 @@ func (c recoveryCase) disrupt(t *testing.T, instrumented testkit.Binary, point, 
 	if action == "drop" && !proxy.Dropped() {
 		t.Fatal("did not drop a real server reply")
 	}
-	c.visible(t, action == "drop")
+	if !direct {
+		c.visible(t, action == "drop")
+	}
 	return before
 }
 

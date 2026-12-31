@@ -148,7 +148,7 @@ func (m *migration) generatorState(ctx context.Context, w generatorWork, checkDa
 	if o.Kind == "sequence" {
 		err = m.sequence(ctx, o, w.bound.Next, &s)
 	} else {
-		err = m.identity(ctx, o, w.column, w.bound.Next, &s)
+		err = m.identity(ctx, w.table, w.column, w.bound.Next, &s)
 		s.StructureMatches = s.StructureMatches && s.PhysicalID == w.physical
 	}
 	if err != nil || s.PhysicalID <= 0 {
@@ -206,12 +206,15 @@ func (s generatorState) resumable(loaded, final bool) bool {
 	return false
 }
 
-func (m *migration) checkGeneratorSteps(ctx context.Context, p plan.Plan, sealed capture.Manifest, tables []load.Generation, loaded, final bool) error {
+func (m *migration) checkGeneratorSteps(ctx context.Context, p plan.Plan, sealed capture.Manifest, tables []load.Generation, staged map[string]plan.Entry, loaded, final bool) error {
 	jobs, err := generatorJobs(p, sealed, tables)
 	if err != nil {
 		return err
 	}
 	for _, w := range jobs {
+		if stage, ok := staged[w.table.StableID]; ok {
+			w.table = stage
+		}
 		s, err := m.generatorState(ctx, w, loaded)
 		if err != nil {
 			return err
@@ -231,7 +234,7 @@ func (m *migration) advanceGenerator(ctx context.Context, o plan.Entry, s genera
 	args = append(args, ownerArgs(m.owner)...)
 	err := exactlyOne(m.control.ExecContext(ctx, `UPDATE DDL_STEPS SET STEP_STATE=? WHERE RUN_ID=? AND STEP_ID=?
 		AND STEP_STATE=? AND PHYSICAL_ID=? AND EXPECTED_HASH=?
-		AND NOT EXISTS (SELECT 1 FROM TABLE_GENERATIONS WHERE LOAD_STATE<>'DATA_LOADED')
+		AND NOT EXISTS (SELECT 1 FROM TABLE_GENERATIONS WHERE LOAD_STATE NOT IN ('DATA_LOADED','RETIRED'))
 		AND EXISTS (SELECT 1 FROM MIGRATION_JOBS WHERE JOB_STATE='LOADING' AND `+ownerWhere+")", args...))
 	if err != nil {
 		return errors.Join(load.ErrUnknown, err)
@@ -280,7 +283,7 @@ func (m *migration) FinalizeGenerators(ctx context.Context, p plan.Plan, sealed 
 			return err
 		}
 	}
-	return m.checkGeneratorSteps(ctx, p, sealed, tables, true, true)
+	return m.checkGeneratorSteps(ctx, p, sealed, tables, nil, true, true)
 }
 
 func (m *migration) verifyGenerators(ctx context.Context, p plan.Plan, sealed capture.Manifest, tables []load.Generation, shapes []verify.TargetShape) ([]verify.Generator, error) {

@@ -18,12 +18,13 @@ import (
 // Reader verifies the operator's freeze assertion and the database identity
 // on every new read. It never changes a source setting or claims a snapshot.
 type Reader struct {
-	db      *sql.DB
-	path    string
-	Plan    plan.Plan
-	Epoch   Epoch
-	Limits  config.Limits
-	Profile profile.Report
+	db       *sql.DB
+	path     string
+	SpoolDir string
+	Plan     plan.Plan
+	Epoch    Epoch
+	Limits   config.Limits
+	Profile  profile.Report
 }
 
 func evidence(path string, p plan.Plan) (Freeze, string, error) {
@@ -103,7 +104,7 @@ func Open(ctx context.Context, c config.Config, p plan.Plan, path string) (*Read
 		return nil, err
 	}
 	db.SetMaxOpenConns(c.Limits.Workers)
-	r := &Reader{db: db, path: path, Plan: p, Limits: c.Limits, Profile: report,
+	r := &Reader{db: db, path: path, SpoolDir: c.Security.SpoolDir, Plan: p, Limits: c.Limits, Profile: report,
 		Epoch: Epoch{Evidence: f, EvidenceHash: sum, DriverSHA256: driver.SHA256}}
 	if err := r.initialize(ctx, c); err != nil {
 		db.Close()

@@ -1,0 +1,141 @@
+package capture
+
+import (
+	"context"
+	"os"
+	"slices"
+
+	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/multiset"
+	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/value"
+)
+
+// whole scans the original values in an arbitrary order. Only encrypted
+// pages of fixed-size hashes spill to disk. No row data is spooled.
+func (r *Reader) whole(ctx context.Context, o plan.Entry, observed []Domain, visit func(decoded) error) (multiset.Summary, error) {
+	root, err := multiset.OpenSpool(r.SpoolDir)
+	if err != nil {
+		return multiset.Summary{}, err
+	}
+	defer root.Close()
+	enc, err := value.New(o.StableID, r.Plan.Rules, o.Columns)
+	if err != nil {
+		return multiset.Summary{}, err
+	}
+	count, err := r.Count(ctx, o)
+	if err != nil {
+		return multiset.Summary{}, err
+	}
+	return multiset.Measure(ctx, root, r.Limits, r.Plan.Verification.BucketBits, enc, count, func(add func([]any) error) error {
+		return r.scan(ctx, o, Chunk{}, observed, func(_ int64, row decoded) error {
+			if err := add(row.original); err != nil {
+				return err
+			}
+			if visit != nil {
+				return visit(row)
+			}
+			return nil
+		})
+	})
+}
+
+func (t Table) matchesWhole(measured multiset.Summary, observed []Domain) bool {
+	return t.Whole != nil && measured.Scanned == t.Rows && measured.ExactCount == t.Rows &&
+		measured.Digest == t.Whole.Digest && slices.Equal(observed, t.Preflight)
+}
+
+// TransferWhole uses one cursor from its first row through normal EOF.
+// Batches have no stable correspondence to any other scan. A successful
+// return is the only signal that the caller may seal table completion.
+func (r Reader) TransferWhole(ctx context.Context, o plan.Entry, t Table, commit func([]Row, string) error) error {
+	if o.Direct == nil || t.Whole == nil || t.ID != o.StableID {
+		return artifact.ErrInvalid
+	}
+	limit := min(r.Limits.BatchBytes, r.Limits.MemoryBudgetBytes/2)
+	r.Limits.MemoryBudgetBytes -= limit
+	maxRows := min(r.Limits.BatchRows, r.Plan.Chunking.TargetRows)
+	var batch []Row
+	var used, seen int64
+	d := newDigest(t.ID)
+	flush := func() error {
+		if err := r.CheckFreeze(); err != nil {
+			return err
+		}
+		if err := commit(batch, d.sum()); err != nil {
+			return err
+		}
+		clear(batch)
+		batch, used, d = batch[:0], 0, newDigest(t.ID)
+		return nil
+	}
+	observed := domains(o)
+	full, err := r.whole(ctx, o, observed, func(row decoded) error {
+		if seen >= t.Rows {
+			return artifact.ErrInvalid
+		}
+		charge := row.size + int64(32+32*len(row.projected))
+		if charge > limit {
+			return ErrLimit
+		}
+		if len(batch) >= maxRows || charge > limit-used {
+			if err := flush(); err != nil {
+				return err
+			}
+		}
+		if err := d.add(row.original); err != nil {
+			return err
+		}
+		batch = append(batch, row.projected)
+		used += charge
+		seen++
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if !t.matchesWhole(full, observed) {
+		return artifact.ErrInvalid
+	}
+	// Also commit an explicit zero-row receipt for an empty heap.
+	return flush()
+}
+
+// MeasureSource is shared by the publication gate and final verification.
+// Transformations need a separate comparison of the original values, so
+// changed input cannot hide behind identical projected output.
+func (r *Reader) MeasureSource(ctx context.Context, root *os.Root, enc value.Encoder, o plan.Entry, t Table) (multiset.Summary, bool, error) {
+	same := false
+	var peak int64
+	transformed := slices.ContainsFunc(o.Mappings, func(m plan.Mapping) bool { return m.Transform != nil })
+	if o.Direct != nil && transformed {
+		observed := domains(o)
+		raw, err := r.whole(ctx, o, observed, nil)
+		if err != nil {
+			return raw, false, err
+		}
+		same, peak = t.matchesWhole(raw, observed), raw.Peak
+	}
+	count, err := r.Count(ctx, o)
+	if err != nil {
+		return multiset.Summary{}, false, err
+	}
+	observed := domains(o)
+	left, err := multiset.Measure(ctx, root, r.Limits, r.Plan.Verification.BucketBits, enc, count, func(visit func([]any) error) error {
+		if o.Direct != nil {
+			return r.scan(ctx, o, Chunk{}, observed, func(_ int64, d decoded) error { return visit(d.projected) })
+		}
+		var err error
+		same, err = r.FullScan(ctx, o, t, visit)
+		return err
+	})
+	left.Peak = max(left.Peak, peak)
+	if o.Direct != nil {
+		if !transformed {
+			same = t.matchesWhole(left, observed)
+		} else {
+			same = same && left.Scanned == t.Rows && slices.Equal(observed, t.Preflight)
+		}
+	}
+	return left, same, err
+}

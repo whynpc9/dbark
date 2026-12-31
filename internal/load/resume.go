@@ -17,6 +17,7 @@ type Ledger struct {
 	Status    string
 	Published map[string]bool
 	Completed map[string]bool
+	Sealed    map[string]Batches
 }
 
 func Resume(ctx context.Context, dir string, b Binding, src *capture.Reader, m capture.Manifest, dst Destination) (run Run, err error) {
@@ -53,10 +54,19 @@ func Resume(ctx context.Context, dir string, b Binding, src *capture.Reader, m c
 			return run, run.recordFailure(dir, err)
 		}
 	}
-	ledger, err := dst.InspectLoad(ctx, b, reader.Plan, m)
+	// An interrupted heap has no source position to probe. First drain all
+	// writer sessions, including any whose commit is still in flight.
+	if reader.Plan.Chunking.Strategy == "per_table" {
+		if err := dst.Quiescent(ctx); err != nil {
+			run.UnknownChunks = previous.UnknownChunks
+			return run, run.recordFailure(dir, err)
+		}
+	}
+	ledger, err := dst.InspectLoad(ctx, dir, &b, reader.Plan, m, reader.CheckFreeze)
 	if err != nil {
 		return Run{}, err
 	}
+	run.Tables = slices.Clone(b.Tables)
 	if ledger.Status != "LOADING" && ledger.Status != "DATA_LOADED" {
 		return Run{}, artifact.ErrInvalid
 	}
@@ -67,6 +77,10 @@ func Resume(ctx context.Context, dir string, b Binding, src *capture.Reader, m c
 		uncertain[id] = true
 	}
 	for _, t := range m.Tables {
+		if proof, ok := ledger.Sealed[t.ID]; ok {
+			run.CompletedChunks += proof.Count
+			run.LoadedRows += proof.Rows
+		}
 		for _, c := range t.Chunks {
 			if ledger.Completed[c.ID] {
 				run.CompletedChunks++

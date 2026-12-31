@@ -15,3 +15,4 @@ func (m *migration) Store(w load.Work) target.Store[capture.Row] {
 func sequenceCheckpoint(after bool)                {}
 func activationCheckpoint()                        {}
 func ddlCheckpoint(d creation, rename, after bool) {}
+func generationCheckpoint(point string)            {}

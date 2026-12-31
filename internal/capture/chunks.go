@@ -94,11 +94,30 @@ func (r *Reader) Capture(ctx context.Context) (Manifest, error) {
 		b := partition{table: Table{ID: o.StableID}, target: int64(r.Plan.Chunking.TargetRows), digest: newDigest(o.StableID), budget: &budget}
 		b.table.Preflight = domains(o)
 		bound := columns[o.StableID]
-		if err := r.scan(ctx, o, Chunk{}, b.table.Preflight, func(key int64, row decoded) error {
+		observe := func(row decoded) error {
 			for _, c := range bound {
 				if err := m.Generators[c.index].observe(row.projected[c.field]); err != nil {
 					return err
 				}
+			}
+			return nil
+		}
+		if o.Direct != nil {
+			full, err := r.whole(ctx, o, b.table.Preflight, observe)
+			if err != nil {
+				return Manifest{}, err
+			}
+			if full.ExactCount != full.Scanned {
+				return Manifest{}, target.ErrIncomplete
+			}
+			b.table.Whole = &Whole{Strategy: o.Direct.Strategy, Digest: full.Digest}
+			b.table.Rows = full.Scanned
+			m.Tables = append(m.Tables, b.table)
+			continue
+		}
+		if err := r.scan(ctx, o, Chunk{}, b.table.Preflight, func(key int64, row decoded) error {
+			if err := observe(row); err != nil {
+				return err
 			}
 			return b.visit(key, row)
 		}); err != nil {

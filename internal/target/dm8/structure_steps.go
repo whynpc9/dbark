@@ -14,14 +14,26 @@ import (
 	"github.com/whynpc9/dbark/internal/structure"
 )
 
+func deferredMember(o plan.Entry, kind string) bool {
+	return kind == structure.Foreign || o.Direct != nil && (kind == structure.Unique || kind == structure.Check || kind == structure.Index)
+}
+
+func (m *migration) memberCreation(o plan.Entry, s plan.StructureStep) (creation, error) {
+	kind := "CONSTRAINT"
+	if s.Index {
+		kind = "INDEX"
+	}
+	return m.objectCreation(kind, s.Name, s.ID, s.SQL, o.TargetName)
+}
+
 func withoutPendingKeys(o plan.Entry, installed map[string]string) plan.Entry {
 	if o.Layout != nil {
 		l := *o.Layout
 		l.Items = slices.DeleteFunc(slices.Clone(l.Items), func(it plan.Item) bool {
-			return it.Rule.Kind == structure.Foreign && installed[it.ID] == ""
+			return deferredMember(o, it.Rule.Kind) && installed[it.ID] == ""
 		})
 		for i, it := range l.Items {
-			if it.Rule.Kind == structure.Foreign {
+			if deferredMember(o, it.Rule.Kind) {
 				l.Items[i].Name = installed[it.ID]
 			}
 		}
@@ -34,14 +46,24 @@ type stepState struct {
 	plan.StructureStep
 	state, actual string
 	physical      int64 // unchanged ledger value for the conditional update
-	keyID         int64 // separate identity used to locate and publish a foreign key
+	memberID      int64 // separate identity used to locate and publish a deferred member
 }
 
-func (m *migration) foreignKeyID(ctx context.Context, o plan.Entry, g load.Generation, s stepState) (int64, error) {
+func installedIndexes(steps []stepState) int {
+	n := 0
+	for _, s := range steps {
+		if s.Index && s.actual != "" {
+			n++
+		}
+	}
+	return n
+}
+
+func (m *migration) memberID(ctx context.Context, o plan.Entry, g load.Generation, s stepState) (int64, error) {
 	if s.physical != g.PhysicalID {
 		return s.physical, nil
 	}
-	if !m.legacySteps || s.state != "INTENT" {
+	if !m.legacySteps || !s.Foreign || s.state != "INTENT" {
 		return 0, nil
 	}
 	// v1 added the approved name directly and recorded only the table ID.
@@ -106,19 +128,19 @@ func (m *migration) readSteps(ctx context.Context, o plan.Entry, g load.Generati
 			}
 			r.actual = s.Name
 		} else {
-			d, err := m.objectCreation("CONSTRAINT", s.Name, s.ID, s.SQL, o.TargetName)
+			d, err := m.memberCreation(o, s)
 			if err != nil {
 				return nil, err
 			}
-			r.keyID, err = m.foreignKeyID(ctx, o, g, r)
+			r.memberID, err = m.memberID(ctx, o, g, r)
 			if err != nil {
 				return nil, err
 			}
-			found, state, err := m.locate(ctx, d, r.keyID, r.state == "EXPECTED", func(string, int64) error { return nil })
+			found, state, err := m.locate(ctx, d, r.memberID, r.state == "EXPECTED", func(string, int64) error { return nil })
 			if err != nil {
 				return nil, err
 			}
-			if r.state == "PENDING" && (state != absent || r.keyID != 0) {
+			if r.state == "PENDING" && (state != absent || r.memberID != 0) {
 				return nil, artifact.ErrInvalid
 			}
 			r.actual = found.name
@@ -159,7 +181,7 @@ func (m *migration) advanceStep(ctx context.Context, s *stepState, next string, 
 	args = append(args, ownerArgs(m.owner)...)
 	err := exactlyOne(m.control.ExecContext(ctx, `UPDATE DDL_STEPS SET STEP_STATE=?,PHYSICAL_ID=? WHERE RUN_ID=? AND STEP_ID=?
 		AND STEP_STATE=? AND EXPECTED_HASH=? AND PHYSICAL_ID=?
-		AND NOT EXISTS (SELECT 1 FROM TABLE_GENERATIONS WHERE LOAD_STATE<>'DATA_LOADED')
+		AND NOT EXISTS (SELECT 1 FROM TABLE_GENERATIONS WHERE LOAD_STATE NOT IN ('DATA_LOADED','RETIRED'))
 		AND EXISTS (SELECT 1 FROM MIGRATION_JOBS WHERE JOB_STATE='LOADING' AND `+ownerWhere+")", args...))
 	if err != nil {
 		return errors.Join(load.ErrUnknown, err)
@@ -170,7 +192,7 @@ func (m *migration) advanceStep(ctx context.Context, s *stepState, next string, 
 
 // Called only after all sealed table receipts exist. Adding a validated FK
 // now supports cycles without disabling integrity during data transfer.
-func (m *migration) Finalize(ctx context.Context, o plan.Entry, g load.Generation, freeze func() error) error {
+func (m *migration) Finalize(ctx context.Context, o plan.Entry, g load.Generation, foreign bool, freeze func() error) error {
 	if o.Layout == nil || len(o.Layout.Items) == 0 {
 		return nil
 	}
@@ -183,7 +205,7 @@ func (m *migration) Finalize(ctx context.Context, o plan.Entry, g load.Generatio
 	}
 	for i := range states {
 		s := &states[i]
-		if !s.Deferred || s.state == "EXPECTED" {
+		if !s.Deferred || s.Foreign != foreign || s.state == "EXPECTED" {
 			continue
 		}
 		if s.state == "PENDING" {
@@ -191,7 +213,7 @@ func (m *migration) Finalize(ctx context.Context, o plan.Entry, g load.Generatio
 				return err
 			}
 		}
-		d, err := m.objectCreation("CONSTRAINT", s.Name, s.ID, s.SQL, o.TargetName)
+		d, err := m.memberCreation(o, s.StructureStep)
 		if err != nil {
 			return err
 		}
@@ -200,7 +222,7 @@ func (m *migration) Finalize(ctx context.Context, o plan.Entry, g load.Generatio
 			s.actual = name
 			return m.confirmKeys(ctx, o, g, states)
 		}
-		id, err := m.publish(ctx, d, s.keyID, false, confirm, anchor, freeze)
+		id, err := m.publish(ctx, d, s.memberID, false, confirm, anchor, freeze)
 		if err != nil {
 			return err
 		}

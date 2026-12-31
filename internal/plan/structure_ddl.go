@@ -14,6 +14,8 @@ type StructureStep struct {
 	Name     string
 	SQL      string
 	Deferred bool
+	Foreign  bool
+	Index    bool
 }
 
 // A blocked draft may still preview independent tables. Omit the whole
@@ -63,7 +65,17 @@ func (o Entry) StructureSteps() ([]StructureStep, error) {
 				create += "UNIQUE "
 			}
 			stmt := create + "INDEX " + quote(it.Name) + " ON " + o.TargetName + " (" + structure.KeySQL(d.Keys) + ");\n"
-			steps = append(steps, StructureStep{it.ID, it.Name, stmt, false})
+			steps = append(steps, StructureStep{ID: it.ID, Name: it.Name, SQL: stmt, Deferred: o.Direct != nil, Index: true})
+		case structure.Check, structure.Unique:
+			if o.Direct == nil {
+				continue
+			}
+			members, reasons := (&Layout{Items: []Item{it}}).table(nil)
+			if len(members) != 1 || len(reasons) != 0 {
+				return nil, artifact.ErrInvalid
+			}
+			stmt := "ALTER TABLE " + o.TargetName + " ADD " + strings.TrimSpace(members[0]) + ";\n"
+			steps = append(steps, StructureStep{ID: it.ID, Name: it.Name, SQL: stmt, Deferred: true})
 		case structure.Foreign:
 			r := d.Reference
 			if r == nil {
@@ -80,7 +92,7 @@ func (o Entry) StructureSteps() ([]StructureStep, error) {
 					return nil, artifact.ErrInvalid
 				}
 			}
-			steps = append(steps, StructureStep{it.ID, it.Name, stmt + ";\n", true})
+			steps = append(steps, StructureStep{ID: it.ID, Name: it.Name, SQL: stmt + ";\n", Deferred: true, Foreign: true})
 		}
 	}
 	return steps, nil

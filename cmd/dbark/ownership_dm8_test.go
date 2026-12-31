@@ -186,6 +186,11 @@ func TestOwnershipSQLServerDM8PriorRun(t *testing.T) {
 	if prev == "" || os.Getenv("DBARK_INTEGRATION") != "1" || os.Getenv("DBARK_DM8_INTEGRATION") != "1" {
 		t.Skip("set DBARK_V6_ROOT to the previous v6 build")
 	}
+	checkPriorBinding(t, prev, 1)
+}
+
+func checkPriorBinding(t *testing.T, prev string, version int) {
+	t.Helper()
 	root, err := filepath.Abs(prev)
 	if err != nil {
 		t.Fatal(err)
@@ -206,6 +211,10 @@ CREATE TABLE dbo.child16 (id int PRIMARY KEY, parent_id int,
 	m.approve(t)
 	m.capture(t, "capture.json", 0)
 	m.cli(t, 0, m.applyArgs("run")...)
+	b, err := load.ReadBinding(m.file("run"))
+	if err != nil || b.FormatVersion != version || len(b.Retired) != 0 {
+		t.Fatalf("expected v%d recovery binding, got v%d (%v)", version, b.FormatVersion, err)
+	}
 	if err := os.Rename(m.file("approved"), m.file("plan")); err != nil {
 		t.Fatal(err)
 	}
@@ -213,6 +222,9 @@ CREATE TABLE dbo.child16 (id int PRIMARY KEY, parent_id int,
 	m.cli(t, 0, "status", "--run-dir", "run")
 	m.cli(t, 0, "resume", "--run-dir", "run")
 	m.verify(t, 0)
+	if version != 1 {
+		return
+	}
 
 	// Reproduce a v1 crash after ADD CONSTRAINT committed but before
 	// EXPECTED. The only physical ID recorded by that writer is the table's.

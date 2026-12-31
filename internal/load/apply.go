@@ -40,7 +40,7 @@ func Apply(ctx context.Context, dir string, src *capture.Reader, m capture.Manif
 	if err != nil {
 		return run, err
 	}
-	ledger, err := dst.InspectLoad(ctx, b, reader.Plan, m)
+	ledger, err := dst.InspectLoad(ctx, dir, &b, reader.Plan, m, reader.CheckFreeze)
 	if err != nil {
 		return run, err
 	}
@@ -99,19 +99,29 @@ func (r *Run) continueLoad(ctx context.Context, dir string, src *capture.Reader,
 		if ledger.Published[table.ID] {
 			continue
 		}
-		if err := r.loadTable(ctx, src, dst, entries[i], r.Tables[i], table, ledger); err != nil {
+		if table.Whole != nil {
+			if err := r.loadWhole(ctx, dir, src, m, dst, i, entries[i], ledger); err != nil {
+				return err
+			}
+		} else if err := r.loadTable(ctx, src, dst, entries[i], r.Tables[i], table, ledger); err != nil {
 			return err
 		}
 		if err := r.save(dir, "LOADING"); err != nil {
 			return err
 		}
 	}
-	for i, entry := range entries {
-		if err := src.CheckFreeze(); err != nil {
-			return err
-		}
-		if err := dst.Finalize(ctx, entry, r.Tables[i], src.CheckFreeze); err != nil {
-			return err
+	// Install local constraints before any foreign key can reference them.
+	for _, foreign := range []bool{false, true} {
+		for i, entry := range entries {
+			if !foreign && entry.Direct == nil {
+				continue
+			}
+			if err := src.CheckFreeze(); err != nil {
+				return err
+			}
+			if err := dst.Finalize(ctx, entry, r.Tables[i], foreign, src.CheckFreeze); err != nil {
+				return err
+			}
 		}
 	}
 	if err := src.CheckFreeze(); err != nil {

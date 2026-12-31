@@ -1,5 +1,5 @@
-// Package verify compares independently scanned, complete logical tables.
-package verify
+// Package multiset compares independently scanned, complete logical tables.
+package multiset
 
 import (
 	"bytes"
@@ -12,6 +12,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -41,7 +42,7 @@ type pass struct {
 
 // Descend one directory at a time, creating absent components privately.
 // Never follow a configured symlink or use a process-wide fallback directory.
-func openSpool(path string) (*os.Root, error) {
+func OpenSpool(path string) (*os.Root, error) {
 	if path == "" {
 		return nil, artifact.ErrInvalid
 	}
@@ -115,11 +116,22 @@ func (s *sorter) create(number int64) (*pass, error) {
 	if err != nil {
 		return nil, err
 	}
+	// No reader reopens a pass. On Unix the descriptor keeps it alive
+	// until close, even when an interrupted transfer never runs defers.
+	if runtime.GOOS != "windows" {
+		if err := s.root.Remove(name); err != nil {
+			return nil, errors.Join(err, f.Close())
+		}
+		name = ""
+	}
 	return &pass{file: f, name: name, number: number}, nil
 }
 
 func (s *sorter) remove(p *pass) error {
-	err := errors.Join(p.file.Close(), s.root.Remove(p.name))
+	err := p.file.Close()
+	if p.name != "" {
+		err = errors.Join(err, s.root.Remove(p.name))
+	}
 	if err == nil {
 		s.used -= p.bytes
 	}

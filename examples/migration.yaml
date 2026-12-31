@@ -16,6 +16,7 @@ policy:
   unsupported: fail
   allow_lossy: false
   views: view_subset_v1
+  # table_generation 直传会保留旧副本，表完成回执前中断会整表重跑。
   no_stable_key: table_spool
   fail_fast: true
   auto_takeover: false

@@ -205,3 +205,38 @@ func TestScopeAndDDLRefusals(t *testing.T) {
 		}
 	}
 }
+
+func TestKeylessRequiresExplicitWholeTableRecovery(t *testing.T) {
+	heap := basicTable("events")
+	heap.PrimaryKey = nil
+	heap.Columns[0].Nullable = true
+	input := []catalog.Object{basicTable("orders"), heap}
+	defaults := build(t, input, nil)
+	if defaults.Executable || find(t, defaults, heap.Name).Decision != plan.Blocked {
+		t.Fatal("silently switched a spool request to direct transfer")
+	}
+	direct := func(c *config.Config, _ *profile.Report) { c.Policy.NoStableKey = "table_generation" }
+	p := build(t, input, direct)
+	ddl, err := p.DDL()
+	if err != nil || !p.Executable || p.PlanHash == defaults.PlanHash || strings.Count(string(ddl), "PRIMARY KEY") != 1 ||
+		!strings.Contains(string(ddl), `"events" (`) || !slices.Contains(p.DAG, "publish_generations") {
+		t.Fatal("missing independent staging strategy", p.Executable, p.DAG, string(ddl), err)
+	}
+	b, err := json.Marshal(p)
+	if err != nil || strings.Count(string(b), "restart_whole_table") != 1 {
+		t.Fatal("whole-table restart cost must be disclosed only on the heap")
+	}
+	dir := filepath.Join(t.TempDir(), "plan")
+	if err := p.Publish(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plan.Read(filepath.Join(dir, "plan.json"), p.PlanHash); err != nil {
+		t.Fatal(err)
+	}
+	// This policy must never remove a primary key we cannot transfer by range.
+	heap.PrimaryKey = []string{"i", "j"}
+	heap.Columns = append(heap.Columns, catalog.Column{Ordinal: 2, Name: "j", Type: "int", MaxBytes: 4, Precision: 10})
+	if build(t, []catalog.Object{heap}, direct).Executable {
+		t.Fatal("dropped a composite primary key")
+	}
+}

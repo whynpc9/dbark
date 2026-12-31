@@ -8,6 +8,7 @@ import (
 
 	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/config"
+	"github.com/whynpc9/dbark/internal/multiset"
 	"github.com/whynpc9/dbark/internal/value"
 )
 
@@ -17,8 +18,12 @@ func TestIndependentCountAndUnorderedContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := spool(t)
-	read := func(words ...any) scan {
+	root, err := multiset.OpenSpool(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	read := func(words ...any) multiset.Scan {
 		return func(visit func([]any) error) error {
 			for _, word := range words {
 				if err := visit([]any{word}); err != nil {
@@ -28,8 +33,8 @@ func TestIndependentCountAndUnorderedContent(t *testing.T) {
 			return nil
 		}
 	}
-	run := func(count int64, words ...any) summary {
-		result, err := measure(t.Context(), root, limits, 3, enc, count, read(words...))
+	run := func(count int64, words ...any) multiset.Summary {
+		result, err := multiset.Measure(t.Context(), root, limits, 3, enc, count, read(words...))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,7 +57,7 @@ func TestIndependentCountAndUnorderedContent(t *testing.T) {
 	if !slices.Contains(table.Problems, "scan_count_mismatch") || !slices.Contains(table.Problems, "row_count_mismatch") {
 		t.Fatal("COUNT was ignored")
 	}
-	partial, err := measure(t.Context(), root, limits, 3, enc, 1, func(visit func([]any) error) error {
+	partial, err := multiset.Measure(t.Context(), root, limits, 3, enc, 1, func(visit func([]any) error) error {
 		if err := visit([]any{"one"}); err != nil {
 			return err
 		}
@@ -62,7 +67,7 @@ func TestIndependentCountAndUnorderedContent(t *testing.T) {
 		t.Fatal("published an incomplete stream")
 	}
 	limits.MemoryBudgetBytes = 1
-	if _, err := measure(t.Context(), root, limits, 3, enc, 0, read()); !errors.Is(err, ErrBudget) {
+	if _, err := multiset.Measure(t.Context(), root, limits, 3, enc, 0, read()); !errors.Is(err, ErrBudget) {
 		t.Fatal("missing memory gate")
 	}
 }

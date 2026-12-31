@@ -14,13 +14,15 @@ type Progress struct {
 }
 
 type Status struct {
-	Status          string    `json:"status"`
-	ReadyForCutover bool      `json:"ready_for_cutover"`
-	RunID           string    `json:"run_id"`
-	Target          Progress  `json:"target"`
-	CacheState      string    `json:"cache_state"`
-	Cache           *Progress `json:"cache,omitempty"`
-	Differences     []string  `json:"differences"`
+	Status          string       `json:"status"`
+	ReadyForCutover bool         `json:"ready_for_cutover"`
+	RunID           string       `json:"run_id"`
+	Target          Progress     `json:"target"`
+	CacheState      string       `json:"cache_state"`
+	Cache           *Progress    `json:"cache,omitempty"`
+	Differences     []string     `json:"differences"`
+	Tables          []Generation `json:"current_generations,omitempty"`
+	Retired         []Generation `json:"retired_generations,omitempty"`
 }
 
 func validStatus(s string) bool {
@@ -45,7 +47,7 @@ func Observe(ctx context.Context, dir string, b Binding, dst Observer) (Status, 
 	if err != nil {
 		return Status{}, err
 	}
-	s := Status{Status: p.Status, RunID: b.RunID, Target: p, CacheState: state, Differences: []string{}}
+	s := Status{Status: p.Status, RunID: b.RunID, Tables: b.Tables, Retired: b.Retired, Target: p, CacheState: state, Differences: []string{}}
 	if state != "present" {
 		s.Differences = append(s.Differences, "cache_"+state)
 		return s, nil

@@ -13,6 +13,8 @@ import (
 
 const (
 	idle = iota
+	setup
+	setupSent
 	armed
 	delaying
 	held
@@ -49,6 +51,16 @@ func (p *Proxy) Address() string { return p.addr }
 // was consumed, immediately before the operation whose reply must be lost.
 func (p *Proxy) Arm() error {
 	if !p.state.CompareAndSwap(idle, armed) {
+		return errors.New("fault already armed")
+	}
+	return nil
+}
+
+// ArmAfterSetup lets one synchronous setup exchange through, then drops
+// the next operation's reply. The DM8 driver allocates a statement handle
+// before sending the DDL. Tests independently confirm its effect by ID.
+func (p *Proxy) ArmAfterSetup() error {
+	if !p.state.CompareAndSwap(idle, setup) {
 		return errors.New("fault already armed")
 	}
 	return nil
@@ -122,13 +134,18 @@ func (p *Proxy) serve(ctx context.Context, listener net.Listener, upstream strin
 				}
 				return n, err
 			}
-			p.state.CompareAndSwap(armed, sent)
+			if !p.state.CompareAndSwap(setup, setupSent) {
+				p.state.CompareAndSwap(armed, sent)
+			}
 			return server.Write(b)
 		}), client)
 	}()
 	_, _ = io.Copy(writer(func(b []byte) (int, error) {
 		if len(b) > 0 && p.state.CompareAndSwap(sent, dropped) {
 			return 0, io.ErrClosedPipe
+		}
+		if len(b) > 0 {
+			p.state.CompareAndSwap(setupSent, armed)
 		}
 		return client.Write(b)
 	}), server)

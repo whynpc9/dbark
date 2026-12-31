@@ -88,6 +88,9 @@ func (c Contract) planStructures(entries []Entry) bool {
 		}
 		p.tables[[2]string{o.Schema, o.Name}] = o
 		o.Layout = &Layout{Rules: structureRules}
+		if c.FormatVersion >= FormatVersion && len(o.PrimaryKey) == 0 && o.PrimaryIndex == nil && c.Policy.NoStableKey == "table_generation" {
+			o.Direct = &Direct{Strategy: "table_generation", OnInterruption: "restart_whole_table", Publication: "full_verify_then_rename"}
+		}
 		if d := o.PrimaryIndex; d != nil && (d.Kind != structure.Primary || !d.Unique || d.Disabled || d.Rejected != "" ||
 			d.IgnoreDuplicate || d.Filter || len(d.Include) > 0 || len(o.PrimaryKey) != 1 || len(d.Keys) != 1 ||
 			d.Keys[0].Descending || d.Keys[0].Name != o.PrimaryKey[0] || d.Method != "CLUSTERED" && d.Method != "NONCLUSTERED") {
@@ -99,7 +102,7 @@ func (c Contract) planStructures(entries []Entry) bool {
 			}
 		}
 	}
-	if c.FormatVersion >= FormatVersion {
+	if c.FormatVersion >= GeneratorVersion {
 		p.generators(entries)
 	}
 	for _, foreign := range []bool{false, true} {

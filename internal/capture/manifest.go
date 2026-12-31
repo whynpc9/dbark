@@ -19,7 +19,8 @@ import (
 )
 
 const (
-	FormatVersion     = 2
+	FormatVersion     = 3
+	generatorVersion  = 2
 	LegacyEncoding    = "sqlserver_basic_v1"
 	Encoding          = "sqlserver_core_v2"
 	TransformEncoding = "sqlserver_transform_v3"
@@ -65,16 +66,27 @@ type Manifest struct {
 }
 
 func versionFor(p plan.Plan) int {
-	if p.FormatVersion < plan.FormatVersion {
+	if p.FormatVersion < plan.GeneratorVersion {
 		return 1
 	}
+	if p.FormatVersion < plan.FormatVersion {
+		return generatorVersion
+	}
 	return FormatVersion
+}
+
+// Whole attests to the original unordered rows, including multiplicity.
+// It contains no batch IDs, ordinals or synthetic source predicates.
+type Whole struct {
+	Strategy string `json:"strategy"`
+	Digest   string `json:"source_multiset_digest"`
 }
 
 type Table struct {
 	ID        string   `json:"table_id"`
 	Rows      int64    `json:"rows"`
-	Chunks    []Chunk  `json:"chunks"`
+	Chunks    []Chunk  `json:"chunks,omitempty"`
+	Whole     *Whole   `json:"whole_table,omitempty"`
 	Preflight []Domain `json:"value_preflight,omitempty"`
 }
 
@@ -163,13 +175,31 @@ func (m Manifest) Hash() (string, error) {
 // the approved plan. The reader separately compares the live source epoch.
 func (m Manifest) Validate(p plan.Plan) error {
 	entries := p.Tables()
-	if !p.Executable || p.Chunking.Strategy != "integer_key_ranges" || p.Chunking.TargetRows < 1 ||
+	strategy := "integer_key_ranges"
+	if slices.ContainsFunc(entries, func(o plan.Entry) bool { return o.Direct != nil }) {
+		strategy = "per_table"
+	}
+	if !p.Executable || p.Chunking.Strategy != strategy || p.Chunking.TargetRows < 1 ||
 		m.FormatVersion != versionFor(p) || m.Encoding == "" || m.Encoding != EncodingFor(p.Rules) || m.PlanHash != p.PlanHash ||
-		m.Tables == nil || len(m.Tables) != len(entries) || len(m.Tables) == 0 && (m.FormatVersion < FormatVersion || len(m.Generators) == 0) {
+		m.Tables == nil || len(m.Tables) != len(entries) || len(m.Tables) == 0 && (m.FormatVersion < generatorVersion || len(m.Generators) == 0) {
 		return artifact.ErrInvalid
 	}
 	for i, t := range m.Tables {
-		if t.ID != entries[i].StableID || len(t.Chunks) == 0 || t.Rows < 0 || !t.checked(entries[i]) {
+		if t.ID != entries[i].StableID || t.Rows < 0 || !t.checked(entries[i]) {
+			return artifact.ErrInvalid
+		}
+		if o := entries[i]; o.Direct != nil {
+			if m.FormatVersion < FormatVersion || p.Policy.NoStableKey != "table_generation" ||
+				len(o.PrimaryKey) != 0 || t.Chunks != nil || t.Whole == nil || t.Whole.Strategy != "table_generation" ||
+				o.Direct.Strategy != t.Whole.Strategy || o.Direct.OnInterruption != "restart_whole_table" || o.Direct.Publication != "full_verify_then_rename" {
+				return artifact.ErrInvalid
+			}
+			if b, err := hex.DecodeString(t.Whole.Digest); err != nil || len(b) != 32 {
+				return artifact.ErrInvalid
+			}
+			continue
+		}
+		if t.Whole != nil || len(t.Chunks) == 0 {
 			return artifact.ErrInvalid
 		}
 		remaining := t.Rows

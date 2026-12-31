@@ -1,5 +1,5 @@
-// Package load schedules sealed ranges. Only the destination adapter has
-// access to the transaction that owns both the data and its final receipt.
+// Package load schedules sealed ranges and whole-table attempts. Only the
+// destination adapter can access the transaction owning data and receipt.
 package load
 
 import (
@@ -88,7 +88,7 @@ func (id Identity) Work(t plan.Entry, g Generation, c capture.Chunk) (Work, erro
 	return Work{t, g, c, target.Key{ID: c.ID, Descriptor: descriptor}}, nil
 }
 
-// Once scheduling begins, the loader can never create a generation.
+// Only a whole-table transfer can rotate a generation while loading.
 type Loader interface {
 	ID() DestinationID
 	MaxWorkers() int
@@ -96,7 +96,12 @@ type Loader interface {
 	Quiescent(context.Context) error
 	Store(Work) target.Store[capture.Row]
 	CompleteTable(context.Context, Generation, capture.Table) error
-	Finalize(context.Context, plan.Entry, Generation, func() error) error
+	BeginWhole(context.Context, string, plan.Plan, capture.Manifest, plan.Entry, Generation, func() error) (plan.Entry, Generation, error)
+	CompleteWhole(context.Context, Generation, capture.Table, Batches) error
+	PublishWhole(context.Context, plan.Entry, Generation, capture.Table, Batches, func() error, func(plan.Entry) error) error
+	Count(context.Context, plan.Entry) (int64, error)
+	Scan(context.Context, plan.Entry, func([]any) error) error
+	Finalize(context.Context, plan.Entry, Generation, bool, func() error) error
 	FinalizeGenerators(context.Context, plan.Plan, capture.Manifest, []Generation) error
 	Loaded(context.Context, int, int, int64) error
 	Close() error
@@ -105,7 +110,7 @@ type Loader interface {
 type Destination interface {
 	Loader
 	Prepare(context.Context, string, Identity, plan.Plan, capture.Manifest, func() error) ([]Generation, string, error)
-	InspectLoad(context.Context, Binding, plan.Plan, capture.Manifest) (Ledger, error)
+	InspectLoad(context.Context, string, *Binding, plan.Plan, capture.Manifest, func() error) (Ledger, error)
 }
 
 type Observer interface {

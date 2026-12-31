@@ -1,4 +1,4 @@
-package verify
+package multiset
 
 import (
 	"bytes"
@@ -19,7 +19,7 @@ import (
 func spool(t *testing.T) *os.Root {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "private", "tmp")
-	root, err := openSpool(path)
+	root, err := OpenSpool(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestExternalMultiset(t *testing.T) {
 		schema[i] = byte(i)
 	}
 	rows := []byte{0xfe, 1, 0x41, 0x40, 1, 0xf0, 0xfe, 0xfe}
-	compute := func(page int, ids []byte, bits int) summary {
+	compute := func(page int, ids []byte, bits int) Summary {
 		t.Helper()
 		s, err := newSorter(root, page, 4096)
 		if err != nil {
@@ -77,8 +77,8 @@ func TestExternalMultiset(t *testing.T) {
 		if result.Digest != golden || result.Scanned != 8 {
 			t.Fatal("incorrect multiset", n)
 		}
-		for i, b := range result.buckets {
-			if b.count != []int64{2, 2, 0, 4}[i] || hex.EncodeToString(b.digest[:]) != want[i] {
+		for i, b := range result.Buckets {
+			if b.Count != []int64{2, 2, 0, 4}[i] || hex.EncodeToString(b.Digest[:]) != want[i] {
 				t.Fatal("wrong bucket", i)
 			}
 		}
@@ -90,7 +90,7 @@ func TestExternalMultiset(t *testing.T) {
 	if compute(3, rows, 2).Digest == golden {
 		t.Fatal("lost a repeated row")
 	}
-	if got := compute(3, rows, 16); len(got.buckets) != 65536 || got.buckets[257].count != 3 {
+	if got := compute(3, rows, 16); len(got.Buckets) != 65536 || got.Buckets[257].Count != 3 {
 		t.Fatal("ignored bucket bits")
 	}
 }
@@ -159,9 +159,13 @@ func TestSpoolFailsClosed(t *testing.T) {
 			if err = s.add(ctx, h); err != nil {
 				t.Fatal(err)
 			}
-			data, err := root.ReadFile(s.current.name)
+			data := make([]byte, s.current.bytes)
+			_, err = s.current.file.ReadAt(data, 0)
 			if err != nil || bytes.Contains(data, h[:]) || bytes.Equal(data[:60], data[60:]) {
 				t.Fatal("temporary streams must be encrypted")
+			}
+			if runtime.GOOS != "windows" && s.current.name != "" {
+				t.Fatal("a crashed transfer would leak this scratch file")
 			}
 			switch scenario {
 			case "cancel":
@@ -192,7 +196,7 @@ func TestSpoolRejectsSymlink(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), filepath.Join(base, "link")); err != nil {
 		t.Fatal(err)
 	}
-	if r, err := openSpool(filepath.Join(base, "link", "dir")); !errors.Is(err, artifact.ErrInvalid) {
+	if r, err := OpenSpool(filepath.Join(base, "link", "dir")); !errors.Is(err, artifact.ErrInvalid) {
 		if r != nil {
 			r.Close()
 		}
