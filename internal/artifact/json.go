@@ -3,12 +3,14 @@ package artifact
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"unicode/utf8"
 )
@@ -138,4 +140,22 @@ func WriteNew(path string, data []byte) error {
 		return err
 	}
 	return f.Close()
+}
+
+// ReplaceJSON publishes a mutable status document in a private run directory.
+// Sealed approval artifacts must always use WriteNew instead.
+func ReplaceJSON(path string, v any) error {
+	doc, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return ErrInvalid
+	}
+	temp := filepath.Join(filepath.Dir(path), ".dbark-"+rand.Text())
+	if err := WriteNew(temp, append(doc, '\n')); err != nil {
+		return ErrInvalid
+	}
+	if err := os.Rename(temp, path); err != nil {
+		_ = os.Remove(temp)
+		return ErrInvalid
+	}
+	return nil
 }

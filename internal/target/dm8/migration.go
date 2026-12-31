@@ -29,6 +29,18 @@ type migration struct {
 // OpenDestination accepts only the verified gateway route. The destructive
 // probe's direct connection and setup/cleanup paths are unavailable here.
 func OpenDestination(ctx context.Context, c config.Target, report profile.Report) (load.Destination, error) {
+	m, err := openGuarded(ctx, c, report)
+	if err != nil {
+		return nil, err
+	}
+	if m.empty(ctx) != nil {
+		m.Close()
+		return nil, load.ErrConflict
+	}
+	return m, nil
+}
+
+func openGuarded(ctx context.Context, c config.Target, report profile.Report) (*migration, error) {
 	dsn, err := c.Resolve()
 	if err != nil {
 		return nil, err
@@ -105,13 +117,7 @@ func (m *migration) acquire(ctx context.Context, env profile.Environment) error 
 		}
 	}
 	m.guarded = true
-	if err := m.Check(ctx); err != nil {
-		return err
-	}
-	if m.empty(ctx) != nil {
-		return load.ErrConflict
-	}
-	return nil
+	return m.Check(ctx)
 }
 
 func (m *migration) ID() load.DestinationID { return m.id }
@@ -235,57 +241,12 @@ func (m *migration) Create(ctx context.Context, entry plan.Entry, ddl string) (i
 }
 
 func (m *migration) confirmTable(ctx context.Context, o plan.Entry) (int64, error) {
-	var id int64
-	err := m.control.QueryRowContext(ctx, `SELECT OBJECT_ID FROM USER_OBJECTS WHERE OBJECT_NAME=? AND OBJECT_TYPE='TABLE'`, o.Name).Scan(&id)
-	if err != nil || id <= 0 {
-		return 0, errSession
-	}
-	rows, err := m.control.QueryContext(ctx, `SELECT COLUMN_NAME,DATA_TYPE,NULLABLE,CHAR_LENGTH,
-        COALESCE(DATA_PRECISION,0),COALESCE(DATA_SCALE,0) FROM USER_TAB_COLUMNS WHERE TABLE_NAME=? ORDER BY COLUMN_ID`, o.Name)
+	shape, err := m.inspectTable(ctx, o)
 	if err != nil {
 		return 0, err
 	}
-	defer rows.Close()
-	for _, c := range o.Columns {
-		var name, typ, nullable string
-		var width, precision, scale int
-		if !rows.Next() || rows.Scan(&name, &typ, &nullable, &width, &precision, &scale) != nil ||
-			name != c.Name || (nullable == "Y") != c.Nullable {
-			return 0, errSession
-		}
-		want := strings.ToUpper(c.Type)
-		switch c.Type {
-		case "tinyint":
-			want = "SMALLINT"
-		case "numeric", "decimal":
-			want = "DECIMAL"
-			if precision != c.Precision || scale != c.Scale {
-				return 0, errSession
-			}
-		case "varchar", "nvarchar", "char", "nchar":
-			want = strings.TrimPrefix(want, "N")
-			length := c.MaxBytes
-			if c.Type[0] == 'n' {
-				length /= 2
-			}
-			if width != length {
-				return 0, errSession
-			}
-		}
-		if typ != want {
-			return 0, errSession
-		}
-	}
-	if rows.Next() || rows.Err() != nil || rows.Close() != nil {
+	if !shape.Matches || !shape.Constraints || shape.PhysicalID <= 0 {
 		return 0, errSession
 	}
-	var count int
-	var col string
-	err = m.control.QueryRowContext(ctx, `SELECT COUNT(*),MAX(CC.COLUMN_NAME) FROM USER_CONSTRAINTS C
-        JOIN USER_CONS_COLUMNS CC ON C.CONSTRAINT_NAME=CC.CONSTRAINT_NAME
-        WHERE C.TABLE_NAME=? AND C.CONSTRAINT_TYPE='P'`, o.Name).Scan(&count, &col)
-	if err != nil || count != 1 || col != o.PrimaryKey[0] {
-		return 0, errSession
-	}
-	return id, nil
+	return shape.PhysicalID, nil
 }

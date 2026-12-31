@@ -1,6 +1,6 @@
 # dbark
 
-dbark 是用 Go 编写的离线全量迁移 CLI。当前可以检查 SQL Server 目录，为 DM8 普通表生成计划，在业务停写后封存源数据版本，并向空目标装载数据。此流程仍在验证中，尚未达到生产切换条件。独立的 `adapter-probe` 可测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
+dbark 是用 Go 编写的离线全量迁移 CLI。当前可以检查 SQL Server 目录，为 DM8 普通表生成计划，在业务停写后封存源数据版本，向空目标装载数据，并独立校验源表和目标表的全部内容。此流程仍在验证中，尚未达到生产切换条件。独立的 `adapter-probe` 可测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
 
 ## 构建与运行
 
@@ -13,7 +13,7 @@ bin/dbark check-config --config examples/migration.yaml
 ```
 
 也可直接运行 `CGO_ENABLED=0 go build -trimpath -mod=readonly -o dbark ./cmd/dbark`。
-`version --verbose` 列出当前二进制的版本、构建平台、Go 版本、可用的 VCS 信息、已编译适配器和协议版本。默认构建提供检查、规划和封存。DM8 装载需要 `dm8` 构建标签。
+`version --verbose` 列出当前二进制的版本、构建平台、Go 版本、可用的 VCS 信息、已编译适配器和协议版本。默认构建提供检查、规划和封存。DM8 装载和全量校验需要 `dm8` 构建标签。
 
 机器结果是 stdout 上的单个 JSON 文档。`version` 和 `check-config` 可用 `--out FILE` 改写至新文件。进度和错误只写 stderr。阶段成功与是否允许切换分别见 `status` 和 `ready_for_cutover`。
 
@@ -35,7 +35,7 @@ bin/dbark plan --config migration.yaml --inventory work/inventory.json --out wor
 
 仅在授权的隔离环境中预演。先核对[目标权限、冻结证据格式和实测范围](evidence/transfer/README.md)，确认源端已经停写、在途事务已排空、结构已冻结。保持冻结和审计直到独立校验结束。准备专用空 schema 和同名 DM8 账号，使用已验证的本机 `dm+tls` 网关。可通过 `target.ca_file` 指定私有 CA。
 
-通过 `security.encryption_key_env` 指定的环境变量提供 32 字节随机密钥的标准 Base64 编码，默认为 `MIGRATE_ARTIFACT_KEY`。请在受控环境生成并安全保管，封存与装载需要同一把密钥。下例的 `PLAN_SHA256` 和 `CAPTURE_SHA256` 分别使用审批方独立保存的摘要。
+通过 `security.encryption_key_env` 指定的环境变量提供 32 字节随机密钥的标准 Base64 编码，默认为 `MIGRATE_ARTIFACT_KEY`。请在受控环境生成并安全保管，封存、装载与校验需要同一把密钥。下例的 `PLAN_SHA256` 和 `CAPTURE_SHA256` 分别使用审批方独立保存的摘要。
 
 ```sh
 make build TAGS=dm8
@@ -49,7 +49,20 @@ bin/dbark apply --config migration.yaml --plan work/plan/plan.json \
   --run-dir work/run --yes
 ```
 
-`apply` 会创建控制表和业务表并按块提交。目标命名空间必须由本次运行独占。已有对象时停止，`--yes` 仅确认执行。输出目录必须是新路径。成功时 `work/run/run.json` 记录 `DATA_LOADED`，`ready_for_cutover` 仍为 `false`。独立全量校验和断点恢复尚未提供。失败时保留目标与工件供核对，不要清空对象或以新 run 接管。
+`apply` 会创建控制表和业务表并按块提交。目标命名空间必须由本次运行独占。已有对象时停止，`--yes` 仅确认执行。输出目录必须是新路径。成功时 `work/run/run.json` 记录 `DATA_LOADED`，`ready_for_cutover` 仍为 `false`。断点恢复尚未提供。失败时保留目标与工件供核对，不要清空对象或以新 run 接管。
+
+## SQL Server → DM8 独立全量校验
+
+保持源端冻结和目标端独占，使用装载时的审批工件、冻结记录、密钥及配置。默认从运行目录的上一级读取 `plan/plan.json`、`plan/ddl.sql` 和 `capture.json`。自定义布局可用 `--plan`、`--capture` 指定文件。配置和冻结记录分别默认为当前目录下的 `migration.yaml` 和 `freeze.json`。
+
+```sh
+bin/dbark verify --run-dir work/run --level full
+```
+
+- 该命令核对目标归属和目录，在两端各执行独立精确计数和全表扫描。按计划的 `verification.bucket_bits` 对规范行摘要分桶、外部排序并保留重复次数。所需时间和临时空间应纳入停写窗口。
+- `security.spool_dir` 相对配置文件所在目录解析。请指定本次运行专用的本地路径，禁止符号链接。临时文件加密存放，受 `limits.temp_disk_budget_bytes` 控制，超限时退出 3，不能降低校验等级。
+- 结果保存在 `work/run/verify.json`。差异返回 6，报告标明表和差异桶，不修复业务数据。重新校验会更新该 run 的校验报告，请先归档需要保留的历史报告。
+- 全部通过才将目标作业和本地运行清单置为 `READY_FOR_CUTOVER`。这代表本次批准范围已通过工具校验。程序不切换应用，权限、业务函数和触发器替代方案、应用 SQL 与事务行为仍需人工确认。详见[校验算法、实测结果与适用边界](evidence/verification/README.md)。
 
 ## 源端能力探测
 
@@ -147,6 +160,7 @@ make cross        # Linux、Windows、macOS 各 amd64 和 arm64
 make test TAGS=dm8     # 包含 DM8 驱动和档案门禁测试
 make integration-dm8   # 单独运行真实 DM8 测试，要求已有获授权的本地镜像
 make integration-transfer    # SQL Server → DM8 封存、装载、回滚与原生回读
+make integration-verify      # 同一线路的全量校验、差异检测和预算门禁
 make cross TAGS=dm8    # 六个平台的 DM8 探测构建与导入检查
 make integration-kingbasees  # 还需 GOKB_ZIP 和 DBARK_TEST_KINGBASE_SERVER
 make integration-oceanbase   # 要求已有锁定版本的 OceanBase CE 镜像

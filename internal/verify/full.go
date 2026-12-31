@@ -1,0 +1,181 @@
+package verify
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/capture"
+	"github.com/whynpc9/dbark/internal/config"
+	"github.com/whynpc9/dbark/internal/load"
+	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/value"
+)
+
+// Target keeps the namespace lock through publication. The only target
+// changes allowed through this interface are verification state transitions.
+type Target interface {
+	BeginVerification(context.Context, load.Run) error
+	Inventory(context.Context, load.Run, plan.Plan, capture.Manifest) (Inventory, error)
+	Count(context.Context, plan.Entry) (int64, error)
+	Scan(context.Context, plan.Entry, func([]any) error) error
+	FinishVerification(context.Context, string) error
+	Close() error
+}
+
+func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *capture.Reader, m capture.Manifest, dst Target) (Report, error) {
+	if err := validate(run, src.Plan, m); err != nil {
+		return Report{}, err
+	}
+	if err := src.CheckEpoch(m.Epoch); err != nil {
+		return Report{}, err
+	}
+	root, err := openSpool(c.Security.SpoolDir)
+	if err != nil {
+		return Report{}, err
+	}
+	defer root.Close()
+	path := filepath.Join(dir, "verify.json")
+	// A new attempt may replace its own status, never unrelated files.
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		old, err := artifact.ReadFile(path, 64<<20)
+		var prior Report
+		if err != nil || artifact.Decode(old, &prior) != nil || prior.FormatVersion != FormatVersion ||
+			prior.RunID != run.RunID || prior.IdentityHash != run.IdentityHash {
+			return Report{}, artifact.ErrInvalid
+		}
+	}
+	if err := dst.BeginVerification(ctx, run); err != nil {
+		return Report{}, err
+	}
+	report := newReport(run, src.Plan, m)
+	// Re-verification must revoke any previous approval before reading.
+	// A crash can leave VERIFYING, which always requires a new full scan.
+	if err := run.VerificationState(dir, "VERIFYING"); err != nil {
+		return Report{}, err
+	}
+	if err := artifact.ReplaceJSON(path, report); err != nil {
+		return Report{}, err
+	}
+	checkErr := report.check(ctx, root, run, c, src, m, dst)
+	switch {
+	case errors.Is(checkErr, ErrBudget):
+		report.Unverified = append(report.Unverified, "verification_budget_exceeded")
+	case errors.Is(checkErr, value.ErrValue), errors.Is(checkErr, capture.ErrValue):
+		report.Unverified = append(report.Unverified, "invalid_comparison_value")
+	case checkErr != nil:
+		report.Unverified = append(report.Unverified, "verification_interrupted")
+		return report, errors.Join(checkErr, artifact.ReplaceJSON(path, report))
+	}
+	status := "BLOCKED"
+	if checkErr == nil && report.Coverage.ExactTargetScope && report.Coverage.Matched == report.Coverage.Approved &&
+		report.Constraints == "validated" && len(report.Unverified) == 0 {
+		status = "READY_FOR_CUTOVER"
+	}
+	if err := src.CheckFreeze(); err != nil {
+		return report, err
+	}
+	if err := dst.FinishVerification(ctx, status); err != nil {
+		return report, err
+	}
+	report.Status = status
+	report.ReadyForCutover = status == "READY_FOR_CUTOVER"
+	if err := artifact.ReplaceJSON(path, report); err != nil {
+		return Report{}, errors.Join(load.ErrUnknown, err)
+	}
+	if err := run.VerificationState(dir, status); err != nil {
+		return Report{}, errors.Join(load.ErrUnknown, err)
+	}
+	if checkErr != nil {
+		return report, checkErr
+	}
+	if !report.ReadyForCutover {
+		return report, ErrMismatch
+	}
+	return report, nil
+}
+
+func (r *Report) check(ctx context.Context, root *os.Root, run load.Run, c config.Config, src *capture.Reader, m capture.Manifest, dst Target) error {
+	before, err := dst.Inventory(ctx, run, src.Plan, m)
+	if err != nil {
+		return err
+	}
+	if len(before.Tables) != len(src.Plan.Objects) {
+		return artifact.ErrInvalid
+	}
+	r.Coverage.ExactTargetScope = before.ExactScope
+	r.Constraints = "validated"
+	r.Unverified = []string{}
+	for i, o := range src.Plan.Objects {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		enc, err := value.New(o.StableID, src.Plan.Rules, o.Columns)
+		if err != nil {
+			return err
+		}
+		g, shape := run.Tables[i], before.Tables[i]
+		t := Table{ID: o.StableID, Generation: g.Number, SchemaHash: hex.EncodeToString(enc.Schema[:]),
+			SourceFingerprint: o.Fingerprint, TargetShape: shape, Differences: []Difference{}, Problems: []string{}}
+		if !shape.Constraints {
+			r.Constraints = "failed"
+			t.Problems = append(t.Problems, "constraint_mismatch")
+		}
+		if !shape.Receipts {
+			t.Problems = append(t.Problems, "transfer_incomplete")
+		}
+		if shape.PhysicalID != g.PhysicalID || !shape.Matches {
+			t.Problems = append(t.Problems, "structure_or_generation_mismatch")
+			r.Unverified = append(r.Unverified, o.StableID)
+			r.Tables = append(r.Tables, t)
+			continue
+		}
+
+		sourceCount, err := src.Count(ctx, o)
+		if err != nil {
+			return err
+		}
+		left, err := measure(ctx, root, c.Limits, r.BucketBits, enc, sourceCount, func(visit func([]any) error) error {
+			var scanErr error
+			t.CaptureMatched, scanErr = src.FullScan(ctx, o, m.Tables[i], visit)
+			return scanErr
+		})
+		r.PeakBytes = max(r.PeakBytes, left.peak)
+		if err != nil {
+			return err
+		}
+		targetCount, err := dst.Count(ctx, o)
+		if err != nil {
+			return err
+		}
+		right, err := measure(ctx, root, c.Limits, r.BucketBits, enc, targetCount, func(visit func([]any) error) error {
+			return dst.Scan(ctx, o, visit)
+		})
+		r.PeakBytes = max(r.PeakBytes, right.peak)
+		if err != nil {
+			return err
+		}
+		t.compare(left, right)
+		r.Coverage.Scanned++
+		if len(t.Problems) == 0 {
+			r.Coverage.Matched++
+		}
+		r.Tables = append(r.Tables, t)
+	}
+	if err := src.Recheck(ctx, c); err != nil {
+		return err
+	}
+	after, err := dst.Inventory(ctx, run, src.Plan, m)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(before.Tables, after.Tables) || before.ExactScope != after.ExactScope {
+		r.Coverage.ExactTargetScope = false
+		r.Unverified = append(r.Unverified, "target_catalog_changed")
+	}
+	return ctx.Err()
+}

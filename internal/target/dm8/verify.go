@@ -1,0 +1,242 @@
+//go:build dm8
+
+package dm8
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+
+	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/capture"
+	"github.com/whynpc9/dbark/internal/config"
+	"github.com/whynpc9/dbark/internal/load"
+	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/profile"
+	"github.com/whynpc9/dbark/internal/source"
+	"github.com/whynpc9/dbark/internal/target"
+	"github.com/whynpc9/dbark/internal/verify"
+)
+
+// OpenVerifier acquires the same controller locks as apply, without access
+// to create, repair or replace business tables through the returned interface.
+func OpenVerifier(ctx context.Context, c config.Target, report profile.Report) (verify.Target, error) {
+	return openGuarded(ctx, c, report)
+}
+
+const ownerWhere = `NAMESPACE_KEY=? AND OWNER_RUN_ID=? AND PLAN_HASH=? AND CAPTURE_HASH=?
+	AND TARGET_IDENTITY=? AND SOURCE_IDENTITY=? AND EPOCH_HASH=? AND PROFILE_ID=?
+	AND MAPPING_VERSION=? AND ENCODING_VERSION=? AND WRITE_STRATEGY=?`
+
+func ownerArgs(id load.Identity) []any {
+	return []any{id.NamespaceKey, id.RunID, id.PlanHash, id.CaptureHash, id.TargetIdentity, id.SourceIdentity,
+		id.EpochHash, id.ProfileID, id.Rules, id.Encoding, id.Strategy}
+}
+
+func (m *migration) BeginVerification(ctx context.Context, r load.Run) error {
+	if r.DestinationID != m.id || m.owner.RunID != "" {
+		return artifact.ErrInvalid
+	}
+	if err := m.Check(ctx); err != nil {
+		return err
+	}
+	var status string
+	// Compare in Go as well. SQL string equality can ignore padding.
+	id := load.Identity{DestinationID: m.id}
+	err := m.control.QueryRowContext(ctx, `SELECT OWNER_RUN_ID, PLAN_HASH, CAPTURE_HASH,
+		TARGET_IDENTITY, SOURCE_IDENTITY, EPOCH_HASH, PROFILE_ID, MAPPING_VERSION,
+		ENCODING_VERSION, WRITE_STRATEGY, NAMESPACE_KEY, JOB_STATE
+		FROM MIGRATION_JOBS WHERE NAMESPACE_KEY=?`, m.id.NamespaceKey).Scan(&id.RunID, &id.PlanHash,
+		&id.CaptureHash, &id.TargetIdentity, &id.SourceIdentity, &id.EpochHash, &id.ProfileID, &id.Rules,
+		&id.Encoding, &id.Strategy, &id.NamespaceKey, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return artifact.ErrInvalid
+	}
+	if err != nil {
+		return err
+	}
+	if id != r.Identity {
+		return artifact.ErrInvalid
+	}
+	switch status {
+	case "DATA_LOADED", "VERIFYING", "BLOCKED", "READY_FOR_CUTOVER":
+	default:
+		return artifact.ErrInvalid
+	}
+	m.owner = r.Identity
+	if status == "VERIFYING" {
+		return nil
+	}
+	return m.setVerificationState(ctx, status, "VERIFYING")
+}
+
+func (m *migration) FinishVerification(ctx context.Context, status string) error {
+	if status != "READY_FOR_CUTOVER" && status != "BLOCKED" {
+		return artifact.ErrInvalid
+	}
+	return m.setVerificationState(ctx, "VERIFYING", status)
+}
+
+func (m *migration) setVerificationState(ctx context.Context, old, next string) error {
+	if err := m.Check(ctx); err != nil {
+		return err
+	}
+	args := append([]any{next}, ownerArgs(m.owner)...)
+	err := exactlyOne(m.control.ExecContext(ctx, "UPDATE MIGRATION_JOBS SET JOB_STATE=? WHERE "+ownerWhere+" AND JOB_STATE=?", append(args, old)...))
+	if err != nil {
+		return errors.Join(load.ErrUnknown, err)
+	}
+	return nil
+}
+
+func (m *migration) Inventory(ctx context.Context, r load.Run, p plan.Plan, sealed capture.Manifest) (verify.Inventory, error) {
+	var result verify.Inventory
+	if err := m.Check(ctx); err != nil {
+		return result, err
+	}
+	if r.Identity != m.owner {
+		return result, artifact.ErrInvalid
+	}
+	// The current contract contains only ordinary business tables. Indexes
+	// and constraints are checked separately from the object name set.
+	expected := map[string]bool{"MIGRATION_JOBS": true, "TABLE_GENERATIONS": true, "CHUNK_RECEIPTS": true,
+		"TABLE_RECEIPTS": true, "DDL_STEPS": true}
+	for _, o := range p.Objects {
+		expected[o.Name] = true
+	}
+	rows, err := m.control.QueryContext(ctx, `SELECT OBJECT_NAME,OBJECT_TYPE,STATUS FROM USER_OBJECTS`)
+	if err != nil {
+		return result, err
+	}
+	defer rows.Close()
+	result.ExactScope = true
+	for rows.Next() {
+		var name, kind, status string
+		if err := rows.Scan(&name, &kind, &status); err != nil {
+			return result, err
+		}
+		if status != "VALID" {
+			result.ExactScope = false
+		}
+		switch kind {
+		case "INDEX", "CONSTRAINT":
+		case "TABLE":
+			if !expected[name] {
+				result.ExactScope = false
+			}
+			delete(expected, name)
+		default:
+			result.ExactScope = false
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return result, err
+	}
+	if err := rows.Close(); err != nil {
+		return result, err
+	}
+	if len(expected) != 0 {
+		result.ExactScope = false
+	}
+	var jobs, gens, ddl, tables, chunks, indexes int
+	err = m.control.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM MIGRATION_JOBS),
+		(SELECT COUNT(*) FROM TABLE_GENERATIONS),
+		(SELECT COUNT(*) FROM DDL_STEPS),
+		(SELECT COUNT(*) FROM TABLE_RECEIPTS),
+		(SELECT COUNT(*) FROM CHUNK_RECEIPTS),
+		(SELECT COUNT(*) FROM USER_INDEXES WHERE GENERATED<>'Y' OR STATUS<>'VALID')
+		FROM DUAL`).Scan(&jobs, &gens, &ddl, &tables, &chunks, &indexes)
+	if err != nil {
+		return result, err
+	}
+	n := len(p.Objects)
+	if jobs != 1 || gens != n || ddl != n || tables != n || chunks != r.CompletedChunks || indexes != 0 {
+		result.ExactScope = false
+	}
+
+	for i, o := range p.Objects {
+		shape, err := m.inspectTable(ctx, o)
+		if err != nil {
+			return result, err
+		}
+		g, t := r.Tables[i], sealed.Tables[i]
+		statement, err := p.CreateTable(o)
+		if err != nil {
+			return result, err
+		}
+		manifest, err := artifact.Hash(t)
+		if err != nil {
+			return result, err
+		}
+		var found int
+		err = m.control.QueryRowContext(ctx, `SELECT COUNT(*) FROM TABLE_GENERATIONS G
+			JOIN TABLE_RECEIPTS R ON R.RUN_ID=G.RUN_ID AND R.TABLE_ID=G.TABLE_ID
+				AND R.GENERATION_NO=G.GENERATION_NO AND R.PHYSICAL_ID=G.PHYSICAL_ID
+			JOIN DDL_STEPS D ON D.RUN_ID=G.RUN_ID AND D.STEP_ID=G.TABLE_ID AND D.PHYSICAL_ID=G.PHYSICAL_ID
+			WHERE G.RUN_ID=? AND G.TABLE_ID=? AND G.GENERATION_NO=? AND G.PHYSICAL_ID=? AND G.SHAPE_HASH=?
+				AND G.LOAD_STATE='DATA_LOADED' AND D.STEP_STATE='EXPECTED' AND D.EXPECTED_HASH=?
+				AND R.MANIFEST_HASH=? AND R.CHUNK_QTY=? AND R.ROW_QTY=?`,
+			r.RunID, g.TableID, g.Number, g.PhysicalID, o.Fingerprint, artifact.SHA256([]byte(statement)), manifest, len(t.Chunks), t.Rows).Scan(&found)
+		if err != nil {
+			return result, err
+		}
+		err = m.checkChunks(ctx, g, t)
+		if err != nil && !errors.Is(err, target.ErrReceipt) {
+			return result, err
+		}
+		shape.Receipts = found == 1 && err == nil
+		result.Tables = append(result.Tables, shape)
+	}
+	return result, nil
+}
+
+func (m *migration) Count(ctx context.Context, o plan.Entry) (int64, error) {
+	if err := m.Check(ctx); err != nil {
+		return 0, err
+	}
+	var n int64
+	err := m.control.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+o.TargetName).Scan(&n)
+	return n, err
+}
+
+// Scan deliberately has neither range predicates nor ORDER BY. Fetch
+// exact decimals as native decimal text and keep all character bytes.
+func (m *migration) Scan(ctx context.Context, o plan.Entry, visit func([]any) error) error {
+	c, _, err := m.pin(ctx, m.db)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	fields := make([]string, len(o.Columns))
+	for i, col := range o.Columns {
+		q := quoteColumn(col.Name)
+		switch col.Type {
+		case "decimal", "numeric":
+			q = "CAST(" + q + " AS VARCHAR(64))"
+		case "tinyint", "smallint", "int":
+			q = "CAST(" + q + " AS BIGINT)"
+		}
+		fields[i] = q
+	}
+	rows, err := c.QueryContext(ctx, "SELECT "+strings.Join(fields, ",")+" FROM "+o.TargetName)
+	if err != nil {
+		return err
+	}
+	stream := source.NewStream(rows, len(fields))
+	defer stream.Close()
+	for stream.Next(ctx) {
+		row, err := stream.Row().Own()
+		if err != nil {
+			return err
+		}
+		if err := visit(row); err != nil {
+			return err
+		}
+	}
+	if err := stream.Err(); err != nil {
+		return err
+	}
+	return m.Check(ctx)
+}

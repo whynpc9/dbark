@@ -5,7 +5,6 @@ package load
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -100,19 +99,36 @@ type Destination interface {
 
 func (r *Run) save(dir, status string) error {
 	r.Status = status
-	doc, err := json.MarshalIndent(r, "", "  ")
-	if err != nil {
-		return artifact.ErrInvalid
+	r.ReadyForCutover = status == "READY_FOR_CUTOVER"
+	return artifact.ReplaceJSON(filepath.Join(dir, "run.json"), r)
+}
+
+// Read validates the local identity, not its authority. Before advancing a
+// run, the target must independently confirm the owner and physical tables.
+func Read(dir string) (Run, error) {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return Run{}, artifact.ErrInvalid
 	}
-	temp := filepath.Join(dir, ".run-"+rand.Text())
-	if err := artifact.WriteNew(temp, append(doc, '\n')); err != nil {
-		return artifact.ErrInvalid
+	raw, err := artifact.ReadFile(filepath.Join(dir, "run.json"), 64<<20)
+	var r Run
+	if err != nil || artifact.Decode(raw, &r) != nil || r.FormatVersion != FormatVersion ||
+		r.RunID == "" || r.AttemptID == "" || r.RunID == r.AttemptID || r.ReadyForCutover != (r.Status == "READY_FOR_CUTOVER") {
+		return Run{}, artifact.ErrInvalid
 	}
-	if err := os.Rename(temp, filepath.Join(dir, "run.json")); err != nil {
-		_ = os.Remove(temp)
-		return artifact.ErrInvalid
+	hash, err := artifact.Hash(r.Identity)
+	if err != nil || hash != r.IdentityHash {
+		return Run{}, artifact.ErrInvalid
 	}
-	return nil
+	return r, nil
+}
+
+func (r *Run) VerificationState(dir, status string) error {
+	switch status {
+	case "VERIFYING", "BLOCKED", "READY_FOR_CUTOVER":
+		return r.save(dir, status)
+	}
+	return artifact.ErrInvalid
 }
 
 func start(dir string, source *capture.Reader, m capture.Manifest, dest Destination) (Run, error) {

@@ -111,7 +111,7 @@ func (t *chunkTx) Claim(ctx context.Context, key target.Key) error {
 func insertSQL(o plan.Entry) string {
 	var fields, params []string
 	for _, c := range o.Columns {
-		fields = append(fields, `"`+strings.ReplaceAll(c.Name, `"`, `""`)+`"`)
+		fields = append(fields, quoteColumn(c.Name))
 		bind := "?"
 		if c.Type == "decimal" || c.Type == "numeric" {
 			bind = fmt.Sprintf("CAST(? AS DECIMAL(%d,%d))", c.Precision, c.Scale)

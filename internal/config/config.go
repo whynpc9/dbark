@@ -208,5 +208,8 @@ func (c *Config) validate(dir string) error {
 		!envName.MatchString(s.EncryptionKeyEnv) || strings.TrimSpace(s.StateDir) == "" || strings.TrimSpace(s.SpoolDir) == "" {
 		return errors.New("invalid or unsafe security settings")
 	}
+	if !filepath.IsAbs(s.SpoolDir) {
+		c.Security.SpoolDir = filepath.Join(dir, s.SpoolDir)
+	}
 	return nil
 }
