@@ -76,6 +76,7 @@
 2027-01-01 在 Linux amd64、Go 1.27.4、CGO 关闭、SQL Server 2022 CU27 和 [DM8 网关组合](../dm8/README.md)执行 `make integration-evidence` 和 `make integration-recovery`。故障控制只在 `dbarkfaults` 测试构建和独立容器中使用。
 
 - [源库测试](../../cmd/dbark/evidence_test.go)拒绝缺少、撤销和 GUID 错误的记录，拒绝可写库冒充固定源。恢复副本设为只读后封存成功，改回可写后新封存失败，已封存完整包仍能重发相同审批。无键表首个文件落盘后撤销审计，第二个数据文件和完整包清单都没有发布。
+- [中断导出测试](../../cmd/dbark/evidence_test.go)在写完一个数据块后结束进程。重启时首次发现审计撤销、冻结撤销或源库不符后，恢复原证据仍无法封存。完整包和单表 spool 均保留已有文件。错误密钥、损坏的起始记录或导出模式不符会在检查源之前被拒绝，不会据此写入中断记录。
 - [进程测试](../../cmd/dbark/evidence_dm8_test.go)在第二块已认领时由测试管理员断开真实 SQL Server 会话。有独立审计时整块重试一次，DM8 最终五行、四条块回执。限制一次尝试时返回 4，恢复后正确。无审计时阻断并给出处置，重启仍无法续写。
 - R-T18 撤销冻结，或在一次性测试库中使用 [NEW_BROKER](https://learn.microsoft.com/en-us/sql/t-sql/statements/alter-database-transact-sql-set-options?view=sql-server-ver17) 改变身份，DM8 仅保留第一块的两行。R-T19 只修改第一块中已提交行的非键值，行数和最大主键保持原值，审计撤销后第二块未提交。无审计的校验报告包含保证范围提示。
 - 启动 `resume` 时首次发现审计撤销、冻结撤销、冻结版本改变或源库不符，以及启动 `verify` 时首次发现审计撤销，均写入 `source-interrupted`。恢复原证据或连接后重试仍退出 3，运行缓存与目标进度保持原值。

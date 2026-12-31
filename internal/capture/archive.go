@@ -386,7 +386,8 @@ func openArchive(ctx context.Context, c config.Config, path, mode, approved stri
 	r.Limits.TempDiskBudgetBytes -= s.Used()
 	var start startFile
 	initial, err := s.ReadJSON(spool.Start, &start)
-	if err != nil || initial != sealed.Index.Start || !start.matches(r, s.ID, mode, m.Archive.Folder) {
+	if err != nil || initial != sealed.Index.Start || !start.matches(p, s.ID, mode, m.Archive.Folder) ||
+		r.CheckEpoch(start.Base.Epoch) != nil {
 		return nil, Manifest{}, artifact.ErrInvalid
 	}
 	a.refs = []spool.Ref{initial, last}
@@ -434,9 +435,9 @@ func openArchive(ctx context.Context, c config.Config, path, mode, approved stri
 	return r, m, nil
 }
 
-func (f startFile) matches(r *Reader, id, mode, folder string) bool {
+func (f startFile) matches(p plan.Plan, id, mode, folder string) bool {
 	return f.Version == spool.Version && f.ID == id && f.Mode == mode && f.Folder == folder &&
-		f.Base.validate(r.Plan, true) == nil && r.CheckEpoch(f.Base.Epoch) == nil
+		f.Base.validate(p, true) == nil
 }
 
 func equalTable(t, u Table) bool {

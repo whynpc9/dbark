@@ -258,6 +258,19 @@ func (m migration) limitPackageScratch(t *testing.T, dir string, scratch int64) 
 	writeFile(t, m.file("migration.yaml"), []byte(strings.Replace(m.yaml, "limits: {", limits, 1)))
 }
 
+func exportFiles(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sums := make(map[string]string)
+	for _, file := range files {
+		sums[file.Name()] = artifact.SHA256([]byte(readFile(t, filepath.Join(dir, file.Name()))))
+	}
+	return sums
+}
+
 func TestCaptureSQLServerRecoverApproval(t *testing.T) {
 	if os.Getenv("DBARK_INTEGRATION") != "1" {
 		t.Skip("requires SQL Server")
@@ -272,19 +285,7 @@ func TestCaptureSQLServerRecoverApproval(t *testing.T) {
 	if out := m.cli(t, 7, withOutput...); out != "" {
 		t.Fatal("premature approval")
 	}
-	snapshot := func() map[string]string {
-		t.Helper()
-		files, err := os.ReadDir(m.file("package"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		sums := make(map[string]string)
-		for _, file := range files {
-			sums[file.Name()] = artifact.SHA256([]byte(readFile(t, m.file("package/"+file.Name()))))
-		}
-		return sums
-	}
-	before := snapshot()
+	before := exportFiles(t, m.file("package"))
 	if before["manifest.dbk"] == "" {
 		t.Fatal("failure did not occur after sealing")
 	}
@@ -299,7 +300,7 @@ func TestCaptureSQLServerRecoverApproval(t *testing.T) {
 	for _, dest := range []string{"package/extra", "alias/extra", "other.json"} {
 		m.cli(t, 7, append(args, "--out", dest)...)
 	}
-	if !maps.Equal(before, snapshot()) {
+	if !maps.Equal(before, exportFiles(t, m.file("package"))) {
 		t.Fatal("wrote inside the sealed package")
 	}
 	if err := os.Mkdir(m.file("missing"), 0700); err != nil {
@@ -332,7 +333,7 @@ func TestCaptureSQLServerRecoverApproval(t *testing.T) {
 	external := readFile(t, path)
 	// Retrying after --out succeeded but stdout was lost must not
 	// regenerate a nonce, a timestamp or any of the package files.
-	if m.cli(t, 0, withOutput...) != result || m.cli(t, 0, args...) != result || readFile(t, path) != external || !maps.Equal(before, snapshot()) {
+	if m.cli(t, 0, withOutput...) != result || m.cli(t, 0, args...) != result || readFile(t, path) != external || !maps.Equal(before, exportFiles(t, m.file("package"))) {
 		t.Fatal("recovery modified a sealed approval")
 	}
 	writeFile(t, path, []byte("unrelated"))

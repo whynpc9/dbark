@@ -79,15 +79,19 @@ CREATE TABLE dbo.empty_heap18 (n int)`)
 			t.Fatal("interrupted package sealed")
 		}
 	}
-	partial("after_keyed_block", "first")
-	durable := m.file("first/" + keyed + "-00000000.data")
+	partial("after_keyed_block", "changed")
+	durable := m.file("changed/" + keyed + "-00000000.data")
 	stable := readFile(t, durable)
 	writeFile(t, m.file("freeze.json"), []byte(strings.Replace(m.proof, "freeze 8", "freeze 18", 1)))
-	m.cli(t, 7, m.exportArgs("first")...)
+	m.cli(t, 7, m.exportArgs("changed")...)
 	writeFile(t, m.file("freeze.json"), []byte(m.proof))
+	m.cli(t, 3, m.exportArgs("changed")...)
 	if readFile(t, durable) != stable {
 		t.Fatal("changed epoch rewrote an approved block")
 	}
+	partial("after_keyed_block", "first")
+	durable = m.file("first/" + keyed + "-00000000.data")
+	stable = readFile(t, durable)
 	firstHash := m.exportPackage(t, "first")
 	if firstHash != m.exportPackage(t, "first") || stable != readFile(t, durable) {
 		t.Fatal("retry changed the approval or re-exported a durable keyed range")

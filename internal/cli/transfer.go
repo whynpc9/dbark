@@ -112,9 +112,11 @@ func transfer(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stderr, "expected a base64-encoded 32-byte artifact key")
 		return Unsafe
 	}
-	var m capture.Manifest
+	if !recovering {
+		fmt.Fprintln(stderr, "checking freeze evidence, source identity and approved metadata")
+	}
 	if apply {
-		m, err = capture.Read(captureFile, p, captureHash, key)
+		m, err := capture.Read(captureFile, p, captureHash, key)
 		if err != nil || m.Offline() {
 			fmt.Fprintln(stderr, "invalid standalone capture, key or approval")
 			return Unsafe
@@ -123,7 +125,20 @@ func transfer(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 			fmt.Fprintln(stderr, "apply requires a dm8 build")
 			return Blocked
 		}
+		src, err := capture.Open(ctx, c, p, proof)
+		if err != nil {
+			return transferError(stderr, err, Blocked)
+		}
+		defer src.Close()
+		if err := src.CheckEpoch(m.Epoch); err != nil {
+			return transferError(stderr, err, Unsafe)
+		}
+		if err := src.AttachSpools(ctx, c, m); err != nil {
+			return transferError(stderr, err, Unsafe)
+		}
+		return applyCapture(ctx, stdout, stderr, c, src, m, dir)
 	}
+	var m capture.Manifest
 	if recovering {
 		fmt.Fprintln(stderr, "verifying sealed package to recover the original capture approval")
 		m, err = capture.RecoverPackage(ctx, c, p, archive, proof)
@@ -131,22 +146,7 @@ func transfer(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 			return transferError(stderr, err, Unsafe)
 		}
 	} else {
-		fmt.Fprintln(stderr, "checking freeze evidence, source identity and approved metadata")
-		src, err := capture.Open(ctx, c, p, proof)
-		if err != nil {
-			return transferError(stderr, err, Blocked)
-		}
-		defer src.Close()
-		if apply {
-			if err := src.CheckEpoch(m.Epoch); err != nil {
-				return transferError(stderr, err, Unsafe)
-			}
-			if err := src.AttachSpools(ctx, c, m); err != nil {
-				return transferError(stderr, err, Unsafe)
-			}
-			return applyCapture(ctx, stdout, stderr, c, src, m, dir)
-		}
-		m, err = src.Export(ctx, c, archive, captureFile)
+		m, err = capture.Export(ctx, c, p, proof, archive, captureFile)
 		if err != nil {
 			return transferError(stderr, err, Blocked)
 		}

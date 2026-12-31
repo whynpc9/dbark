@@ -4,13 +4,18 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
 	"github.com/whynpc9/dbark/internal/testkit"
 )
@@ -91,6 +96,92 @@ func TestCaptureSQLServerEvidence(t *testing.T) {
 	}
 }
 
+func TestCaptureSQLServerEvidenceExportStartup(t *testing.T) {
+	if os.Getenv("DBARK_INTEGRATION") != "1" {
+		t.Skip("requires SQL Server")
+	}
+	m := prepare(t, testkit.BuildTagged(t, "dbark", "dbarkfaults"), "", "")
+	m.db.SQL(t, `USE dbark8
+CREATE TABLE dbo.heap19 (n int)
+INSERT dbo.heap19 VALUES(1),(1),(2),(2),(3)`)
+	m.dir = t.TempDir()
+	m.yaml = strings.Replace(m.yaml, "security: {", "security: {spool_dir: scratch, ", 1)
+	m.approve(t)
+	audit := m.attest(t, "frozen_writes")
+	for _, scenario := range []string{"audit", "withdrawn_freeze", "source_database", "table_spool", "unauthenticated"} {
+		t.Run(scenario, func(t *testing.T) {
+			dir := m.file(scenario)
+			args := m.exportArgs(scenario)
+			point := "after_keyed_block"
+			if scenario == "table_spool" {
+				point = "after_heap_block"
+				args = append(args[:len(args)-2], "--out", "capture.json")
+				dir = m.file("scratch/tables-" + artifact.SHA256([]byte(m.file("capture.json"))))
+			}
+			stopped := *m
+			stopped.env = append(slices.Clone(m.env), "DBARK_TEST_POINT="+point)
+			stopped.cli(t, 99, args...)
+			file := func(name string) string { return filepath.Join(dir, name) }
+			before := exportFiles(t, dir)
+			if before["start.dbk"] == "" || before["manifest.dbk"] != "" || len(before) < 2 {
+				t.Fatal("expected an interrupted export with a durable block")
+			}
+			t.Cleanup(func() {
+				writeFile(t, m.file("freeze.json"), []byte(m.proof))
+				writeFile(t, m.file("audit.json"), []byte(audit))
+			})
+			bad := *m
+			code := 3
+			switch scenario {
+			case "source_database":
+				code = 7
+				bad.env = []string{strings.Replace(m.env[0], "database=dbark8", "database=master", 1), m.env[1]}
+			case "withdrawn_freeze":
+				writeFile(t, m.file("freeze.json"), []byte(strings.Replace(m.proof, `"writes_stopped":true`, `"writes_stopped":false`, 1)))
+			default:
+				writeFile(t, m.file("audit.json"), []byte(strings.Replace(audit, "unchanged", "revoked", 1)))
+			}
+			if scenario == "table_spool" {
+				// A valid start from a different mode cannot authorize a write.
+				m.cli(t, 7, m.exportArgs(dir)...)
+				if !maps.Equal(before, exportFiles(t, dir)) {
+					t.Fatal("package invocation modified a table spool")
+				}
+			}
+			if scenario == "unauthenticated" {
+				// Without a matching authenticated start there is no authority
+				// to record the revocation against this export.
+				bad.env = append(slices.Clone(m.env), "KEY8="+base64.StdEncoding.EncodeToString(make([]byte, 32)))
+				bad.cli(t, 7, args...)
+				start := readFile(t, file("start.dbk"))
+				writeFile(t, file("start.dbk"), []byte("truncated"))
+				m.cli(t, 7, args...)
+				writeFile(t, file("start.dbk"), []byte(start))
+				if !maps.Equal(before, exportFiles(t, dir)) {
+					t.Fatal("failed authentication changed the export")
+				}
+				writeFile(t, m.file("audit.json"), []byte(audit))
+				m.cli(t, 0, args...)
+				return
+			}
+			bad.cli(t, code, args...)
+			writeFile(t, m.file("freeze.json"), []byte(m.proof))
+			writeFile(t, m.file("audit.json"), []byte(audit))
+			if m.cli(t, 3, args...) != "" {
+				t.Fatal("published an approval after a continuity failure")
+			}
+			after := exportFiles(t, dir)
+			if after["source-interrupted"] == "" {
+				t.Fatal("missing durable interruption record")
+			}
+			delete(after, "source-interrupted")
+			if !maps.Equal(before, after) {
+				t.Fatal("rejected startup rewrote or sealed the incomplete export")
+			}
+		})
+	}
+}
+
 func TestCaptureSQLServerEvidenceDuringHeap(t *testing.T) {
 	if os.Getenv("DBARK_INTEGRATION") != "1" {
 		t.Skip("requires SQL Server")
@@ -156,6 +247,8 @@ INSERT dbo.heap19 VALUES(1),(1),(2),(2),(3)`)
 	if _, err := os.Stat(m.file("partial/" + heap + "-00000000.data")); err != nil {
 		t.Fatal("missing first durable block")
 	}
+	writeFile(t, m.file("audit.json"), []byte(audit))
+	m.cli(t, 3, m.exportArgs("partial")...)
 	for _, name := range []string{heap + "-00000001.data", "manifest.dbk"} {
 		if _, err := os.Lstat(m.file("partial/" + name)); !os.IsNotExist(err) {
 			t.Fatal("export proceeded after revocation", name)

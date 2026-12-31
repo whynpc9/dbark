@@ -20,12 +20,7 @@ type continuity struct {
 	lost atomic.Bool
 }
 
-// TrackSource binds an already checked private run or incomplete export.
-// Install before creating workers so all copies of Reader share the latch.
-func (r *Reader) TrackSource(dir string) error {
-	if r.offline() {
-		return nil
-	}
+func checkContinuity(dir string) error {
 	root, err := artifact.PrivateRoot(dir, false)
 	if err != nil {
 		return artifact.ErrInvalid
@@ -33,6 +28,18 @@ func (r *Reader) TrackSource(dir string) error {
 	defer root.Close()
 	if _, err := root.Lstat(brokenEpoch); !errors.Is(err, os.ErrNotExist) {
 		return failure.ErrContinuity
+	}
+	return nil
+}
+
+// TrackSource binds an already checked private run or incomplete export.
+// Install before creating workers so all copies of Reader share the latch.
+func (r *Reader) TrackSource(dir string) error {
+	if r.offline() {
+		return nil
+	}
+	if err := checkContinuity(dir); err != nil {
+		return err
 	}
 	if r.continuity == nil {
 		r.continuity = &continuity{dir: dir}

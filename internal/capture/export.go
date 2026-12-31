@@ -60,25 +60,30 @@ func RecoverPackage(ctx context.Context, c config.Config, p plan.Plan, dir, proo
 	return m, nil
 }
 
-// Export seals either a self-contained package or just the unkeyed tables
-// needed by a standalone capture. The latter stay under the private spool.
-func (r *Reader) Export(ctx context.Context, c config.Config, dir, out string) (Manifest, error) {
+// Export opens the live source only after identifying the export being
+// resumed. A standalone capture may itself have an interrupted table spool.
+func Export(ctx context.Context, c config.Config, p plan.Plan, proof, dir, out string) (Manifest, error) {
 	mode, folder := complete, ""
 	if dir == "" {
 		var err error
-		dir, folder, err = tableSpool(c, r.Plan, out)
+		dir, folder, err = tableSpool(c, p, out)
 		if err != nil {
 			return Manifest{}, err
 		}
+		mode = tablesOnly
+	}
+	if dir != "" && (p.FormatVersion != plan.FormatVersion || !SeparatePaths(dir, c.Security.SpoolDir, out)) {
+		return Manifest{}, artifact.ErrInvalid
+	}
+	if dir == "" || mode == tablesOnly && HasSeal(dir) {
+		r, err := Open(ctx, c, p, proof)
+		if err != nil {
+			return Manifest{}, err
+		}
+		defer r.Close()
 		if dir == "" {
 			return r.Capture(ctx)
 		}
-		mode = tablesOnly
-	}
-	if r.Plan.FormatVersion != plan.FormatVersion || r.db == nil || !SeparatePaths(dir, c.Security.SpoolDir, out) {
-		return Manifest{}, artifact.ErrInvalid
-	}
-	if mode == tablesOnly && HasSeal(dir) {
 		// The external capture may have failed after sealing the heaps.
 		// Keyed tables still require the original live epoch.
 		src, m, err := openArchive(ctx, c, dir, mode, r.Plan.PlanHash, nil)
@@ -98,22 +103,44 @@ func (r *Reader) Export(ctx context.Context, c config.Config, dir, out string) (
 			return Manifest{}, artifact.ErrInvalid
 		}
 	}
-	s, err := spool.Open(dir, c.Security.EncryptionKeyEnv, true, r.Limits)
+	// Report an existing interruption before the strict package inventory
+	// rejects its marker as a non-package file. TrackSource checks again
+	// under the writer lock.
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		if err := checkContinuity(dir); err != nil {
+			return Manifest{}, err
+		}
+	}
+	s, err := spool.Open(dir, c.Security.EncryptionKeyEnv, true, c.Limits)
 	if err != nil {
 		return Manifest{}, err
 	}
 	defer s.Close()
-	if err := r.TrackSource(dir); err != nil {
-		return Manifest{}, err
-	}
-	begin := startFile{Version: spool.Version, ID: s.ID, Mode: mode, Folder: folder}
+	// Authenticate the start and bind it to this plan and output before
+	// any live check can record a break. Keep the same lock through seal.
+	var begin startFile
 	var first spool.Ref
+	var approved *Epoch
 	if s.Has(spool.Start) {
 		first, err = s.ReadJSON(spool.Start, &begin)
-		if err != nil || !begin.matches(r, s.ID, mode, folder) {
+		if err != nil {
+			return Manifest{}, err
+		}
+		if !begin.matches(p, s.ID, mode, folder) {
 			return Manifest{}, artifact.ErrInvalid
 		}
-	} else {
+		approved = &begin.Base.Epoch
+	}
+	r, err := openLive(ctx, c, p, proof, dir, approved)
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer r.Close()
+	if approved == nil {
+		if err := r.TrackSource(dir); err != nil {
+			return Manifest{}, err
+		}
+		begin = startFile{Version: spool.Version, ID: s.ID, Mode: mode, Folder: folder}
 		begin.Base, err = r.initial(ctx)
 		if err != nil {
 			return Manifest{}, err
@@ -123,13 +150,17 @@ func (r *Reader) Export(ctx context.Context, c config.Config, dir, out string) (
 			return Manifest{}, err
 		}
 	}
+	return r.sealExport(ctx, c, s, begin, first)
+}
+
+func (r *Reader) sealExport(ctx context.Context, c config.Config, s *spool.Store, begin startFile, first spool.Ref) (Manifest, error) {
 	index := fileIndex{Start: first, Tables: []spool.Ref{}}
 	refs := []spool.Ref{first}
 	m := begin.Base
 	m.Tables = slices.Clone(m.Tables)
 	var rows int64
 	for i, o := range r.Plan.Tables() {
-		if mode == tablesOnly && !o.Spool {
+		if begin.Mode == tablesOnly && !o.Spool {
 			continue
 		}
 		if err := r.CheckSource(ctx); err != nil {
@@ -152,7 +183,7 @@ func (r *Reader) Export(ctx context.Context, c config.Config, dir, out string) (
 	if err != nil {
 		return Manifest{}, err
 	}
-	m.Archive = &Archive{ID: s.ID, Mode: mode, Folder: folder, Root: root}
+	m.Archive = &Archive{ID: s.ID, Mode: begin.Mode, Folder: begin.Folder, Root: root}
 	if err := m.Validate(r.Plan); err != nil {
 		return Manifest{}, err
 	}
