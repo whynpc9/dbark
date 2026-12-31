@@ -30,7 +30,8 @@ bin/dbark plan --config migration.yaml --inventory work/inventory.json --out wor
 - `inspect` 使用 SQL Server 2022 系统目录。需要数据库级 `VIEW DEFINITION` 和范围内的 `SELECT`。省略 `source.schemas` 时检查所有用户 schema，指定时按目录原名匹配。缺少权限时保留清单及缺口，返回 3。
 - `plan` 离线读取清单和目标能力证据，不连接源库或目标库。它在新目录生成 `plan.json` 和 `ddl.sql`。审批时请单独保存 `plan_hash`，检查每个对象的裁决、目标映射和数据前提。工件和目录均拒绝覆盖，stdout 输出阶段摘要。
 - 当前支持单 schema、单列整数主键的普通表，覆盖整数、布尔、精确十进制、金额、浮点、有限长文本和二进制、日期时间、UUID 及 rowversion 历史值。缺少关键实测证据或存在范围外对象时，报告保留原因并返回 3。工件格式、摘要或配置范围不符时返回 7。详见[规划规则](evidence/planning/README.md)。
-- v2 计划会标明未来行为变化，包括字符长度单位、时间范围和历史版本机制。若返回 `type_behavior_approval_required`，逐表审阅 `type_mappings`，把同意的 `type_approval_hash` 加入 `policy.type_approvals`，再用新目录生成最终计划。审批不能放行现有值的精度损失。见[类型规则、审批示例和 v1 兼容性](evidence/types/README.md)。
+- 默认生成 v2 计划，标明未来行为变化，包括字符长度单位、时间范围和历史版本机制。若返回 `type_behavior_approval_required`，逐表审阅 `type_mappings`，把同意的 `type_approval_hash` 加入 `policy.type_approvals`，再用新目录生成最终计划。该审批不能放行现有值的精度损失。见[类型规则、审批示例和 v1 兼容性](evidence/types/README.md)。
+- 需要舍去 `time(7)` 的第七位小数秒或将 `datetimeoffset` 统一为 UTC 时，按[逐列审批流程](evidence/transformations/README.md)配置 `policy.transformations`，生成 v3 计划。每列须单独核对影响和审批记录，目标档案须有 `checked_projection` 实测证据。保留 `allow_lossy: false`，禁止全局放宽。缺少批准或出现计划外损失时，规划或封存返回 3。
 
 ## SQL Server → DM8 封存与装载
 
@@ -76,6 +77,7 @@ bin/dbark verify --run-dir work/run --level full
 - 该命令核对目标归属和目录，在两端各执行独立精确计数和全表扫描。按计划的 `verification.bucket_bits` 对规范行摘要分桶、外部排序并保留重复次数。所需时间和临时空间应纳入停写窗口。
 - `security.spool_dir` 相对配置文件所在目录解析。请指定本次运行专用的本地路径，禁止符号链接。临时文件加密存放，受 `limits.temp_disk_budget_bytes` 控制，超限时退出 3，不能降低校验等级。
 - 结果保存在 `work/run/verify.json`。差异返回 6，报告标明表和差异桶，不修复业务数据。重新校验会更新该 run 的校验报告，请先归档需要保留的历史报告。
+- 核对 `conclusion` 和 `loss_report`。有批准转换的计划通过时结论为 `passed_with_approved_changes`，每列记录规则、损失类型、实际受影响行数和审批哈希。stdout 的 `approved_loss_count` 是批准的列数。
 - 全部通过才将目标作业和本地运行清单置为 `READY_FOR_CUTOVER`。这代表本次批准范围已通过工具校验。程序不切换应用，权限、业务函数和触发器替代方案、应用 SQL 与事务行为仍需人工确认。详见[校验算法、实测结果与适用边界](evidence/verification/README.md)。
 
 ## 源端能力探测
@@ -176,6 +178,8 @@ make integration-dm8   # 单独运行真实 DM8 测试，要求已有获授权�
 make integration-transfer    # SQL Server → DM8 封存、装载、回滚与原生回读
 make integration-recovery    # 同一线路的进程中断、断网、提交歧义与缓存重建
 make integration-verify      # 同一线路的全量校验、差异检测和预算门禁
+make integration-types       # 核心类型边界、精度与原生值回读
+make integration-transform   # 逐列批准、停写期漂移、损失报告和目标篡改
 make cross TAGS=dm8    # 六个平台的 DM8 探测构建与导入检查
 make integration-kingbasees  # 还需 GOKB_ZIP 和 DBARK_TEST_KINGBASE_SERVER
 make integration-oceanbase   # 要求已有锁定版本的 OceanBase CE 镜像

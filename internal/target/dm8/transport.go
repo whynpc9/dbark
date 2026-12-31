@@ -6,12 +6,14 @@ import (
 	"context"
 	"crypto/tls"
 	"database/sql/driver"
+	"encoding/binary"
 	"net"
 	"os"
 	"sync"
 	"time"
 
 	"gitee.com/chunanyong/dm"
+	"github.com/whynpc9/dbark/internal/target"
 )
 
 // v1.8.23's cancellation watcher frees statements concurrently with Exec.
@@ -46,9 +48,9 @@ func (d connector) Connect(ctx context.Context) (driver.Conn, error) {
 				raw.Close()
 				return nil, err
 			}
-			return secure, nil
+			return &checkedResponses{Conn: secure}, nil
 		}
-		return bounded{raw}, nil
+		return &checkedResponses{Conn: bounded{raw}}, nil
 	})
 	defer dm.RegisterDialContext("dbark_probe", func(context.Context, string) (net.Conn, error) { return nil, errSession })
 	// Handshake writes negotiated settings back into the vendor connector.
@@ -72,6 +74,52 @@ func (d connector) Connect(ctx context.Context) (driver.Conn, error) {
 		return nil, errSession
 	}
 	return &connection{conn, socket}, nil
+}
+
+// The pinned v1.8.23 driver ignores positive response codes and -7036
+// (rowset size exceeded) before constructing database/sql results. Check
+// the fixed header on the DM side of the verified gateway. Never buffer or
+// log the payload. A warning during COMMIT must remain an unknown outcome.
+type checkedResponses struct {
+	net.Conn
+	header [64]byte
+	have   int
+	body   uint32
+}
+
+func (c *checkedResponses) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if !c.accept(p[:n]) {
+		_ = c.Conn.Close()
+		return 0, target.ErrIncomplete
+	}
+	return n, err
+}
+
+// Reads can end anywhere in a header or span several responses.
+func (c *checkedResponses) accept(p []byte) bool {
+	for len(p) > 0 {
+		if c.body > 0 {
+			n := min(uint64(c.body), uint64(len(p)))
+			p = p[n:]
+			c.body -= uint32(n)
+			continue
+		}
+		n := copy(c.header[c.have:], p)
+		p = p[n:]
+		c.have += n
+		if c.have == len(c.header) {
+			c.have = 0
+			c.body = binary.LittleEndian.Uint32(c.header[6:10])
+			code := int32(binary.LittleEndian.Uint32(c.header[10:14]))
+			// 100 means no matching rows (also checked by RowsAffected).
+			// 111 means the result set has been fully fetched.
+			if int32(c.body) < 0 || code > 0 && code != 100 && code != 111 || code == dm.EC_RN_EXCEED_ROWSET_SIZE.ErrCode {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // Bound a silent endpoint even during handshake, row iteration and COMMIT,

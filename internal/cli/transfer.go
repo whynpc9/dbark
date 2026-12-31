@@ -155,6 +155,8 @@ func transferError(log io.Writer, err error, fallback int) int {
 		code, msg = Interrupted, "interrupted"
 	case errors.As(err, &preflight):
 		code, msg = Blocked, preflight.Error()
+	case errors.Is(err, target.ErrIncomplete), errors.Is(err, source.ErrWarning):
+		code, msg = Blocked, "unhandled warning, incomplete write or stored value mismatch"
 	case errors.Is(err, capture.ErrFreeze), errors.Is(err, capture.ErrLimit), errors.Is(err, capture.ErrValue), errors.Is(err, load.ErrConflict):
 		code = Blocked
 		for _, reason := range []error{capture.ErrFreeze, capture.ErrLimit, capture.ErrValue, load.ErrConflict} {

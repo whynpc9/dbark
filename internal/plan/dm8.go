@@ -30,6 +30,9 @@ func dm8Target(namespace string, r profile.Report, objects []catalog.Object, ver
 		t.Missing = append(t.Missing, "target_environment")
 	}
 	if version == FormatVersion {
+		t.Required = append(t.Required, "checked_projection")
+	}
+	if version >= CoreVersion {
 		t.Required = append(t.Required, "max_inline_row_bytes")
 		if r.Tested("max_inline_row_bytes") {
 			t.InlineBytes = r.Profile.Capabilities["max_inline_row_bytes"].VerifiedBytes

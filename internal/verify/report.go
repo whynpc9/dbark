@@ -11,7 +11,18 @@ import (
 	"github.com/whynpc9/dbark/internal/value"
 )
 
-const FormatVersion = 1
+const FormatVersion = 2
+
+// Loss reports only the changed non-NULL values observed at capture.
+// Full verification independently recounts them before it can pass.
+type Loss struct {
+	TableID      string `json:"table_id"`
+	Column       int    `json:"column_ordinal"`
+	Rule         string `json:"rule"`
+	Affected     int64  `json:"affected_rows"`
+	LossType     string `json:"loss_type"`
+	ApprovalHash string `json:"approval_hash"`
+}
 
 var ErrMismatch = errors.New("full verification found differences")
 
@@ -66,6 +77,7 @@ type ViewStatus struct {
 type Report struct {
 	FormatVersion   int        `json:"format_version"`
 	Status          string     `json:"status"`
+	Conclusion      string     `json:"conclusion,omitzero"`
 	ReadyForCutover bool       `json:"ready_for_cutover"`
 	CreatedAt       time.Time  `json:"created_at"`
 	RunID           string     `json:"run_id"`
@@ -92,9 +104,23 @@ type Report struct {
 	Identities      string     `json:"identity_status"`
 	Views           ViewStatus `json:"views"`
 	ApprovedLosses  []string   `json:"approved_losses"`
+	LossReport      []Loss     `json:"loss_report,omitzero"`
 	Excluded        []string   `json:"excluded_objects"`
 	Unverified      []string   `json:"unverified"`
 	Pending         []string   `json:"application_cutover_pending"`
+}
+
+// A v1 report predates both fields. Omit only their zero values so strict
+// artifact decoding preserves v1 while a v2 no-loss report still writes [].
+func (r Report) compatibleWith(rules string) bool {
+	switch r.FormatVersion {
+	case 1:
+		return rules != plan.TransformRules && r.Conclusion == "" && r.LossReport == nil
+	case FormatVersion:
+		return r.Conclusion != "" && r.LossReport != nil
+	default:
+		return false
+	}
 }
 
 func newReport(r load.Run, p plan.Plan, m capture.Manifest) Report {
@@ -102,15 +128,25 @@ func newReport(r load.Run, p plan.Plan, m capture.Manifest) Report {
 	if p.Rules == plan.LegacyRules {
 		encoding = value.LegacyVersion
 	}
-	return Report{FormatVersion: FormatVersion, Status: "VERIFYING", CreatedAt: time.Now().UTC(),
+	report := Report{FormatVersion: FormatVersion, Status: "VERIFYING", Conclusion: "incomplete", CreatedAt: time.Now().UTC(),
 		RunID: r.RunID, AttemptID: r.AttemptID, IdentityHash: r.IdentityHash, PlanHash: r.PlanHash, CaptureHash: r.CaptureHash,
 		SourceIdentity: r.SourceIdentity, TargetIdentity: r.TargetIdentity, EpochHash: r.EpochHash, EvidenceLevel: m.Epoch.Evidence.Level,
 		Level: p.Verification.Level, Mode: p.Verification.ContentMode, SourceProof: p.Verification.SourceProof,
 		Encoding: encoding, Mapping: p.Rules, BucketBits: p.Verification.BucketBits, Coverage: Coverage{Approved: len(p.Objects)},
 		Tables: []Table{}, Constraints: "unverified", Sequences: "not_applicable", Identities: "not_applicable",
-		Views: ViewStatus{"not_applicable", "not_applicable"}, ApprovedLosses: []string{}, Excluded: []string{},
+		Views: ViewStatus{"not_applicable", "not_applicable"}, ApprovedLosses: []string{}, LossReport: []Loss{}, Excluded: []string{},
 		Unverified: []string{"full_verification_pending"},
 		Pending:    []string{"permissions", "functions_and_triggers", "application_sql_and_transactions", "manual_cutover_decision"}}
+	for i, o := range p.Objects {
+		for j, col := range o.Mappings {
+			if tr := col.Transform; tr != nil {
+				report.ApprovedLosses = append(report.ApprovedLosses, tr.ApprovalHash)
+				report.LossReport = append(report.LossReport, Loss{TableID: o.StableID, Column: col.Column,
+					Rule: tr.Rule, Affected: m.Tables[i].Preflight[j].Affected, LossType: tr.LossType, ApprovalHash: tr.ApprovalHash})
+			}
+		}
+	}
+	return report
 }
 
 func validate(r load.Run, p plan.Plan, m capture.Manifest) error {

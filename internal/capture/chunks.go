@@ -68,7 +68,7 @@ func (b *partition) finish(upper *int64) error {
 	return nil
 }
 
-func (b *partition) visit(key int64, row Row, _ int64) error {
+func (b *partition) visit(key int64, row decoded) error {
 	if b.digest.rows > 0 && key <= b.previous {
 		return ErrValue
 	}
@@ -81,13 +81,7 @@ func (b *partition) visit(key int64, row Row, _ int64) error {
 		}
 	}
 	b.previous = key
-	for i := range b.table.Preflight {
-		b.table.Preflight[i].Checked++
-		if row[i] != nil {
-			b.table.Preflight[i].NonNull++
-		}
-	}
-	return b.digest.add(row)
+	return b.digest.add(row.original)
 }
 
 func (r *Reader) Capture(ctx context.Context) (Manifest, error) {
@@ -95,10 +89,8 @@ func (r *Reader) Capture(ctx context.Context) (Manifest, error) {
 	budget := maxFile / 256
 	for _, o := range r.Plan.Objects {
 		b := partition{table: Table{ID: o.StableID}, target: int64(r.Plan.Chunking.TargetRows), digest: newDigest(o.StableID), budget: &budget}
-		for _, col := range o.Mappings {
-			b.table.Preflight = append(b.table.Preflight, Domain{Column: col.Column, Decision: "exact", Narrowing: col.Narrowing})
-		}
-		if err := r.Scan(ctx, o, Chunk{}, b.visit); err != nil {
+		b.table.Preflight = domains(o)
+		if err := r.scan(ctx, o, Chunk{}, b.table.Preflight, b.visit); err != nil {
 			return Manifest{}, err
 		}
 		// Empty tables also produce one (-inf,+inf) read and a receipt.
@@ -132,12 +124,12 @@ func (r *Reader) Transfer(ctx context.Context, o plan.Entry, c Chunk, write targ
 		used = 0
 		return nil
 	}
-	err := r.Scan(ctx, o, c, func(_ int64, row Row, size int64) error {
+	err := r.scan(ctx, o, c, nil, func(_ int64, row decoded) error {
 		if d.rows >= c.Rows {
 			return artifact.ErrInvalid
 		}
 		// Charge the owned slice and interfaces even for all-NULL values.
-		charge := size + int64(32+32*len(row))
+		charge := row.size + int64(32+32*len(row.projected))
 		if charge > limit {
 			return ErrLimit
 		}
@@ -146,10 +138,10 @@ func (r *Reader) Transfer(ctx context.Context, o plan.Entry, c Chunk, write targ
 				return err
 			}
 		}
-		if err := d.add(row); err != nil {
+		if err := d.add(row.original); err != nil {
 			return err
 		}
-		batch = append(batch, row)
+		batch = append(batch, row.projected)
 		used += charge
 		return nil
 	})

@@ -18,7 +18,7 @@ func sample(t *testing.T, keys []int64, width int) (plan.Plan, Manifest) {
 	budget := 100
 	b := partition{table: Table{ID: "a"}, target: int64(width), digest: newDigest("a"), budget: &budget}
 	for _, k := range keys {
-		if err := b.visit(k, Row{k, nil}, 8); err != nil {
+		if err := b.visit(k, decoded{original: Row{k, nil}}); err != nil {
 			t.Fatal(err)
 		}
 	}

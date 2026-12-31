@@ -42,15 +42,16 @@ type Target struct {
 }
 
 type Policy struct {
-	Consistency     string   `yaml:"consistency" json:"consistency"`
-	ExistingObjects string   `yaml:"existing_objects" json:"existing_objects"`
-	Unsupported     string   `yaml:"unsupported" json:"unsupported"`
-	AllowLossy      bool     `yaml:"allow_lossy" json:"allow_lossy"`
-	Views           string   `yaml:"views" json:"views"`
-	NoStableKey     string   `yaml:"no_stable_key" json:"no_stable_key"`
-	FailFast        bool     `yaml:"fail_fast" json:"fail_fast"`
-	AutoTakeover    bool     `yaml:"auto_takeover" json:"auto_takeover"`
-	TypeApprovals   []string `yaml:"type_approvals" json:"type_approvals,omitempty"`
+	Consistency     string           `yaml:"consistency" json:"consistency"`
+	ExistingObjects string           `yaml:"existing_objects" json:"existing_objects"`
+	Unsupported     string           `yaml:"unsupported" json:"unsupported"`
+	AllowLossy      bool             `yaml:"allow_lossy" json:"allow_lossy"`
+	Views           string           `yaml:"views" json:"views"`
+	NoStableKey     string           `yaml:"no_stable_key" json:"no_stable_key"`
+	FailFast        bool             `yaml:"fail_fast" json:"fail_fast"`
+	AutoTakeover    bool             `yaml:"auto_takeover" json:"auto_takeover"`
+	TypeApprovals   []string         `yaml:"type_approvals" json:"type_approvals,omitempty"`
+	Transformations []Transformation `yaml:"transformations" json:"transformations,omitempty"`
 }
 
 type Verification struct {
@@ -189,6 +190,9 @@ func (c *Config) validate(dir string) error {
 	p := c.Policy
 	if p.AllowLossy {
 		return errors.New("policy.allow_lossy must be false: lossy changes require individual approvals")
+	}
+	if err := p.NormalizeTransformations(); err != nil {
+		return err
 	}
 	slices.Sort(p.TypeApprovals)
 	for i, hash := range p.TypeApprovals {

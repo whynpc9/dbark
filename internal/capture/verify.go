@@ -2,9 +2,11 @@ package capture
 
 import (
 	"context"
+	"slices"
 
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/source"
 )
 
 // Count is independent of range discovery, transfer receipts and row iteration.
@@ -15,8 +17,12 @@ func (r *Reader) Count(ctx context.Context, o plan.Entry) (int64, error) {
 	}
 	defer conn.Close()
 	var n int64
+	ctx, check := source.CheckMessages(ctx)
 	err = conn.QueryRowContext(ctx, "SELECT COUNT_BIG(*) FROM "+o.Qualified()).Scan(&n)
-	return n, err
+	if err != nil {
+		return 0, err
+	}
+	return n, check()
 }
 
 // FullScan never uses capture ranges as predicates. The caller gets every
@@ -26,15 +32,16 @@ func (r *Reader) FullScan(ctx context.Context, o plan.Entry, sealed Table, visit
 	i := 0
 	d := newDigest(o.StableID)
 	same := true
-	err := r.Scan(ctx, o, Chunk{}, func(key int64, row Row, _ int64) error {
-		if err := visit(row); err != nil {
+	observed := domains(o)
+	err := r.scan(ctx, o, Chunk{}, observed, func(key int64, row decoded) error {
+		if err := visit(row.projected); err != nil {
 			return err
 		}
 		if !same || i >= len(sealed.Chunks) {
 			same = false
 			return nil
 		}
-		if err := d.add(row); err != nil {
+		if err := d.add(row.original); err != nil {
 			return err
 		}
 		want := sealed.Chunks[i]
@@ -47,6 +54,9 @@ func (r *Reader) FullScan(ctx context.Context, o plan.Entry, sealed Table, visit
 	})
 	if err != nil {
 		return false, err
+	}
+	if !slices.Equal(observed, sealed.Preflight) {
+		return false, nil
 	}
 	if sealed.Rows == 0 {
 		return len(sealed.Chunks) == 1 && d.rows == 0 && d.sum() == sealed.Chunks[0].Digest, nil

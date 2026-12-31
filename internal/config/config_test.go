@@ -128,3 +128,23 @@ func TestTypeApprovals(t *testing.T) {
 		}
 	}
 }
+
+func TestTransformationRequests(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "migration.yaml")
+	id := strings.Repeat("a", 64)
+	a := "{table_id: " + id + ", column_ordinal: 3, rule: time_truncate_microseconds_v1, approval_ref: CHANGE-9}"
+	b := strings.Replace(a, "ordinal: 3", "ordinal: 1", 1)
+	load := func(list string) (config.Config, error) {
+		return config.Load(write(t, path, minimal+"policy: {transformations: ["+list+"]}\n"))
+	}
+	if c, err := load(a + "," + b); err != nil || len(c.Policy.Transformations) != 2 || c.Policy.Transformations[0].Column != 1 {
+		t.Fatal("draft rejected or not sorted", err)
+	}
+	for _, bad := range []string{a + "," + a, strings.Replace(a, id, "all", 1), strings.Replace(a, "ordinal: 3", "ordinal: 0", 1),
+		strings.Replace(a, "CHANGE-9", "''", 1), strings.Replace(a, "}", ", approval_hash: bad}", 1),
+		strings.Replace(a, "}", ", approved: true}", 1), strings.Replace(a, "}", ", sql: NEVER_LOG}", 1)} {
+		if _, err := load(bad); err == nil || strings.Contains(err.Error(), "NEVER_LOG") {
+			t.Fatal("unsafe transformation request accepted or leaked")
+		}
+	}
+}

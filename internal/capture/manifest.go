@@ -19,10 +19,11 @@ import (
 )
 
 const (
-	FormatVersion  = 1
-	LegacyEncoding = "sqlserver_basic_v1"
-	Encoding       = "sqlserver_core_v2"
-	maxFile        = 64 << 20
+	FormatVersion     = 1
+	LegacyEncoding    = "sqlserver_basic_v1"
+	Encoding          = "sqlserver_core_v2"
+	TransformEncoding = "sqlserver_transform_v3"
+	maxFile           = 64 << 20
 )
 
 var (
@@ -69,11 +70,25 @@ type Table struct {
 // Domain records the exhaustive value check in the sealed manifest. It
 // deliberately contains no sample, minimum or maximum business value.
 type Domain struct {
-	Column    int    `json:"column_ordinal"`
-	Checked   int64  `json:"checked"`
-	NonNull   int64  `json:"non_null"`
-	Decision  string `json:"decision"`
-	Narrowing bool   `json:"structural_narrowing,omitempty"`
+	Column       int    `json:"column_ordinal"`
+	Checked      int64  `json:"checked"`
+	NonNull      int64  `json:"non_null"`
+	Decision     string `json:"decision"`
+	Narrowing    bool   `json:"structural_narrowing,omitempty"`
+	ApprovalHash string `json:"approval_hash,omitempty"`
+	Affected     int64  `json:"affected_rows,omitempty"`
+}
+
+func domains(o plan.Entry) []Domain {
+	var out []Domain
+	for _, m := range o.Mappings {
+		d := Domain{Column: m.Column, Decision: "exact", Narrowing: m.Narrowing}
+		if m.Transform != nil {
+			d.Decision, d.ApprovalHash = "approved_transform", m.Transform.ApprovalHash
+		}
+		out = append(out, d)
+	}
+	return out
 }
 
 func EncodingFor(rules string) string {
@@ -82,6 +97,8 @@ func EncodingFor(rules string) string {
 		return LegacyEncoding
 	case plan.Rules:
 		return Encoding
+	case plan.TransformRules:
+		return TransformEncoding
 	}
 	return ""
 }
@@ -90,10 +107,16 @@ func (t Table) checked(o plan.Entry) bool {
 	if len(t.Preflight) != len(o.Mappings) {
 		return false
 	}
-	for i, d := range t.Preflight {
+	for i, want := range domains(o) {
+		d := t.Preflight[i]
 		m := o.Mappings[i]
-		if d.Column != m.Column || d.Checked != t.Rows || d.NonNull < 0 || d.NonNull > d.Checked ||
-			!m.Canonical.Nullable && d.NonNull != d.Checked || d.Decision != "exact" || d.Narrowing != m.Narrowing {
+		if d.Checked != t.Rows || d.NonNull < 0 || d.NonNull > d.Checked ||
+			!m.Canonical.Nullable && d.NonNull != d.Checked || d.Affected < 0 || d.Affected > d.NonNull ||
+			m.Transform == nil && d.Affected != 0 || m.Transform != nil && (!m.Transform.Approved || m.Transform.ApprovalHash == "") {
+			return false
+		}
+		want.Checked, want.NonNull, want.Affected = d.Checked, d.NonNull, d.Affected
+		if want != d {
 			return false
 		}
 	}

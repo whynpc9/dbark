@@ -25,6 +25,7 @@ var checks = []string{
 	"exact_decimal", "unicode", "local_timestamp", "datetime_offset", "uuid", "binary", "null", "empty_string", "empty_binary",
 	"golden_write", "bulk_golden_write", "lob_read_mode", "lob_write_mode", "max_verified_value_bytes", "max_verified_row_bytes",
 	"max_bind_parameters", "max_statement_bytes", "core_types_v2", "max_decimal_precision", "max_inline_row_bytes",
+	"checked_projection",
 }
 
 // Run emits a profile even for a blocked combination. The current native
@@ -194,6 +195,8 @@ func (f *fixture) catalog(ctx context.Context, r *profile.Report) {
 }
 
 func (f *fixture) precision(ctx context.Context, r *profile.Report, n int) {
+	record(r, "checked_projection", "same-transaction ordered range readback, prepared rows, decimal scale 9 into scale 8",
+		"accepted unchanged value, detected silent scale loss despite successful write, confirmed rollback", f.storedProjection(ctx))
 	coreErr := f.coreTypes(ctx)
 	record(r, "core_types_v2", "prepared rows, finite IEEE binary64, DATE outside 1582-10-05..14, TIME(6), TIMESTAMP(7), offsets -12:59..+14:00",
 		"independent BIT, float bits, BINARY, decimal, calendar, clock, local and offset FF7 readback matched", coreErr)

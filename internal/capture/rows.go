@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -199,31 +200,93 @@ func decodeField(c catalog.Column, raw any) (any, int64, int64, error) {
 	return v, size, storage, nil
 }
 
-func (r *Reader) decode(o plan.Entry, row Row) (int64, error) {
+// Only the source reader may apply a rule. Validate the original declaration
+// first, then pass its projection through the unchanged exact target checks.
+func transformTime(c catalog.Column, raw any, tr *plan.Transformation) (time.Time, bool, error) {
+	x, ok := raw.(time.Time)
+	typ, err := value.Describe(c)
+	if !ok || err != nil || typ.Check(x) != nil || !tr.Approved {
+		return time.Time{}, false, ErrValue
+	}
+	switch {
+	case tr.Rule == plan.TruncateMicros && c.Type == "time" && c.Scale == 7:
+		remainder := x.Nanosecond() % 1000
+		return x.Add(-time.Duration(remainder)), remainder != 0, nil
+	case tr.Rule == plan.OffsetToUTC && c.Type == "datetimeoffset":
+		_, offset := x.Zone()
+		if offset != 0 {
+			return x.UTC(), true, nil
+		}
+		return x, false, nil
+	}
+	return time.Time{}, false, ErrValue
+}
+
+// The freeze digest always sees the original value, including discarded
+// precision and offsets. Only the projected row may reach the target.
+type decoded struct {
+	original, projected Row
+	size                int64
+}
+
+func (r *Reader) decode(o plan.Entry, row Row, observations []Domain) (decoded, error) {
 	caps := r.Profile.Profile.Capabilities
 	maxValue := min(r.Limits.MaxValueBytes, caps["max_verified_value_bytes"].VerifiedBytes)
-	var size int64
+	out := decoded{original: row, projected: row}
+	split := false
 	// Include a conservative allowance for row and column headers on the
 	// 16 KiB profile. Large objects are outside the basic table contract.
 	storage := plan.InlineOverhead(len(row))
 	for i, c := range o.Columns {
+		var tr *plan.Transformation
+		if i < len(o.Mappings) {
+			tr = o.Mappings[i].Transform
+		}
+		if tr != nil && (r.Plan.Rules != plan.TransformRules || !tr.Approved || tr.ApprovalHash == "" || o.Mappings[i].LossPolicy != "approved_transform") {
+			return decoded{}, ErrValue
+		}
+		if observations != nil {
+			observations[i].Checked++
+		}
 		if row[i] == nil {
 			if !c.Nullable {
-				return 0, ErrValue
+				return decoded{}, ErrValue
 			}
-			if r.Plan.Rules == plan.Rules {
+			if r.Plan.Rules != plan.LegacyRules {
 				storage += plan.FixedInline(c)
 			}
 			continue
 		}
-		v, n, used, err := decodeField(c, row[i])
+		raw := row[i]
+		var changed bool
+		if tr != nil {
+			var err error
+			raw, changed, err = transformTime(c, raw, tr)
+			if err != nil {
+				return decoded{}, &PreflightError{o.StableID, c.Ordinal, "transformation", ErrValue}
+			}
+		}
+		v, n, used, err := decodeField(c, raw)
 		if err != nil {
 			if i < len(o.Mappings) {
-				return 0, &PreflightError{o.StableID, c.Ordinal, o.Mappings[i].Preflight, ErrValue}
+				return decoded{}, &PreflightError{o.StableID, c.Ordinal, o.Mappings[i].Preflight, ErrValue}
 			}
-			return 0, err
+			return decoded{}, err
 		}
-		row[i] = v
+		if observations != nil {
+			observations[i].NonNull++
+			if changed {
+				observations[i].Affected++
+			}
+		}
+		if changed && !split {
+			out.projected = slices.Clone(row)
+			split = true
+		}
+		if !changed {
+			out.original[i] = v
+		}
+		out.projected[i] = v
 		if r.Plan.Rules == plan.LegacyRules {
 			// The original route charged eight bytes for every integer.
 			if _, ok := v.(int64); ok {
@@ -232,21 +295,21 @@ func (r *Reader) decode(o plan.Entry, row Row) (int64, error) {
 		}
 		storage += used
 		if n > maxValue {
-			return 0, &PreflightError{o.StableID, c.Ordinal, "value_bytes", ErrLimit}
+			return decoded{}, &PreflightError{o.StableID, c.Ordinal, "value_bytes", ErrLimit}
 		}
-		size += n
+		out.size += n
 	}
 	inline := r.Plan.Target.InlineBytes
 	if r.Plan.Rules == plan.LegacyRules {
 		inline = 8192
 	}
-	if storage > inline || size > caps["max_verified_row_bytes"].VerifiedBytes {
-		return 0, ErrLimit
+	if storage > inline || out.size > caps["max_verified_row_bytes"].VerifiedBytes {
+		return decoded{}, ErrLimit
 	}
-	return size, nil
+	return out, nil
 }
 
-func (r *Reader) Scan(ctx context.Context, o plan.Entry, bounds Chunk, visit func(int64, Row, int64) error) error {
+func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, observations []Domain, visit func(int64, decoded) error) error {
 	conn, err := r.pin(ctx)
 	if err != nil {
 		return err
@@ -256,6 +319,7 @@ func (r *Reader) Scan(ctx context.Context, o plan.Entry, bounds Chunk, visit fun
 	if pk < 0 {
 		return ErrValue
 	}
+	ctx, check := source.CheckMessages(ctx)
 	rows, err := conn.QueryContext(ctx, q, args...)
 	if err != nil {
 		return err
@@ -274,15 +338,18 @@ func (r *Reader) Scan(ctx context.Context, o plan.Entry, bounds Chunk, visit fun
 			return ErrValue
 		}
 		previous, seen = id, true
-		size, err := r.decode(o, values)
+		pair, err := r.decode(o, values, observations)
 		if err != nil {
 			return err
 		}
-		if err = visit(id, values, size); err != nil {
+		if err = visit(id, pair); err != nil {
 			return err
 		}
 	}
 	if err = stream.Err(); err != nil {
+		return err
+	}
+	if err := check(); err != nil {
 		return err
 	}
 	return r.CheckFreeze()

@@ -13,20 +13,21 @@ import (
 // Mapping describes one exact-value route. SQL execution always renders
 // from the typed source declaration, never from the strings in a plan file.
 type Mapping struct {
-	Column     int        `json:"column_ordinal"`
-	Source     string     `json:"source_type"`
-	Target     string     `json:"target_type"`
-	Canonical  value.Type `json:"canonical"`
-	Encoding   string     `json:"encoding_version"`
-	Read       string     `json:"source_read"`
-	Bind       string     `json:"target_bind"`
-	Preflight  string     `json:"capture_preflight"`
-	Required   []string   `json:"required_capabilities,omitempty"`
-	Behavior   []string   `json:"behavior_changes,omitempty"`
-	Narrowing  bool       `json:"structural_narrowing,omitempty"`
-	Rules      string     `json:"rules"`
-	LossPolicy string     `json:"loss_policy"`
-	Decision   Decision   `json:"decision"`
+	Column     int             `json:"column_ordinal"`
+	Source     string          `json:"source_type"`
+	Target     string          `json:"target_type"`
+	Canonical  value.Type      `json:"canonical"`
+	Encoding   string          `json:"encoding_version"`
+	Read       string          `json:"source_read"`
+	Bind       string          `json:"target_bind"`
+	Preflight  string          `json:"capture_preflight"`
+	Required   []string        `json:"required_capabilities,omitempty"`
+	Behavior   []string        `json:"behavior_changes,omitempty"`
+	Narrowing  bool            `json:"structural_narrowing,omitempty"`
+	Rules      string          `json:"rules"`
+	LossPolicy string          `json:"loss_policy"`
+	Transform  *Transformation `json:"transformation,omitempty"`
+	Decision   Decision        `json:"decision"`
 }
 
 func basicType(name string) bool {
@@ -188,7 +189,7 @@ func maxInline(c catalog.Column) int64 {
 
 // Approval is per table and target. It acknowledges differences in future
 // behavior only. No approval here can authorize changing a stored value.
-func (o *Entry) mapTypes(target Target, approved []string) (bool, error) {
+func (o *Entry) mapTypes(target Target, approved []string, rules string) (bool, error) {
 	var changed bool
 	mandatory := InlineOverhead(len(o.Columns))
 	worst := mandatory
@@ -201,6 +202,7 @@ func (o *Entry) mapTypes(target Target, approved []string) (bool, error) {
 	tooWide := target.InlineBytes > 0 && mandatory > target.InlineBytes
 	for _, c := range o.Columns {
 		m := mapping(c)
+		m.Rules = rules
 		if target.InlineBytes > 0 && worst > target.InlineBytes && m.Decision != Blocked {
 			switch c.Type {
 			case "binary", "varbinary", "char", "nchar", "varchar", "nvarchar":
