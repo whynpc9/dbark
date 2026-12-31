@@ -1,0 +1,47 @@
+package cli
+
+import (
+	"runtime"
+	"runtime/debug"
+)
+
+type build struct {
+	GoVersion string `json:"go_version"`
+	OS        string `json:"os"`
+	Arch      string `json:"arch"`
+	Revision  string `json:"revision,omitempty"`
+	Modified  bool   `json:"modified"`
+}
+
+type versionResult struct {
+	Result
+	Version   string         `json:"version"`
+	Build     *build         `json:"build,omitempty"`
+	Adapters  []string       `json:"adapters"`
+	Protocols map[string]int `json:"protocols,omitempty"`
+}
+
+func versionInfo(verbose bool) versionResult {
+	v := versionResult{
+		Result: Result{Status: "version"}, Version: "dev", Adapters: []string{},
+	}
+	b := &build{GoVersion: runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		if info.Main.Version != "" && info.Main.Version != "(devel)" {
+			v.Version = info.Main.Version
+		}
+		for _, s := range info.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				b.Revision = s.Value
+			case "vcs.modified":
+				b.Modified = s.Value == "true"
+			}
+		}
+	}
+	if verbose {
+		v.Build = b
+		v.Protocols = map[string]int{"cli": 1, "config": 1}
+	}
+	return v
+}

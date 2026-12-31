@@ -1,0 +1,110 @@
+package config_test
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/whynpc9/dbark/internal/config"
+)
+
+const minimal = `format_version: 1
+source: {kind: postgresql, dsn_env: DBARK_TEST_SOURCE}
+target: {kind: dm8, dsn_env: DBARK_TEST_TARGET, namespace: fresh}
+`
+
+func write(t *testing.T, path, content string) string {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestDefaultsAndReferences(t *testing.T) {
+	path := write(t, filepath.Join(t.TempDir(), "config.yaml"), minimal)
+	c, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, s := c.Policy, c.Security
+	if p.ExistingObjects != "fail" || p.Unsupported != "fail" || p.AllowLossy || p.AutoTakeover || !p.FailFast ||
+		p.Consistency != "frozen_writes" || p.NoStableKey != "table_spool" ||
+		c.Verification.Level != "full" || c.Verification.SourceProof != "independent_scan" ||
+		!s.TLSVerify || s.LogRowValues || s.SensitiveArtifactsEncryption != "required" ||
+		c.Limits.TempDiskBudgetBytes != 50<<30 {
+		t.Fatal("unsafe or unexpected defaults")
+	}
+	t.Setenv("DBARK_TEST_SOURCE", "")
+	if _, err := c.Source.Resolve(); err == nil {
+		t.Fatal("empty environment reference resolved")
+	}
+	t.Setenv("DBARK_TEST_SOURCE", "synthetic")
+	if got, err := c.Source.Resolve(); err != nil || got != "synthetic" {
+		t.Fatal("failed to resolve environment reference")
+	}
+}
+
+func TestInvalidConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	for _, input := range []string{
+		"", "{}", "invalid yaml: [", minimal + "---\n{}",
+		minimal + "other: 1", minimal + "security: {tls_verfy: true}",
+		minimal + "policy: {allow_lossy: true, allow_lossy: false}",
+		minimal + "policy: {auto_takeover: true}", minimal + "policy: {existing_objects: drop}",
+		minimal + "security: {tls_verify: false}", minimal + "security: {log_row_values: true}",
+		minimal + "security: {sensitive_artifacts_encryption: none}",
+		minimal + "verification: {bucket_bits: 0}", minimal + "verification: {level: null}",
+		minimal + "limits: {workers: -1}", minimal + "limits: {batch_rows: 1.5}",
+		strings.Replace(minimal, "format_version: 1", "format_version: 2", 1),
+		strings.Replace(minimal, "kind: postgresql", "kind: unsupported", 1),
+		strings.Replace(minimal, "dsn_env: DBARK_TEST_TARGET", "dsn: 'dm://DO_NOT_ECHO'", 1),
+		strings.Replace(minimal, "DBARK_TEST_SOURCE", "'postgres://DO_NOT_ECHO'", 1),
+		strings.Replace(minimal, "DBARK_TEST_SOURCE", "DBARK_TEST_SOURCE, dsn_file: private", 1),
+		strings.Replace(minimal, ", dsn_env: DBARK_TEST_SOURCE", "", 1),
+	} {
+		_, err := config.Load(write(t, path, input))
+		if err == nil || strings.Contains(err.Error(), "DO_NOT_ECHO") {
+			t.Errorf("expected sanitized rejection of %q, got %v", input, err)
+		}
+	}
+}
+
+func TestPrivateFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix file permissions")
+	}
+	dir := t.TempDir()
+	path := write(t, filepath.Join(dir, "config.yaml"), strings.Replace(minimal, "dsn_env: DBARK_TEST_SOURCE", "dsn_file: secret", 1))
+	if _, err := config.Load(path); err == nil {
+		t.Fatal("accepted missing file")
+	}
+	secret := write(t, filepath.Join(dir, "secret"), "synthetic\r\n")
+	c, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.Source.Resolve(); err != nil || got != "synthetic" {
+		t.Fatal("failed to resolve private file relative to configuration")
+	}
+	if err := os.Chmod(secret, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Source.Resolve(); err == nil {
+		t.Fatal("ignored permission change after validation")
+	}
+	if _, err := config.Load(path); err == nil {
+		t.Fatal("accepted world-readable credentials")
+	}
+	if err := os.Remove(secret); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, secret); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.Load(path); err == nil {
+		t.Fatal("accepted credential symlink")
+	}
+}
