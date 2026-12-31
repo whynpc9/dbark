@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -135,10 +136,27 @@ DROP TABLE dbo.empty8`)
 		}
 	}
 	m.rejectPackageChanges(t, heap, firstHash)
+	const page = 6*32 + 28
+	m.limitPackageScratch(t, m.file("offline"), page-1)
+	m.cli(t, 3, m.importArgs("refused")...)
+	if _, err := os.Lstat(m.file("refused")); !os.IsNotExist(err) {
+		t.Fatal("over-budget package started a run")
+	}
 	target.AssertSQL(t, `NOT EXISTS(SELECT 1 FROM DBA_TABLES WHERE OWNER='DBARK_PROBE')`)
+	m.limitPackageScratch(t, m.file("offline"), page)
 	m.stopDDL(t, fault, "before_activation", m.importArgs("run")...)
 	m.cli(t, 7, "resume", "--run-dir", "run", "--package", "first")
 	m.cli(t, 0, "resume", "--run-dir", "run", "--package", "offline")
+	// The six-row package fits exactly. A seventh target row must not
+	// borrow space already occupied by the authenticated package.
+	target.Admin(t, `INSERT INTO DBARK_PROBE."heap18" ("n") VALUES (99);
+COMMIT;`)
+	m.cli(t, 3, "verify", "--run-dir", "run", "--package", "offline")
+	if failed := m.details(t, "run"); failed.ReadyForCutover || !slices.Contains(failed.Unverified, "verification_budget_exceeded") {
+		t.Fatal("target sort ignored package bytes")
+	}
+	target.Admin(t, `DELETE FROM DBARK_PROBE."heap18" WHERE "n"=99;
+COMMIT;`)
 	firstReport := m.verifyPackage(t, "run")
 	run, err := load.Read(m.file("run"))
 	if err != nil || !run.ReadyForCutover || run.LoadedRows != 11 {
@@ -313,6 +331,7 @@ INSERT dbo.spool18 VALUES (8,1,0x0001ff),(8,1,0x0001ff),(8,1,0x0001ff),(NULL,NUL
 		t.Fatal("silently replaced spool from live database")
 	}
 	writeFile(t, block, []byte(data))
+	m.limitPackageScratch(t, dir, 5*32+28)
 	m.stopDDL(t, fault, "before_activation", m.applyArgs("run")...)
 	if err := os.Rename(m.file("approved"), m.file("plan")); err != nil {
 		t.Fatal(err)
@@ -321,6 +340,12 @@ INSERT dbo.spool18 VALUES (8,1,0x0001ff),(8,1,0x0001ff),(8,1,0x0001ff),(NULL,NUL
 	m.cli(t, 0, "verify", "--run-dir", "run")
 	target.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE."spool18")=5
         AND (SELECT COUNT(*) FROM DBARK_PROBE."spool18" WHERE "n"=8 AND "flag"=1 AND RAWTOHEX("bytes18")='0001FF')=3`)
+	m.db.SQL(t, `INSERT dbark8.dbo.spool18 (n) VALUES (99)`)
+	m.cli(t, 3, "verify", "--run-dir", "run")
+	if failed := m.details(t, "run"); failed.ReadyForCutover || !slices.Contains(failed.Unverified, "verification_budget_exceeded") {
+		t.Fatal("live source sort ignored table spool bytes")
+	}
+	m.db.SQL(t, `DELETE FROM dbark8.dbo.spool18 WHERE n=99`)
 	m.db.SQL(t, `UPDATE dbark8.dbo.spool18 SET n=10 WHERE n=9`)
 	m.cli(t, 6, "verify", "--run-dir", "run")
 	report := m.details(t, "run")

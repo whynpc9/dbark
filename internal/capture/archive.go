@@ -328,6 +328,8 @@ func (r *Reader) AttachSpools(ctx context.Context, c config.Config, m Manifest) 
 		return err
 	}
 	r.archive = src.archive
+	// Keep the reservation for live source scans and target verification.
+	r.Limits.TempDiskBudgetBytes = src.Limits.TempDiskBudgetBytes
 	return nil
 }
 
@@ -378,6 +380,9 @@ func openArchive(ctx context.Context, c config.Config, path, mode, approved stri
 	a := newArchive(s)
 	a.path, a.approved = path, hash
 	r := &Reader{archive: a, Plan: p, Profile: report, Epoch: ep, Limits: c.Limits, SpoolDir: c.Security.SpoolDir}
+	// The package remains on disk throughout preflight, load and verify.
+	// spool.Open already checked its size against the original budget.
+	r.Limits.TempDiskBudgetBytes -= s.Used()
 	var start startFile
 	initial, err := s.ReadJSON(spool.Start, &start)
 	if err != nil || initial != sealed.Index.Start || !start.matches(r, s.ID, mode, m.Archive.Folder) {

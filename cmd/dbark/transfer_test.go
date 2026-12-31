@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -228,6 +229,26 @@ func (m migration) exportArgs(name string) []string {
 	return []string{"capture", "--plan", "approved/plan.json", "--expected-plan-hash", m.plan.PlanHash, "--freeze-evidence", "freeze.json", "--package-out", name}
 }
 
+// A fixture table fits on one encrypted sort page. Reserve its row hashes
+// and the GCM nonce and tag in addition to the actual sealed file sizes.
+func (m migration) limitPackageScratch(t *testing.T, dir string, scratch int64) {
+	t.Helper()
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget := scratch
+	for _, f := range files {
+		info, err := f.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		budget += info.Size()
+	}
+	limits := fmt.Sprintf("limits: {temp_disk_budget_bytes: %d, ", budget)
+	writeFile(t, m.file("migration.yaml"), []byte(strings.Replace(m.yaml, "limits: {", limits, 1)))
+}
+
 func TestCaptureSQLServerRecoverApproval(t *testing.T) {
 	if os.Getenv("DBARK_INTEGRATION") != "1" {
 		t.Skip("requires SQL Server")
@@ -276,7 +297,16 @@ func TestCaptureSQLServerRecoverApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.env = []string{"SRC8=", m.env[1]}
-	writeFile(t, m.file("migration.yaml"), []byte(strings.Replace(m.yaml, "dsn_env: SRC8, ", "", 1)))
+	m.yaml = strings.Replace(m.yaml, "dsn_env: SRC8, ", "", 1)
+	const page = 5*32 + 28
+	m.limitPackageScratch(t, m.file("package"), page-1)
+	if m.cli(t, 3, withOutput...) != "" {
+		t.Fatal("approved an over-budget package")
+	}
+	if _, err := os.Lstat(m.file("missing/approval.json")); !os.IsNotExist(err) {
+		t.Fatal("published before the bounded sort completed")
+	}
+	m.limitPackageScratch(t, m.file("package"), page)
 	result := m.cli(t, 0, withOutput...)
 	var h capture.Header
 	if json.Unmarshal([]byte(result), &h) != nil || h.PlanHash != m.plan.PlanHash || len(h.CaptureHash) != 64 || h.PackageHash == "" {
