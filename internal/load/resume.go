@@ -91,6 +91,7 @@ func Resume(ctx context.Context, dir string, b Binding, src *capture.Reader, m c
 // InspectLoad rejects receipts out of publication order. No later table
 // can have been scheduled while this one's publication was outstanding.
 func (r *Run) reconcile(ctx context.Context, src *capture.Reader, m capture.Manifest, dst Loader, ledger Ledger) error {
+	entries := src.Plan.Tables()
 	for i, t := range m.Tables {
 		if ledger.Published[t.ID] {
 			continue
@@ -102,7 +103,7 @@ func (r *Run) reconcile(ctx context.Context, src *capture.Reader, m capture.Mani
 			if err := src.CheckFreeze(); err != nil {
 				return err
 			}
-			w, err := r.Work(src.Plan.Objects[i], r.Tables[i], c)
+			w, err := r.Work(entries[i], r.Tables[i], c)
 			if err != nil {
 				return err
 			}

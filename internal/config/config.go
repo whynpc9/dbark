@@ -13,6 +13,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/sqlsyntax"
 )
 
@@ -27,18 +28,20 @@ type Config struct {
 }
 
 type Source struct {
-	Kind       string `yaml:"kind"`
-	Credential `yaml:",inline"`
-	Schemas    []string `yaml:"schemas"`
-	CAFile     string   `yaml:"ca_file"`
+	Kind            string `yaml:"kind"`
+	Credential      `yaml:",inline"`
+	Schemas         []string      `yaml:"schemas"`
+	ExpectedObjects []catalog.Key `yaml:"expected_objects"`
+	CAFile          string        `yaml:"ca_file"`
 }
 
 type Target struct {
-	Kind        string `yaml:"kind"`
-	Credential  `yaml:",inline"`
-	Namespace   string `yaml:"namespace"`
-	ProfileFile string `yaml:"profile_file"`
-	CAFile      string `yaml:"ca_file"`
+	Kind           string `yaml:"kind"`
+	Credential     `yaml:",inline"`
+	Namespace      string          `yaml:"namespace"`
+	SchemaMappings []SchemaMapping `yaml:"schema_mappings"`
+	ProfileFile    string          `yaml:"profile_file"`
+	CAFile         string          `yaml:"ca_file"`
 }
 
 type Policy struct {
@@ -52,6 +55,8 @@ type Policy struct {
 	AutoTakeover    bool             `yaml:"auto_takeover" json:"auto_takeover"`
 	TypeApprovals   []string         `yaml:"type_approvals" json:"type_approvals,omitempty"`
 	Transformations []Transformation `yaml:"transformations" json:"transformations,omitempty"`
+	PrefixApproval  *Approval        `yaml:"prefix_approval" json:"prefix_approval,omitempty"`
+	Exclusions      []Exclusion      `yaml:"exclusions" json:"exclusions,omitempty"`
 }
 
 type Verification struct {
@@ -192,6 +197,9 @@ func (c *Config) validate(dir string) error {
 		return errors.New("policy.allow_lossy must be false: lossy changes require individual approvals")
 	}
 	if err := p.NormalizeTransformations(); err != nil {
+		return err
+	}
+	if err := c.NormalizeScope(); err != nil {
 		return err
 	}
 	slices.Sort(p.TypeApprovals)

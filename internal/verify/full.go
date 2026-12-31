@@ -46,7 +46,7 @@ func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *c
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 		old, err := artifact.ReadFile(path, 64<<20)
 		var prior Report
-		if err != nil || artifact.Decode(old, &prior) != nil || !prior.compatibleWith(src.Plan.Rules) ||
+		if err != nil || artifact.Decode(old, &prior) != nil || !prior.compatibleWith(src.Plan) ||
 			prior.RunID != run.RunID || prior.IdentityHash != run.IdentityHash {
 			return Report{}, artifact.ErrInvalid
 		}
@@ -89,6 +89,7 @@ func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *c
 	}
 	report.Status = status
 	report.ReadyForCutover = status == "READY_FOR_CUTOVER"
+	report.ScopeComplete = report.ReadyForCutover
 	report.Conclusion = "failed"
 	if report.ReadyForCutover {
 		report.Conclusion = "passed"
@@ -116,13 +117,14 @@ func (r *Report) check(ctx context.Context, root *os.Root, run load.Run, c confi
 	if err != nil {
 		return err
 	}
-	if len(before.Tables) != len(src.Plan.Objects) {
+	entries := src.Plan.Tables()
+	if len(before.Tables) != len(entries) {
 		return artifact.ErrInvalid
 	}
 	r.Coverage.ExactTargetScope = before.ExactScope
 	r.Constraints = "validated"
 	r.Unverified = []string{}
-	for i, o := range src.Plan.Objects {
+	for i, o := range entries {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

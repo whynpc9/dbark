@@ -5,7 +5,7 @@ ifneq ($(findstring kingbasees,$(TAGS)),)
 GO := python3 scripts/with-gokb.py go
 endif
 
-.PHONY: build test integration integration-dm8 integration-transfer integration-recovery integration-verify integration-types integration-transform integration-kingbasees integration-oceanbase cross
+.PHONY: build test integration integration-dm8 integration-transfer integration-recovery integration-verify integration-types integration-transform integration-scope integration-kingbasees integration-oceanbase cross
 build:
 	$(GO) build -trimpath -mod=readonly -tags="$(TAGS)" -o bin/ ./cmd/...
 
@@ -32,6 +32,9 @@ integration-types:
 
 integration-transform:
 	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -timeout=10m -v -run TestTransformSQLServerDM8 ./cmd/dbark
+
+integration-scope:
+	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -timeout=10m -v -run 'TestSQLServerVisibilityAndDependencies|TestScopeSQLServerDM8' ./internal/catalog ./cmd/dbark
 
 integration-kingbasees:
 	DBARK_KINGBASEES_INTEGRATION=1 python3 scripts/with-gokb.py go test -tags=kingbasees -mod=readonly -count=1 -timeout=10m -v ./cmd/adapter-probe ./internal/target/sqlprobe

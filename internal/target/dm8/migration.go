@@ -53,8 +53,7 @@ func openMigration(ctx context.Context, c config.Target, report profile.Report, 
 	if err != nil || e.gateway == nil || e.user != c.Namespace || strings.ContainsAny(e.user, ":@?/\\%\x00\r\n") {
 		return nil, artifact.ErrInvalid
 	}
-	switch strings.ToUpper(e.user) {
-	case "SYS", "SYSDBA", "SYSAUDITOR", "SYSSSO", "SYSTEM":
+	if plan.ReservedDM8Namespace(e.user) {
 		return nil, load.ErrConflict
 	}
 	env := report.Profile.Environment

@@ -48,6 +48,12 @@ func (m migration) cli(t *testing.T, code int, args ...string) string {
 }
 
 func prepare(t *testing.T, bin testkit.Binary, dsn, ca string) *migration {
+	return prepareWithMapping(t, bin, dsn, ca, true)
+}
+
+const dboMapping = "schema_mappings: [{source: dbo}], "
+
+func prepareWithMapping(t *testing.T, bin testkit.Binary, dsn, ca string, explicit bool) *migration {
 	t.Helper()
 	db := testkit.StartDatabase(t, "sqlserver")
 	db.SQL(t, `CREATE DATABASE dbark8
@@ -74,6 +80,9 @@ target: {kind: dm8, dsn_env: DST8, namespace: DBARK_PROBE, ca_file: '` + ca + `'
 limits: {chunk_target_rows: 2, workers: 2, batch_rows: 2}
 security: {encryption_key_env: KEY8}
 `
+	if explicit {
+		m.yaml = strings.Replace(m.yaml, "target: {", "target: {"+dboMapping, 1)
+	}
 	t.Setenv("KEY8", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{17}, 32)))
 	m.env = []string{"SRC8=" + strings.Replace(db.DSN("sa", db.Password), "database=master", "database=dbark8", 1), "DST8=" + dsn}
 	m.approve(t)

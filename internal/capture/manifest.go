@@ -151,13 +151,14 @@ func (m Manifest) Hash() (string, error) {
 // Validate checks the table order, coverage and chunk identities against
 // the approved plan. The reader separately compares the live source epoch.
 func (m Manifest) Validate(p plan.Plan) error {
+	entries := p.Tables()
 	if !p.Executable || p.Chunking.Strategy != "integer_key_ranges" || p.Chunking.TargetRows < 1 ||
 		m.FormatVersion != FormatVersion || m.Encoding == "" || m.Encoding != EncodingFor(p.Rules) || m.PlanHash != p.PlanHash ||
-		len(m.Tables) == 0 || len(m.Tables) != len(p.Objects) {
+		len(m.Tables) == 0 || len(m.Tables) != len(entries) {
 		return artifact.ErrInvalid
 	}
 	for i, t := range m.Tables {
-		if t.ID != p.Objects[i].StableID || len(t.Chunks) == 0 || t.Rows < 0 || !t.checked(p.Objects[i]) {
+		if t.ID != entries[i].StableID || len(t.Chunks) == 0 || t.Rows < 0 || !t.checked(entries[i]) {
 			return artifact.ErrInvalid
 		}
 		remaining := t.Rows

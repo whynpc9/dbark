@@ -119,7 +119,12 @@ func (r *Reader) initialize(ctx context.Context, c config.Config) error {
 	if err != nil {
 		return err
 	}
-	inv, err := catalog.InspectSQLServer(ctx, r.db, c.Source.Schemas)
+	var inv catalog.Inventory
+	if r.Plan.FormatVersion < plan.FormatVersion {
+		inv, err = catalog.InspectLegacySQLServer(ctx, r.db, c.Source.Schemas)
+	} else {
+		inv, err = catalog.InspectSQLServer(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
+	}
 	if err != nil {
 		return err
 	}

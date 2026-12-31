@@ -28,7 +28,7 @@ func TestTransformSQLServerDM8PriorRun(t *testing.T) {
 	}
 	dest := testkit.StartDM8(t)
 	dsn, ca := dest.Gateway(t)
-	m := prepare(t, testkit.Binary(filepath.Join(root, "bin/dbark")), dsn, ca)
+	m := prepareWithMapping(t, testkit.Binary(filepath.Join(root, "bin/dbark")), dsn, ca, false)
 	profile, err := filepath.Abs("../../evidence/dm8/gateway/profile.json")
 	if err != nil {
 		t.Fatal(err)
@@ -62,9 +62,38 @@ func TestTransformSQLServerDM8(t *testing.T) {
 	if os.Getenv("DBARK_INTEGRATION") != "1" || os.Getenv("DBARK_DM8_INTEGRATION") != "1" {
 		t.Skip("run make integration-transform")
 	}
+	runTransform(t, "")
+}
+
+func TestScopeSQLServerDM8PriorRun(t *testing.T) {
+	prev := os.Getenv("DBARK_V3_ROOT")
+	if prev == "" || os.Getenv("DBARK_INTEGRATION") != "1" || os.Getenv("DBARK_DM8_INTEGRATION") != "1" {
+		t.Skip("set DBARK_V3_ROOT to an extracted v3 build")
+	}
+	dir, err := filepath.Abs(prev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runTransform(t, dir)
+}
+
+func runTransform(t *testing.T, prior string) {
+	t.Helper()
 	dest := testkit.StartDM8(t)
 	dsn, root := dest.Gateway(t)
-	m := prepare(t, testkit.BuildTagged(t, "dbark", "dm8"), dsn, root)
+	current := testkit.BuildTagged(t, "dbark", "dm8")
+	bin := current
+	if prior != "" {
+		bin = testkit.Binary(filepath.Join(prior, "bin/dbark"))
+	}
+	m := prepareWithMapping(t, bin, dsn, root, prior == "")
+	if prior != "" {
+		profile, err := filepath.Abs("../../evidence/dm8/gateway/profile.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.yaml = strings.Replace(m.yaml, profile, filepath.Join(prior, "evidence/dm8/gateway/profile.json"), 1)
+	}
 	m.db.SQL(t, `USE dbark8
 CREATE TABLE dbo.loss12 (id int PRIMARY KEY, tm time(7), z datetimeoffset(7), untouched time(7), already_exact time(7))
 INSERT dbo.loss12 VALUES
@@ -197,6 +226,15 @@ AND EXISTS(SELECT 1 FROM DBARK_PROBE."loss12" WHERE "id"=4 AND TO_CHAR("tm",'HH2
 			got.Rule != want.Rule || got.LossType != []string{"fractional_second_precision", "original_utc_offset", "fractional_second_precision"}[i] ||
 			got.Affected != []int64{2, 2, 0}[i] {
 			t.Fatal("incorrect per-column loss report")
+		}
+	}
+	if prior != "" {
+		m.bin = current
+		after := m.verify(t, 0)
+		if m.plan.FormatVersion != plan.TransformVersion || r.FormatVersion != 2 || after.FormatVersion != verify.FormatVersion ||
+			after.IdentityHash != r.IdentityHash || !after.ScopeComplete || after.Scope.Basis != "legacy_selected_only" ||
+			after.Conclusion != r.Conclusion || !slices.Equal(r.LossReport, after.LossReport) {
+			t.Fatal("v3 transformation contract changed on upgrade")
 		}
 	}
 	m.db.SQL(t, drift)

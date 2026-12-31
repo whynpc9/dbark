@@ -4,32 +4,41 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/source"
 )
 
 // InspectSQLServer reads catalog views on one connection. No identifiers
 // from the user or the database are interpolated into the queries. A grant
 // on one schema alone cannot establish visibility of cross-schema policies.
-func InspectSQLServer(ctx context.Context, db *sql.DB, schemas []string) (Inventory, error) {
+func InspectSQLServer(ctx context.Context, db *sql.DB, schemas []string, expected []Key) (Inventory, error) {
+	return inspectSQLServer(ctx, db, schemas, &Discovery{Expected: slices.Clone(expected)})
+}
+
+// Pre-scope plans bind the original v1 snapshot byte for byte. They cannot
+// consume a new checklist, schema map or exclusion approval.
+func InspectLegacySQLServer(ctx context.Context, db *sql.DB, schemas []string) (Inventory, error) {
+	return inspectSQLServer(ctx, db, schemas, nil)
+}
+
+func inspectSQLServer(ctx context.Context, db *sql.DB, schemas []string, discovery *Discovery) (Inventory, error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return Inventory{}, err
 	}
 	defer conn.Close()
-	s := Snapshot{Source: Source{Kind: "sqlserver", Schemas: slices.Clone(schemas)}}
+	s := Snapshot{Source: Source{Kind: "sqlserver", Schemas: slices.Clone(schemas)}, Discovery: discovery}
 	var server string
-	var visible, denied, major int
+	var visible, major int
 	err = conn.QueryRowContext(ctx, `SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')), DB_NAME(),
         CONVERT(nvarchar(128),SERVERPROPERTY('ProductVersion')), CONVERT(int,SERVERPROPERTY('ProductMajorVersion')),
-        COALESCE(HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION'),0),
-        CASE WHEN EXISTS (SELECT 1 FROM sys.database_permissions p JOIN sys.user_token u
-            ON u.principal_id=p.grantee_principal_id
-            WHERE p.state='D' AND p.class IN (1,3,6,10) AND p.permission_name='VIEW DEFINITION')
-            THEN 1 ELSE 0 END`).
-		Scan(&server, &s.Source.Database, &s.Source.ProductVersion, &major, &visible, &denied)
+        COALESCE(HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION'),0)`).
+		Scan(&server, &s.Source.Database, &s.Source.ProductVersion, &major, &visible)
 	if err != nil {
 		return Inventory{}, err
 	}
@@ -40,8 +49,40 @@ func InspectSQLServer(ctx context.Context, db *sql.DB, schemas []string) (Invent
 	if visible != 1 {
 		s.gap(s.Source.Database, "view_definition")
 	}
+	if discovery != nil {
+		discovery.Environment.ClientPlatform = runtime.GOOS + "/" + runtime.GOARCH
+		driver, _ := source.Driver(source.SQLServer)
+		if info, ok := debug.ReadBuildInfo(); ok && driver.Linked(info) {
+			discovery.Environment.Driver = &driver
+		}
+	}
+	if err := s.readSQLServer(ctx, conn); err != nil {
+		// Preserve the identities we could observe on a catalog SELECT
+		// denial. Timeouts, connection loss and other query errors are fatal.
+		var serverErr interface{ SQLErrorNumber() int32 }
+		if discovery == nil || !errors.As(err, &serverErr) || serverErr.SQLErrorNumber() != 229 {
+			return Inventory{}, err
+		}
+		s.gap(s.Source.Database, "catalog_not_visible")
+	}
+	if discovery == nil {
+		return seal(s)
+	}
+	return Seal(s)
+}
+
+func (s *Snapshot) readSQLServer(ctx context.Context, conn *sql.Conn) error {
+	schemas, discovery := s.Source.Schemas, s.Discovery
 	// A lower-level DENY can hide the entire row from sys.objects even
 	// with VIEW DEFINITION at the database level. Its scope may be unknowable.
+	var denied int
+	err := conn.QueryRowContext(ctx, `SELECT CASE WHEN EXISTS (
+        SELECT 1 FROM sys.database_permissions p JOIN sys.user_token u ON u.principal_id=p.grantee_principal_id
+        WHERE p.state='D' AND p.class IN (1,3,6,10) AND p.permission_name='VIEW DEFINITION')
+        THEN 1 ELSE 0 END`).Scan(&denied)
+	if err != nil {
+		return err
+	}
 	if denied != 0 {
 		s.gap(s.Source.Database, "definition_denied")
 	}
@@ -59,7 +100,7 @@ func InspectSQLServer(ctx context.Context, db *sql.DB, schemas []string) (Invent
 		}
 		return nil
 	}); err != nil {
-		return Inventory{}, err
+		return err
 	}
 	for _, name := range schemas {
 		if !found[name] {
@@ -67,6 +108,8 @@ func InspectSQLServer(ctx context.Context, db *sql.DB, schemas []string) (Invent
 		}
 	}
 	objects := make(map[int]int)
+	byID := make(map[int]Key)
+	inScope := make(map[int]int)
 	if err = each(ctx, conn, objectsSQL, func(r *sql.Rows) error {
 		var o Object
 		var features string
@@ -74,8 +117,17 @@ func InspectSQLServer(ctx context.Context, db *sql.DB, schemas []string) (Invent
 		if err := r.Scan(&id, &o.Schema, &o.Name, &o.Parent, &o.Kind, &features, &readable, &definition); err != nil {
 			return err
 		}
+		if discovery != nil {
+			discovery.Database = append(discovery.Database, o.Key())
+			if id != 0 {
+				byID[id] = o.Key()
+			}
+		}
 		if !selected(schemas, o.Schema) {
 			return nil
+		}
+		if id != 0 {
+			inScope[id] = len(s.Objects)
 		}
 		o.Features = flags(features)
 		if readable != 1 {
@@ -96,7 +148,7 @@ func InspectSQLServer(ctx context.Context, db *sql.DB, schemas []string) (Invent
 		s.Objects = append(s.Objects, o)
 		return nil
 	}); err != nil {
-		return Inventory{}, err
+		return err
 	}
 	if err = each(ctx, conn, columnsSQL, func(r *sql.Rows) error {
 		var c Column
@@ -125,14 +177,17 @@ func InspectSQLServer(ctx context.Context, db *sql.DB, schemas []string) (Invent
 		}
 		return nil
 	}); err != nil {
-		return Inventory{}, err
+		return err
 	}
 	for _, index := range objects {
 		if len(s.Objects[index].Columns) == 0 {
 			s.gap(s.Objects[index].Qualified(), "columns_not_visible")
 		}
 	}
-	return Seal(s)
+	if discovery == nil {
+		return nil
+	}
+	return s.details(ctx, conn, byID, inScope)
 }
 
 func (s *Snapshot) gap(scope, reason string) {

@@ -24,7 +24,7 @@ NULL 保留为 NULL。已精确的值不计入损失。转换后的值仍须满�
          approval_ref: CHG-12-1
    ```
 
-3. 在新目录生成待审计划。此时 `plan` 退出 3，保留 `plan.json`。检查 `objects[].type_mappings[].transformation` 的 `rule`、`impact`、`loss_type`、`approval_ref` 和 `approval_hash`，此时 `approved=false`。另行核对未来行为变化的 `type_approval_hash`。规则版本已改变，应使用本轮 v3 草案中的摘要。
+3. 在新目录生成待审计划。此时 `plan` 退出 3，保留 `plan.json`。检查 `objects[].type_mappings[].transformation` 的 `rule`、`impact`、`loss_type`、`approval_ref` 和 `approval_hash`，此时 `approved=false`。另行核对未来行为变化的 `type_approval_hash`。请使用本轮草案中的摘要，旧档案或旧映射下的审批不能替代本轮审核。
 4. 只填入已获批准的摘要。下例假定只有一张表需要行为审批。表 ID 和两类摘要都使用 64 位小写十六进制。
 
    ```yaml
@@ -46,9 +46,9 @@ NULL 保留为 NULL。已精确的值不计入损失。转换后的值仍须满�
 
 ## 装载和验收
 
-- 带转换的计划使用 `plan=3`、`sqlserver_dm8_transform_v3` 和 `sqlserver_transform_v3`。冻结后逐行检查原始声明，只有源读取路径执行转换。加密封存清单保存原值的块摘要、每列预检结果、审批摘要和受影响行数。即使变化只涉及会被舍去的一位，装载和全量校验仍能发现源数据漂移。
-- 装载为 v3 的每张表增加一次逐块、按主键排序的目标回读。在同一事务内比较拟写入行和实际存储行的规范摘要及行数，通过后才可写完成回执。此步骤增加目标读取和事务耗时，须计入停写窗口。回读不应用任何转换。
-- [独立全量校验](../verification/README.md)重新读取两端、核对原值封存摘要和受影响行数，再比较转换后的源值与目标原值。`verify.json` v2 的 `loss_report` 每项记录 `table_id`、`column_ordinal`、`rule`、`affected_rows`、`loss_type`、`approval_hash`。用表 ID 和列序号回查计划。多列可能涉及同一行，各列计数不能相加当作去重行数。报告保留零变化的批准项。
+- 带转换的[新计划](../scope/README.md)使用 `plan=4`，保留 v3 的 `sqlserver_dm8_transform_v3` 和 `sqlserver_transform_v3`。冻结后逐行检查原始声明，只有源读取路径执行转换。加密封存清单保存原值的块摘要、每列预检结果、审批摘要和受影响行数。即使变化只涉及会被舍去的一位，装载和全量校验仍能发现源数据漂移。
+- 使用转换规则时，装载为每张表增加一次逐块、按主键排序的目标回读。在同一事务内比较拟写入行和实际存储行的规范摘要及行数，通过后才可写完成回执。此步骤增加目标读取和事务耗时，须计入停写窗口。回读不应用任何转换。
+- [独立全量校验](../verification/README.md)重新读取两端、核对原值封存摘要和受影响行数，再比较转换后的源值与目标原值。从 v2 报告开始，`verify.json` 中的 `loss_report` 逐项记录 `table_id`、`column_ordinal`、`rule`、`affected_rows`、`loss_type`、`approval_hash`。用表 ID 和列序号回查计划。多列可能涉及同一行，各列计数不能相加当作去重行数。报告保留零变化的批准项。
 - 只有全量校验通过才可进入 `READY_FOR_CUTOVER`。有转换时结论为 `passed_with_approved_changes`，没有转换时为 `passed`。失败或中断时不能把预检计数当作验收证据。请同时检查命令退出码、`conclusion`、`ready_for_cutover` 和冻结记录。应用切换仍需人工决定。
 
 ## 告警和证据边界

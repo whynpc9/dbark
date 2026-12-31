@@ -200,7 +200,7 @@ func (o *Entry) mapTypes(target Target, approved []string, rules string) (bool, 
 	// Even NULL consumes its fixed slot in capture. Only a row whose
 	// minimum fits can be admitted subject to a value preflight.
 	tooWide := target.InlineBytes > 0 && mandatory > target.InlineBytes
-	for _, c := range o.Columns {
+	for _, c := range o.Physical().Columns {
 		m := mapping(c)
 		m.Rules = rules
 		if target.InlineBytes > 0 && worst > target.InlineBytes && m.Decision != Blocked {

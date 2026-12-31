@@ -85,7 +85,7 @@ func ReadBinding(dir string) (Binding, error) {
 // ValidateInputs is shared with independent verification. The plan and
 // capture have already been opened using the externally bound approvals.
 func (r Run) ValidateInputs(p plan.Plan, m capture.Manifest) error {
-	if p.Policy.Consistency != "frozen_writes" || m.Validate(p) != nil || len(r.Tables) != len(p.Objects) ||
+	if p.Policy.Consistency != "frozen_writes" || m.Validate(p) != nil || len(r.Tables) != len(m.Tables) ||
 		r.PlanHash != p.PlanHash || r.ProfileID != p.Target.ProfileID || r.Namespace != p.Target.Namespace ||
 		r.Rules != p.Rules || r.Encoding != m.Encoding || r.SourceIdentity != m.Epoch.SourceIdentity || r.Strategy != "prepared_row" {
 		return artifact.ErrInvalid

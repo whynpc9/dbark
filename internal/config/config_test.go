@@ -148,3 +148,50 @@ func TestTransformationRequests(t *testing.T) {
 		}
 	}
 }
+
+func TestScopeConfiguration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "scope.yaml")
+	id := strings.Repeat("a", 64)
+	table := "{schema: s, kind: table, name: 'a.b'}"
+	mapping := "{source: s, prefix: s_}"
+	exclude := "{object_id: " + id + ", reason: 'manual deployment', approval_ref: EXC-13}"
+	load := func(keys, mappings, prefix, exclusions string) (config.Config, error) {
+		input := `format_version: 1
+source: {kind: sqlserver, dsn_env: SOURCE, expected_objects: [` + keys + `]}
+target: {kind: dm8, dsn_env: TARGET, namespace: NS, schema_mappings: [` + mappings + `]}
+policy: {prefix_approval: {` + prefix + `}, exclusions: [` + exclusions + `]}
+`
+		return config.Load(write(t, path, input))
+	}
+	const ref = "approval_ref: MAP-13"
+	c, err := load(table+", {schema: a, kind: index, parent: t, name: k}", mapping+", {source: a, prefix: a_}", ref, exclude)
+	if err != nil || c.Source.ExpectedObjects[0].Parent != "t" || c.Source.ExpectedObjects[1].Name != "a.b" ||
+		c.Target.SchemaMappings[0].Source != "a" || c.Policy.PrefixApproval.Ref != "MAP-13" ||
+		c.Policy.Exclusions[0].ObjectID != id || c.Policy.Exclusions[0].Ref != "EXC-13" {
+		t.Fatal("scope not normalized", err)
+	}
+	if c, err := load("", "", ref, ""); err != nil || c.Source.ExpectedObjects == nil {
+		t.Fatal("explicit empty checklist lost", err)
+	}
+	for _, bad := range [][4]string{
+		{table + "," + table, mapping, ref, exclude},
+		{"{schema: a, kind: index, name: ix}", mapping, ref, exclude},
+		{"{kind: table, name: NEVER_LOG}", mapping, ref, exclude},
+		{table, mapping + "," + mapping, ref, exclude},
+		{table, "{source: s, prefix: 'x '}", ref, exclude},
+		{table, "{source: s, target: NEVER_LOG}", ref, exclude},
+		{table, mapping, "approval_ref: 'bad ref'", exclude},
+		{table, mapping, ref + ", approval_hash: NEVER_LOG", exclude},
+		{table, mapping, ref, exclude + "," + exclude},
+		{table, mapping, ref, strings.Replace(exclude, id, "all", 1)},
+		{table, mapping, ref, strings.Replace(exclude, "manual deployment", "   ", 1)},
+		{table, mapping, ref, strings.Replace(exclude, "manual deployment", strings.Repeat("字", 171), 1)},
+		{table, mapping, ref, strings.Replace(exclude, "EXC-13", "''", 1)},
+		{table, mapping, ref, strings.Replace(exclude, "}", ", approval_hash: "+strings.ToUpper(id)+"}", 1)},
+		{table, mapping, ref, strings.Replace(exclude, "}", ", approved: true}", 1)},
+	} {
+		if _, err := load(bad[0], bad[1], bad[2], bad[3]); err == nil || strings.Contains(err.Error(), "NEVER_LOG") {
+			t.Error("invalid scope accepted or leaked")
+		}
+	}
+}

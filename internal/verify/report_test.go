@@ -21,6 +21,7 @@ func TestReportVersionAndLossDisclosure(t *testing.T) {
 	}{
 		{"previous", Report{FormatVersion: 1}, true, false},
 		{"previous with changes", Report{FormatVersion: 1, Conclusion: "passed", LossReport: []Loss{}}, false, false},
+		{"previous with disclosure", Report{FormatVersion: 2, Conclusion: "passed", LossReport: []Loss{}}, true, true},
 		{"new without conclusion", Report{FormatVersion: FormatVersion, LossReport: []Loss{}}, false, false},
 		{"new without loss report", Report{FormatVersion: FormatVersion, Conclusion: "passed"}, false, false},
 		{"new", Report{FormatVersion: FormatVersion, Conclusion: "incomplete", LossReport: []Loss{}}, true, true},
@@ -29,6 +30,9 @@ func TestReportVersionAndLossDisclosure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			report := newReport(load.Run{}, plan.Plan{}, capture.Manifest{})
 			report.FormatVersion, report.Conclusion, report.LossReport = tc.r.FormatVersion, tc.r.Conclusion, tc.r.LossReport
+			if tc.r.FormatVersion < FormatVersion {
+				report.ScopeReport = nil
+			}
 			raw, err := json.Marshal(report)
 			if err != nil {
 				t.Fatal(err)
@@ -41,8 +45,10 @@ func TestReportVersionAndLossDisclosure(t *testing.T) {
 			if err := artifact.Decode(raw, &r); err != nil {
 				t.Fatal(err)
 			}
-			if r.compatibleWith(plan.Rules) != tc.core || r.compatibleWith(plan.LegacyRules) != tc.core ||
-				r.compatibleWith(plan.TransformRules) != tc.transformed {
+			if r.compatibleWith(plan.Plan{Contract: plan.Contract{FormatVersion: 2, Rules: plan.Rules}}) != tc.core ||
+				r.compatibleWith(plan.Plan{Contract: plan.Contract{FormatVersion: 1, Rules: plan.LegacyRules}}) != tc.core ||
+				r.compatibleWith(plan.Plan{Contract: plan.Contract{FormatVersion: 3, Rules: plan.TransformRules}}) != tc.transformed ||
+				r.compatibleWith(plan.Plan{Contract: plan.Contract{FormatVersion: 4, Rules: plan.Rules}}) != (tc.core && r.FormatVersion == FormatVersion) {
 				t.Fatal("incorrect report compatibility")
 			}
 		})

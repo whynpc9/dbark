@@ -11,7 +11,7 @@ import (
 	"github.com/whynpc9/dbark/internal/value"
 )
 
-const FormatVersion = 2
+const FormatVersion = 3
 
 // Loss reports only the changed non-NULL values observed at capture.
 // Full verification independently recounts them before it can pass.
@@ -74,56 +74,69 @@ type ViewStatus struct {
 	ResultValidated string `json:"result_validated"`
 }
 
+// Embedded by pointer so old reports retain their exact wire shape. Only
+// successful full verification can mark the approved scope complete.
+type ScopeReport struct {
+	ScopeComplete         bool             `json:"scope_complete"`
+	Scope                 plan.Coverage    `json:"scope"`
+	Exclusions            []plan.Exclusion `json:"exclusions"`
+	EnvironmentUnverified []string         `json:"environment_unverified"`
+}
+
 type Report struct {
-	FormatVersion   int        `json:"format_version"`
-	Status          string     `json:"status"`
-	Conclusion      string     `json:"conclusion,omitzero"`
-	ReadyForCutover bool       `json:"ready_for_cutover"`
-	CreatedAt       time.Time  `json:"created_at"`
-	RunID           string     `json:"run_id"`
-	AttemptID       string     `json:"attempt_id"`
-	IdentityHash    string     `json:"identity_hash"`
-	PlanHash        string     `json:"plan_hash"`
-	CaptureHash     string     `json:"capture_hash"`
-	PackageHash     string     `json:"package_hash"`
-	SourceIdentity  string     `json:"source_identity"`
-	TargetIdentity  string     `json:"target_identity"`
-	EpochHash       string     `json:"epoch_hash"`
-	EvidenceLevel   string     `json:"source_evidence_level"`
-	SourceProof     string     `json:"source_proof"`
-	Level           string     `json:"level"`
-	Mode            string     `json:"content_mode"`
-	Encoding        string     `json:"encoding_version"`
-	Mapping         string     `json:"mapping_version"`
-	BucketBits      int        `json:"bucket_bits"`
-	PeakBytes       int64      `json:"peak_temp_bytes"`
-	Coverage        Coverage   `json:"object_coverage"`
-	Tables          []Table    `json:"tables"`
-	Constraints     string     `json:"constraint_status"`
-	Sequences       string     `json:"sequence_status"`
-	Identities      string     `json:"identity_status"`
-	Views           ViewStatus `json:"views"`
-	ApprovedLosses  []string   `json:"approved_losses"`
-	LossReport      []Loss     `json:"loss_report,omitzero"`
-	Excluded        []string   `json:"excluded_objects"`
-	Unverified      []string   `json:"unverified"`
-	Pending         []string   `json:"application_cutover_pending"`
+	FormatVersion   int       `json:"format_version"`
+	Status          string    `json:"status"`
+	Conclusion      string    `json:"conclusion,omitzero"`
+	ReadyForCutover bool      `json:"ready_for_cutover"`
+	CreatedAt       time.Time `json:"created_at"`
+	RunID           string    `json:"run_id"`
+	AttemptID       string    `json:"attempt_id"`
+	IdentityHash    string    `json:"identity_hash"`
+	PlanHash        string    `json:"plan_hash"`
+	CaptureHash     string    `json:"capture_hash"`
+	PackageHash     string    `json:"package_hash"`
+	SourceIdentity  string    `json:"source_identity"`
+	TargetIdentity  string    `json:"target_identity"`
+	EpochHash       string    `json:"epoch_hash"`
+	EvidenceLevel   string    `json:"source_evidence_level"`
+	SourceProof     string    `json:"source_proof"`
+	Level           string    `json:"level"`
+	Mode            string    `json:"content_mode"`
+	Encoding        string    `json:"encoding_version"`
+	Mapping         string    `json:"mapping_version"`
+	BucketBits      int       `json:"bucket_bits"`
+	PeakBytes       int64     `json:"peak_temp_bytes"`
+	Coverage        Coverage  `json:"object_coverage"`
+	*ScopeReport
+	Tables         []Table    `json:"tables"`
+	Constraints    string     `json:"constraint_status"`
+	Sequences      string     `json:"sequence_status"`
+	Identities     string     `json:"identity_status"`
+	Views          ViewStatus `json:"views"`
+	ApprovedLosses []string   `json:"approved_losses"`
+	LossReport     []Loss     `json:"loss_report,omitzero"`
+	Excluded       []string   `json:"excluded_objects"`
+	Unverified     []string   `json:"unverified"`
+	Pending        []string   `json:"application_cutover_pending"`
 }
 
 // A v1 report predates both fields. Omit only their zero values so strict
 // artifact decoding preserves v1 while a v2 no-loss report still writes [].
-func (r Report) compatibleWith(rules string) bool {
+func (r Report) compatibleWith(p plan.Plan) bool {
 	switch r.FormatVersion {
 	case 1:
-		return rules != plan.TransformRules && r.Conclusion == "" && r.LossReport == nil
+		return p.FormatVersion < plan.TransformVersion && p.Rules != plan.TransformRules && r.Conclusion == "" && r.LossReport == nil && r.ScopeReport == nil
+	case 2:
+		return p.FormatVersion < plan.FormatVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport == nil
 	case FormatVersion:
-		return r.Conclusion != "" && r.LossReport != nil
+		return r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil
 	default:
 		return false
 	}
 }
 
 func newReport(r load.Run, p plan.Plan, m capture.Manifest) Report {
+	entries := p.Tables()
 	encoding := value.Version
 	if p.Rules == plan.LegacyRules {
 		encoding = value.LegacyVersion
@@ -132,12 +145,22 @@ func newReport(r load.Run, p plan.Plan, m capture.Manifest) Report {
 		RunID: r.RunID, AttemptID: r.AttemptID, IdentityHash: r.IdentityHash, PlanHash: r.PlanHash, CaptureHash: r.CaptureHash,
 		SourceIdentity: r.SourceIdentity, TargetIdentity: r.TargetIdentity, EpochHash: r.EpochHash, EvidenceLevel: m.Epoch.Evidence.Level,
 		Level: p.Verification.Level, Mode: p.Verification.ContentMode, SourceProof: p.Verification.SourceProof,
-		Encoding: encoding, Mapping: p.Rules, BucketBits: p.Verification.BucketBits, Coverage: Coverage{Approved: len(p.Objects)},
-		Tables: []Table{}, Constraints: "unverified", Sequences: "not_applicable", Identities: "not_applicable",
+		Encoding: encoding, Mapping: p.Rules, BucketBits: p.Verification.BucketBits, Coverage: Coverage{Approved: len(entries)},
+		ScopeReport: &ScopeReport{Scope: p.ScopeCoverage(), Exclusions: []plan.Exclusion{}, EnvironmentUnverified: []string{"legacy_database_scope", "legacy_environment"}},
+		Tables:      []Table{}, Constraints: "unverified", Sequences: "not_applicable", Identities: "not_applicable",
 		Views: ViewStatus{"not_applicable", "not_applicable"}, ApprovedLosses: []string{}, LossReport: []Loss{}, Excluded: []string{},
 		Unverified: []string{"full_verification_pending"},
 		Pending:    []string{"permissions", "functions_and_triggers", "application_sql_and_transactions", "manual_cutover_decision"}}
-	for i, o := range p.Objects {
+	if p.Scope != nil {
+		report.EnvironmentUnverified = p.Scope.Unverified
+	}
+	for _, o := range p.Objects {
+		if o.Decision == plan.Excluded {
+			report.Excluded = append(report.Excluded, o.StableID)
+			report.Exclusions = append(report.Exclusions, *o.Exclusion)
+		}
+	}
+	for i, o := range entries {
 		for j, col := range o.Mappings {
 			if tr := col.Transform; tr != nil {
 				report.ApprovedLosses = append(report.ApprovedLosses, tr.ApprovalHash)

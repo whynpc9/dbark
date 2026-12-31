@@ -11,7 +11,7 @@ import (
 	"github.com/whynpc9/dbark/internal/artifact"
 )
 
-const FormatVersion = 1
+const FormatVersion = 2
 const MaxBytes = 64 << 20
 
 type Source struct {
@@ -35,19 +35,21 @@ type Column struct {
 }
 
 type Structure struct {
-	Columns    []Column `json:"columns,omitempty"`
-	PrimaryKey []string `json:"primary_key,omitempty"`
-	Features   []string `json:"features,omitempty"`
+	Columns      []Column     `json:"columns,omitempty"`
+	PrimaryKey   []string     `json:"primary_key,omitempty"`
+	Features     []string     `json:"features,omitempty"`
+	Dependencies []Dependency `json:"dependencies,omitempty"`
 }
 
 type Object struct {
-	StableID      string `json:"stable_id"`
-	Schema        string `json:"schema"`
-	Name          string `json:"name"`
-	Parent        string `json:"parent,omitempty"`
-	QualifiedName string `json:"qualified_name"`
-	Kind          string `json:"kind"`
-	Fingerprint   string `json:"structure_fingerprint"`
+	StableID         string `json:"stable_id"`
+	Schema           string `json:"schema"`
+	Name             string `json:"name"`
+	Parent           string `json:"parent,omitempty"`
+	QualifiedName    string `json:"qualified_name"`
+	Kind             string `json:"kind"`
+	Fingerprint      string `json:"structure_fingerprint"`
+	DefinitionDigest string `json:"definition_digest,omitempty"`
 	Structure
 }
 
@@ -57,10 +59,11 @@ type Gap struct {
 }
 
 type Snapshot struct {
-	Source   Source   `json:"source"`
-	Complete bool     `json:"inventory_complete"`
-	Gaps     []Gap    `json:"permission_gaps"`
-	Objects  []Object `json:"objects"`
+	Source    Source     `json:"source"`
+	Complete  bool       `json:"inventory_complete"`
+	Gaps      []Gap      `json:"permission_gaps"`
+	Objects   []Object   `json:"objects"`
+	Discovery *Discovery `json:"discovery,omitempty"`
 }
 
 type Inventory struct {
@@ -90,10 +93,9 @@ func (o *Object) identify(s Source, verify bool) error {
 		(len(s.Schemas) > 0 && !slices.Contains(s.Schemas, o.Schema)) {
 		return artifact.ErrInvalid
 	}
-	id, err := artifact.Hash([]string{s.Kind, s.ServerFingerprint, s.Database, o.Schema, o.Kind, o.Parent, o.Name})
-	if err != nil {
-		return err
-	}
+	id := o.Key().ID(s)
+	slices.SortFunc(o.Dependencies, compareDependency)
+	o.Dependencies = slices.Compact(o.Dependencies)
 	slices.Sort(o.Features)
 	slices.SortFunc(o.Columns, func(a, b Column) int { return cmp.Compare(a.Ordinal, b.Ordinal) })
 	names := make(map[string]bool)
@@ -125,7 +127,23 @@ func (o *Object) identify(s Source, verify bool) error {
 // Seal takes ownership of the snapshot. Primary key order is semantic. Column
 // order follows the catalog ordinal, independent of the order of delivery.
 func Seal(s Snapshot) (Inventory, error) {
+	if s.Discovery == nil {
+		s.Discovery = &Discovery{}
+		for _, o := range s.Objects {
+			s.Discovery.Database = append(s.Discovery.Database, o.Key())
+		}
+	}
+	if err := s.reconcile(false); err != nil {
+		return Inventory{}, err
+	}
+	return seal(s)
+}
+
+func seal(s Snapshot) (Inventory, error) {
 	i := Inventory{FormatVersion: FormatVersion, CreatedAt: time.Now().UTC(), Snapshot: s}
+	if s.Discovery == nil {
+		i.FormatVersion = 1
+	}
 	i.Complete, i.Status = len(i.Gaps) == 0, "inspected"
 	if !i.Complete {
 		i.Status = "incomplete"
@@ -179,9 +197,24 @@ func (i *Inventory) normalize(verify bool) error {
 func Read(path string) (Inventory, error) {
 	data, err := artifact.ReadFile(path, MaxBytes)
 	var i Inventory
-	if err != nil || artifact.Decode(data, &i) != nil || i.FormatVersion != FormatVersion || i.ReadyForCutover ||
+	if err != nil || artifact.Decode(data, &i) != nil || i.ReadyForCutover ||
 		i.Complete != (len(i.Gaps) == 0) || (i.Complete && i.Status != "inspected") ||
-		(!i.Complete && i.Status != "incomplete") || i.normalize(true) != nil {
+		(!i.Complete && i.Status != "incomplete") {
+		return Inventory{}, artifact.ErrInvalid
+	}
+	switch i.FormatVersion {
+	case 1:
+		if i.Discovery != nil || slices.ContainsFunc(i.Objects, func(o Object) bool { return o.DefinitionDigest != "" || len(o.Dependencies) > 0 }) {
+			return Inventory{}, artifact.ErrInvalid
+		}
+	case FormatVersion:
+		if i.Discovery == nil || i.reconcile(true) != nil {
+			return Inventory{}, artifact.ErrInvalid
+		}
+	default:
+		return Inventory{}, artifact.ErrInvalid
+	}
+	if i.normalize(true) != nil {
 		return Inventory{}, artifact.ErrInvalid
 	}
 	return i, nil

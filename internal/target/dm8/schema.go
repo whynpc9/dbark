@@ -167,6 +167,55 @@ func (f *fixture) tableID(ctx context.Context, name string) (int64, error) {
 	return id, err
 }
 
+// Exercise the raw identifier budget, independently of escaping in the SQL.
+// Register cleanup only after a successful CREATE, including unexpected ones.
+func (f *fixture) identifiers(ctx context.Context) (err error) {
+	prefix := f.locks + "_"
+	name := prefix + strings.Repeat("表", (128-len(prefix))/3)
+	name += strings.Repeat("x", 128-len(name))
+	col := strings.Repeat("列", 42) + "ab"
+	for _, tc := range []struct {
+		name, col string
+		want      int32
+	}{
+		{name, col, 0},
+		{name + "X", "ID", -2051},
+		{prefix + "wide", col + "X", -2051},
+		{prefix + "reserved", "ROWID", -2111},
+	} {
+		if err := f.checkGuard(ctx); err != nil {
+			return err
+		}
+		stmt := "CREATE TABLE " + quoteColumn(tc.name) + " (" + quoteColumn(tc.col) + ` INT PRIMARY KEY, "SELECT" INT, "a""b" INT)`
+		_, createErr := f.control.ExecContext(ctx, stmt)
+		if createErr == nil {
+			defer func() {
+				if guardErr := f.checkGuard(ctx); guardErr != nil {
+					err = errors.Join(err, guardErr)
+					return
+				}
+				_, dropErr := f.control.ExecContext(ctx, "DROP TABLE "+quoteColumn(tc.name))
+				err = errors.Join(err, dropErr)
+			}()
+		}
+		if tc.want == 0 && createErr != nil {
+			return createErr
+		}
+		if tc.want != 0 && code(createErr) != tc.want {
+			return errGolden
+		}
+	}
+	var n int
+	if err := f.control.QueryRowContext(ctx, `SELECT COUNT(*) FROM USER_TAB_COLUMNS
+		WHERE TABLE_NAME=? AND COLUMN_NAME IN (?,?,?)`, name, col, "SELECT", `a"b`).Scan(&n); err != nil {
+		return err
+	}
+	if n != 3 {
+		return errGolden
+	}
+	return nil
+}
+
 // Place DDL between a DML marker and ROLLBACK. Observe the catalog and
 // marker independently, then recreate an identical table to test identity.
 func (f *fixture) ddl(ctx context.Context) (implicit, distinct bool, err error) {

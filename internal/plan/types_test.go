@@ -109,6 +109,7 @@ func TestLegacyRulesStayBoundToBasicTypes(t *testing.T) {
 	delete(r.Profile.Environment.Settings, "time_mode")
 	delete(r.Profile.Environment.Settings, "ifun_datetime_mode")
 	legacy := plan.Plan{Contract: plan.Contract{FormatVersion: 1, Rules: plan.LegacyRules}}
+	c.Target.SchemaMappings = nil // v1 predates explicit schema maps.
 	o := basicTable("old")
 	o.Columns = append(o.Columns, catalog.Column{Ordinal: 2, Name: "title", Type: "nvarchar", MaxBytes: 32})
 	seal := func() catalog.Inventory {
