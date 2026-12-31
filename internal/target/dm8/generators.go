@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
@@ -65,35 +64,6 @@ func (m *migration) sequence(ctx context.Context, o plan.Entry, next int64, s *g
 	s.StructureMatches = name == o.PhysicalName() && lo == g.Minimum && hi == g.Maximum && step == 1 && cycle == "N" && order == "N" && cache == 0
 	s.atStart = last == g.Start
 	s.ContinuationMatches = last == next
-	return nil
-}
-
-func (m *migration) CreateSequence(ctx context.Context, o plan.Entry) error {
-	if err := m.Check(ctx); err != nil {
-		return err
-	}
-	if o.Kind != "sequence" || o.Counter == nil || o.Counter.Kind != "sequence" || o.Decision != plan.Auto {
-		return artifact.ErrInvalid
-	}
-	run := m.owner.RunID
-	ddl := o.SequenceDDL()
-	if err := exactlyOne(m.control.ExecContext(ctx, `INSERT INTO DDL_STEPS
-		(RUN_ID,STEP_ID,EXPECTED_HASH,STEP_STATE) VALUES(?,?,?,'INTENT')`, run, o.StableID, artifact.SHA256([]byte(ddl)))); err != nil {
-		return errors.Join(load.ErrUnknown, err)
-	}
-	if _, err := m.control.ExecContext(ctx, strings.TrimSuffix(ddl, ";\n")); err != nil {
-		return errors.Join(load.ErrUnknown, err)
-	}
-	var live generatorState
-	if err := m.sequence(ctx, o, o.Counter.Start, &live); err != nil || !live.StructureMatches || !live.atStart || live.PhysicalID <= 0 {
-		return errors.Join(load.ErrUnknown, err)
-	}
-	err := exactlyOne(m.control.ExecContext(ctx, `UPDATE DDL_STEPS SET STEP_STATE='PENDING',EXPECTED_HASH=?,PHYSICAL_ID=?
-		WHERE RUN_ID=? AND STEP_ID=? AND STEP_STATE='INTENT' AND PHYSICAL_ID IS NULL AND EXPECTED_HASH=?`,
-		m.generatorHash(o, live.PhysicalID), live.PhysicalID, run, o.StableID, artifact.SHA256([]byte(ddl))))
-	if err != nil {
-		return errors.Join(load.ErrUnknown, err)
-	}
 	return nil
 }
 

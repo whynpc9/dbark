@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "profile_id": "dfa680c4c78c6a8372de2dda77e7d957442840bf13cf37547878a16cf259fab0",
+  "profile_id": "93d7d9a96327f8926fe735aa7f7a35613ab98886e895546ec0dd2ae57427a8fc",
   "environment": {
     "adapter": "dm8",
     "role": "target",
@@ -35,7 +35,7 @@
   },
   "environment_fingerprint": "964c1b8279b72a3835792f3542636fa09e0de9fafc22b403ae63b44241595d6b",
   "evidence_file": "evidence.json",
-  "evidence_sha256": "7ec41a95aa7f0e2afc51fc7bd17170a6df17007f1528a47729dae235c5eebfc2",
+  "evidence_sha256": "d875bb6cc05fdd335661073f0266ff73d238c4ef92a6aa82b7e65cf9ab7ceae2",
   "capabilities": {
     "authentication": {
       "state": "supported",
@@ -110,7 +110,7 @@
     "controller_mutex": {
       "state": "supported",
       "provenance": "tested",
-      "limitation": "DBMS_LOCK exclusive session locks at 2*schema ID and 2*schema ID+1; no takeover"
+      "limitation": "DBMS_LOCK exclusive controller at 2*schema ID, shared writers at 2*schema ID+1, no lease takeover"
     },
     "core_types_v2": {
       "state": "supported",
@@ -242,7 +242,7 @@
     "namespace_guard": {
       "state": "supported",
       "provenance": "tested",
-      "limitation": "DBMS_LOCK exclusive session locks at 2*schema ID and 2*schema ID+1; no takeover"
+      "limitation": "DBMS_LOCK exclusive controller at 2*schema ID, shared writers at 2*schema ID+1, no lease takeover"
     },
     "native_tls_verify": {
       "state": "unverified",
@@ -268,7 +268,7 @@
       "state": "supported",
       "provenance": "tested",
       "limitation": "process high-water mark before publication, not a memory bound",
-      "verified_bytes": 97308672
+      "verified_bytes": 94826496
     },
     "query_timeout": {
       "state": "supported",

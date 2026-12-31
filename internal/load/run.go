@@ -88,15 +88,15 @@ func (id Identity) Work(t plan.Entry, g Generation, c capture.Chunk) (Work, erro
 	return Work{t, g, c, target.Key{ID: c.ID, Descriptor: descriptor}}, nil
 }
 
-// Recovery never creates a generation. It may finish only pre-recorded
-// constraint and generator steps after every table receipt is reconciled.
+// Once scheduling begins, the loader can never create a generation.
 type Loader interface {
 	ID() DestinationID
 	MaxWorkers() int
 	Check(context.Context) error
+	Quiescent(context.Context) error
 	Store(Work) target.Store[capture.Row]
 	CompleteTable(context.Context, Generation, capture.Table) error
-	Finalize(context.Context, plan.Entry, Generation) error
+	Finalize(context.Context, plan.Entry, Generation, func() error) error
 	FinalizeGenerators(context.Context, plan.Plan, capture.Manifest, []Generation) error
 	Loaded(context.Context, int, int, int64) error
 	Close() error
@@ -104,19 +104,12 @@ type Loader interface {
 
 type Destination interface {
 	Loader
-	Bootstrap(context.Context, Identity) error
-	CreateSequence(context.Context, plan.Entry) error
-	Create(context.Context, plan.Entry, string) (int64, error)
-	ControlHash(context.Context) (string, error)
-}
-
-type RecoveryTarget interface {
-	Loader
+	Prepare(context.Context, string, Identity, plan.Plan, capture.Manifest, func() error) ([]Generation, string, error)
 	InspectLoad(context.Context, Binding, plan.Plan, capture.Manifest) (Ledger, error)
 }
 
 type Observer interface {
-	Progress(context.Context, Binding) (Progress, error)
+	Progress(context.Context, string, Binding) (Progress, error)
 	Close() error
 }
 
@@ -178,6 +171,9 @@ func start(dir string, source *capture.Reader, m capture.Manifest, dest Destinat
 		return Run{}, artifact.ErrInvalid
 	}
 	if err := r.save(dir, "PREPARING"); err != nil {
+		return Run{}, err
+	}
+	if err := r.seal(dir, "preparation.json", "", true); err != nil {
 		return Run{}, err
 	}
 	return r, nil

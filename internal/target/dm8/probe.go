@@ -139,7 +139,7 @@ func (f *fixture) run(ctx context.Context, r *profile.Report, n int) {
 		if guardErr != nil {
 			r.Record(name, profile.Unverified, "external exclusive orchestration required", "session lock not confirmed; no schema changes attempted")
 		} else {
-			r.Record(name, profile.Supported, "DBMS_LOCK exclusive session locks at 2*schema ID and 2*schema ID+1; no takeover", "competing sessions timed out, release and reacquisition succeeded")
+			r.Record(name, profile.Supported, "DBMS_LOCK exclusive controller at 2*schema ID, shared writers at 2*schema ID+1, no lease takeover", "competing controllers timed out, exclusive conversion blocked by a live writer and succeeded after release")
 		}
 	}
 	if guardErr != nil {
@@ -188,7 +188,7 @@ func (f *fixture) catalog(ctx context.Context, r *profile.Report) {
 		"128 bytes preserved, 129 rejected, quoted keyword and embedded quote round-tripped, ROWID refused as a column", f.identifiers(ctx))
 	r.VerifiedBytes("max_identifier_bytes", 128)
 	implicit, distinct, err := f.ddl(ctx)
-	if !record(r, "ddl_reconciliation", "USER_OBJECTS and USER_TAB_COLUMNS, one-column table", "observed expected shape, absence after drop and expected shape after recreate", err) {
+	if !record(r, "ddl_reconciliation", "USER_OBJECTS and USER_TAB_COLUMNS, one-column table", "rename preserved object ID and shape, drop removed it, recreation restored shape", err) {
 		return
 	}
 	if implicit {

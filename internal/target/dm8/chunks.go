@@ -91,6 +91,16 @@ func (s *chunkStore) begin(ctx context.Context, db *sql.DB) (*chunkTx, error) {
 		return nil, err
 	}
 	t := &chunkTx{chunkStore: s, conn: c}
+	// Join the writer set before the last controller check. A delayed
+	// worker cannot start writing after its controller has disappeared,
+	// even if a new controller has already checked for old transactions.
+	if requestLock(ctx, c, 2*s.base.schema+1, 4, 0) != nil {
+		c.Close()
+		return nil, load.ErrGuard
+	}
+	if err := s.Check(ctx); err != nil {
+		return nil, errors.Join(err, t.retire())
+	}
 	// The switch is session-scoped. Never change it through the pool
 	// or between the unique claim and its receipt in the transaction.
 	if s.work.Entry.Counter != nil {
@@ -216,30 +226,40 @@ func (t *chunkTx) Complete(ctx context.Context, r target.Receipt) error {
 // cannot be confirmed, discard the connection instead of recycling it.
 func (t *chunkTx) retire() error {
 	defer t.conn.Close()
-	if t.work.Entry.Counter == nil {
-		return nil
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := t.conn.ExecContext(ctx, "SET IDENTITY_INSERT "+t.work.Entry.TargetName+" OFF"); err != nil {
+	if t.work.Entry.Counter != nil {
+		if _, err := t.conn.ExecContext(ctx, "SET IDENTITY_INSERT "+t.work.Entry.TargetName+" OFF"); err != nil {
+			_ = t.conn.Raw(func(any) error { return driver.ErrBadConn })
+			return errors.Join(load.ErrUnknown, err)
+		}
+	}
+	if err := unlock(ctx, t.conn, 2*t.base.schema+1); err != nil {
 		_ = t.conn.Raw(func(any) error { return driver.ErrBadConn })
 		return errors.Join(load.ErrUnknown, err)
 	}
 	return nil
 }
 
-func (t *chunkTx) Commit() (result error) {
-	defer func() { result = errors.Join(result, t.retire()) }()
+func (t *chunkTx) Commit() error {
 	if err := t.tx.Commit(); err != nil {
-		return errors.Join(load.ErrUnknown, err)
+		return t.discard(err)
 	}
-	return nil
+	return t.retire()
 }
 
-func (t *chunkTx) Rollback() (result error) {
-	defer func() { result = errors.Join(result, t.retire()) }()
-	if err := t.tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
-		return errors.Join(load.ErrUnknown, err)
+func (t *chunkTx) Rollback() error {
+	// ErrTxDone can mean database/sql is still rolling back after
+	// cancellation. Only a confirmed rollback may explicitly unlock.
+	if err := t.tx.Rollback(); err != nil {
+		return t.discard(err)
 	}
-	return nil
+	return t.retire()
+}
+
+// Never release a writer lock explicitly on a connection with an
+// ambiguous transaction. The server releases it when the session dies.
+func (t *chunkTx) discard(err error) error {
+	_ = t.conn.Raw(func(any) error { return driver.ErrBadConn })
+	return errors.Join(load.ErrUnknown, err, t.conn.Close())
 }

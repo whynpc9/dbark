@@ -19,7 +19,7 @@ type Ledger struct {
 	Completed map[string]bool
 }
 
-func Resume(ctx context.Context, dir string, b Binding, src *capture.Reader, m capture.Manifest, dst RecoveryTarget) (run Run, err error) {
+func Resume(ctx context.Context, dir string, b Binding, src *capture.Reader, m capture.Manifest, dst Destination) (run Run, err error) {
 	if !b.valid() || b.DestinationID != dst.ID() {
 		return Run{}, artifact.ErrInvalid
 	}
@@ -30,7 +30,11 @@ func Resume(ctx context.Context, dir string, b Binding, src *capture.Reader, m c
 	}
 	run = Run{FormatVersion: b.RunVersion, Identity: b.Identity, IdentityHash: b.IdentityHash, Tables: b.Tables,
 		AttemptID: rand.Text(), Workers: reader.Limits.Workers, BatchRows: reader.Limits.BatchRows, BatchBytes: reader.Limits.BatchBytes}
-	if err := run.ValidateInputs(reader.Plan, m); err != nil {
+	validate := run.ValidateInputs
+	if b.Preparing {
+		validate = run.validateApproval
+	}
+	if err := validate(reader.Plan, m); err != nil {
 		return Run{}, err
 	}
 	if err := reader.CheckEpoch(m.Epoch); err != nil {
@@ -39,6 +43,15 @@ func Resume(ctx context.Context, dir string, b Binding, src *capture.Reader, m c
 	previous, state, err := b.cache(dir)
 	if err != nil || state == "identity_mismatch" {
 		return Run{}, artifact.ErrInvalid
+	}
+	if b.Preparing {
+		b, err = run.prepare(ctx, dir, &reader, m, dst)
+		if err != nil {
+			if errors.Is(err, artifact.ErrInvalid) {
+				return Run{}, err
+			}
+			return run, run.recordFailure(dir, err)
+		}
 	}
 	ledger, err := dst.InspectLoad(ctx, b, reader.Plan, m)
 	if err != nil {
@@ -71,6 +84,9 @@ func Resume(ctx context.Context, dir string, b Binding, src *capture.Reader, m c
 	}
 	if ledger.Status == "DATA_LOADED" {
 		// The last attempt may have lost only the job update's response.
+		if err := dst.Quiescent(ctx); err != nil {
+			return run, run.recordFailure(dir, err)
+		}
 		err = run.save(dir, "DATA_LOADED")
 		return run, err
 	}
@@ -78,7 +94,13 @@ func Resume(ctx context.Context, dir string, b Binding, src *capture.Reader, m c
 		return Run{}, err
 	}
 	defer func() { err = run.recordFailure(dir, err) }()
-	if err = run.reconcile(ctx, &reader, m, dst, ledger); err != nil {
+	err = watchWrites(ctx, &reader, dst, func(ctx context.Context) error {
+		return run.reconcile(ctx, &reader, m, dst, ledger)
+	})
+	if err != nil {
+		return run, err
+	}
+	if err = dst.Quiescent(ctx); err != nil {
 		return run, err
 	}
 	run.UnknownChunks = nil

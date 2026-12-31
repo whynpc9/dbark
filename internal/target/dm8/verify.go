@@ -56,14 +56,14 @@ func (m *migration) job(ctx context.Context, expected load.Identity) (string, er
 	return status, nil
 }
 
-func (m *migration) BeginVerification(ctx context.Context, r load.Run) error {
+func (m *migration) BeginVerification(ctx context.Context, r load.Binding) error {
 	if r.DestinationID != m.id || m.owner.RunID != "" {
 		return artifact.ErrInvalid
 	}
-	if err := m.Check(ctx); err != nil {
+	if err := m.Quiescent(ctx); err != nil {
 		return err
 	}
-	status, err := m.job(ctx, r.Identity)
+	status, err := m.checkBinding(ctx, r)
 	if err != nil {
 		return err
 	}

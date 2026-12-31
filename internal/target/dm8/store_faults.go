@@ -67,7 +67,18 @@ func sequenceCheckpoint(after bool) {
 	}
 }
 
+func activationCheckpoint() { pause("before_activation") }
+
 func (t *faultTx) Claim(ctx context.Context, k target.Key) error {
+	if os.Getenv("DBARK_TEST_POINT") == "orphan_writer" {
+		// Hold a real transaction that has not claimed the upcoming key.
+		// Reconciliation of that key alone cannot detect this session.
+		var id string
+		if err := t.tx.QueryRowContext(ctx, "SELECT CHUNK_ID FROM CHUNK_RECEIPTS WHERE ROW_QTY=2 FOR UPDATE").Scan(&id); err != nil {
+			return err
+		}
+		pause("orphan_writer")
+	}
 	pause("before_claim")
 	if err := t.chunkTx.Claim(ctx, k); err != nil {
 		return err
@@ -78,6 +89,14 @@ func (t *faultTx) Claim(ctx context.Context, k target.Key) error {
 
 func (t *faultTx) Append(ctx context.Context, rows []capture.Row) (target.WriteStats, error) {
 	stats, err := t.chunkTx.Append(ctx, rows)
+	if err == nil && os.Getenv("DBARK_TEST_POINT") == "control_loss" {
+		pause("control_loss")
+		if err := t.control.Close(); err != nil {
+			return stats, err
+		}
+		<-ctx.Done()
+		return stats, context.Cause(ctx)
+	}
 	if err == nil && os.Getenv("DBARK_TEST_POINT") == "first_row" && stats.Affected == 1 {
 		pause("first_row")
 		<-ctx.Done()
@@ -100,4 +119,20 @@ func (t *faultTx) Commit() error {
 func (t *faultTx) Rollback() error {
 	defer t.pool.Close()
 	return t.chunkTx.Rollback()
+}
+
+func ddlCheckpoint(d creation, rename, after bool) {
+	kind := d.kind
+	if d.name == d.id {
+		kind = "CONTROL"
+	}
+	action := "create"
+	if rename {
+		action = "rename"
+	}
+	when := "before"
+	if after {
+		when = "after"
+	}
+	pause(when + "_" + action + "_" + kind)
 }

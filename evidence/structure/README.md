@@ -48,13 +48,13 @@ policy:
 - [解析器](../../internal/sqlsyntax)先校验完整表达式。[受控表达式](../../internal/structure/expression.go)只保留已识别的操作、列和整数，再由[规划器](../../internal/plan/structure.go)绑定物理列名和类型。未接受的定义只记录拒绝原因和摘要。函数依赖可按 `bindings[].object_id` 查找原对象。不要把清单、哈希或审批工件视为公开数据。
 - 装载前创建主键、唯一约束、CHECK 和索引。默认值按列绑定，普通列显式写入 NULL。DM8 对裸列别名虚拟表达式报 -2026，等价 INT 别名渲染为加零。虚拟生成列标记 `target_bind=generated_read_only`，跳过写入，完整参与源扫描、封存和目标回读。已批准的物化列正常写入并回读。
 - 全部表回执完成后才添加外键。装载到验收结束前保持目标独占、源端冻结。含索引时预检 `CREATE INDEX`。外键需可读取本用户的 `DBMS_METADATA.GET_DDL`，无需读取 SYS 私有表。DDL 见[达梦定义语句](https://eco.dameng.com/document/dm/zh-cn/pm/definition-statement.html)。
-- DM8 的 DDL 可能隐式提交。外键先登记 `PENDING`，执行前记 `INTENT`，确认后记 `EXPECTED`。[恢复](../../internal/target/dm8/structure_steps.go)核对归属、物理编号、步骤摘要和目录。未决步骤存在时核对完整定义，确实缺失时才建。已确认的对象缺失或同名对象定义不符会停止。建表或建索引期间尚无恢复绑定的中断沿用[恢复限制](../recovery/README.md)。
+- DM8 的 DDL 可能隐式提交。外键先登记 `PENDING`，执行前记 `INTENT`，确认后记 `EXPECTED`。[恢复](../../internal/target/dm8/structure_steps.go)核对归属、物理编号、步骤摘要和目录。新运行在发布索引或外键前保存独立的物理编号。未决步骤存在时核对完整定义，尚未记录编号且对象确实缺失时才建。已有编号的对象缺失或同名对象定义不符会停止。建表和索引中断按[准备阶段协议](../ownership/README.md)协调。
 - [目标目录回读](../../internal/target/dm8/structure.go)核对键顺序、表达式、方向、唯一性、可延迟性、启用与验证状态。删除动作来自目录，更新动作通过完整的元数据 DDL 标记序列核对，元数据文本永不执行。全表复查 CHECK 违规行、孤儿外键和重复键。复合条件 `NOT (price > 0 AND (units IS NULL OR units >= 0))` 在受测 DM8 有索引时曾误选 `units=NULL` 的合法行，验证器按 SQL 三值逻辑在语法树上反转比较。
 - 复核 `verify.json` 的 `constraint_status`、`structure_changes`、表的源与目标结构指纹、`target_structure.members` 的计划与实测指纹及验证结果。`object_coverage` 统计扫描表，`scope.approved_scope` 还包含成员对象。批准的结构差异通过时结论为 `passed_with_approved_changes`。批准不能令缺失回执、数据差异或结构变化通过。
 
 ## 复现
 
-用获授权的本机容器运行 `make integration-structure`。[SQL Server 实验](../../internal/catalog/structure_test.go)覆盖自动命名、格式归一、依赖、特殊索引和启用状态。[迁移实验](../../cmd/dbark/structure_dm8_test.go)包含两张业务表、六项批准、两种未决外键恢复路径以及同名错误定义的拒绝。改动外键动作、CHECK 表达式、索引方向、默认值、生成表达式、索引唯一性和约束启用状态时均应返回 6，恢复原结构后重新验收通过。
+用获授权的本机容器运行 `make integration-structure`。[SQL Server 实验](../../internal/catalog/structure_test.go)覆盖自动命名、格式归一、依赖、特殊索引和启用状态。[迁移实验](../../cmd/dbark/structure_dm8_test.go)包含两张业务表、六项批准、两种未决外键恢复路径以及同名错误定义的拒绝。改动外键动作、CHECK 表达式、索引方向、默认值、生成表达式、索引唯一性和约束启用状态时均应返回 6。原索引改名后改回仍可通过，删除后按原定义重新创建会因物理编号变化而继续阻断。
 
 既有 v1–v4 计划按原版本重新检查源端和审批，不自动升级。当前复验会写入 v5 报告，升级前请归档旧报告。以下命令额外复验 #60 版本创建的 v4 运行。
 
