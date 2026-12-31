@@ -114,14 +114,24 @@ func transfer(args []string, stdout, stderr io.Writer) int {
 	}
 	defer dst.Close()
 	run, err := load.Apply(ctx, dir, src, m, dst)
+	return loadResult(stdout, stderr, run, err)
+}
+
+func loadResult(stdout, stderr io.Writer, run load.Run, err error) int {
 	if run.RunID != "" {
 		result := struct {
 			Result
-			RunID     string `json:"run_id"`
-			AttemptID string `json:"attempt_id"`
-			Completed int    `json:"completed_chunks"`
-			Rows      int64  `json:"loaded_rows"`
-		}{Result{Status: run.Status}, run.RunID, run.AttemptID, run.CompletedChunks, run.LoadedRows}
+			RunID         string   `json:"run_id"`
+			AttemptID     string   `json:"attempt_id"`
+			Completed     int      `json:"completed_chunks"`
+			Rows          int64    `json:"loaded_rows"`
+			ChunkOutcome  string   `json:"chunk_outcome,omitempty"`
+			UnknownChunks []string `json:"unknown_chunks,omitempty"`
+		}{Result: Result{Status: run.Status}, RunID: run.RunID, AttemptID: run.AttemptID,
+			Completed: run.CompletedChunks, Rows: run.LoadedRows, UnknownChunks: run.UnknownChunks}
+		if len(run.UnknownChunks) > 0 {
+			result.ChunkOutcome = "UNKNOWN"
+		}
 		if json.NewEncoder(stdout).Encode(result) != nil && err == nil {
 			return Unsafe
 		}

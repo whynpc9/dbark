@@ -34,13 +34,7 @@ func ownerArgs(id load.Identity) []any {
 		id.EpochHash, id.ProfileID, id.Rules, id.Encoding, id.Strategy}
 }
 
-func (m *migration) BeginVerification(ctx context.Context, r load.Run) error {
-	if r.DestinationID != m.id || m.owner.RunID != "" {
-		return artifact.ErrInvalid
-	}
-	if err := m.Check(ctx); err != nil {
-		return err
-	}
+func (m *migration) job(ctx context.Context, expected load.Identity) (string, error) {
 	var status string
 	// Compare in Go as well. SQL string equality can ignore padding.
 	id := load.Identity{DestinationID: m.id}
@@ -51,13 +45,27 @@ func (m *migration) BeginVerification(ctx context.Context, r load.Run) error {
 		&id.CaptureHash, &id.TargetIdentity, &id.SourceIdentity, &id.EpochHash, &id.ProfileID, &id.Rules,
 		&id.Encoding, &id.Strategy, &id.NamespaceKey, &status)
 	if errors.Is(err, sql.ErrNoRows) {
-		return artifact.ErrInvalid
+		return "", artifact.ErrInvalid
 	}
 	if err != nil {
+		return "", err
+	}
+	if id != expected {
+		return "", artifact.ErrInvalid
+	}
+	return status, nil
+}
+
+func (m *migration) BeginVerification(ctx context.Context, r load.Run) error {
+	if r.DestinationID != m.id || m.owner.RunID != "" {
+		return artifact.ErrInvalid
+	}
+	if err := m.Check(ctx); err != nil {
 		return err
 	}
-	if id != r.Identity {
-		return artifact.ErrInvalid
+	status, err := m.job(ctx, r.Identity)
+	if err != nil {
+		return err
 	}
 	switch status {
 	case "DATA_LOADED", "VERIFYING", "BLOCKED", "READY_FOR_CUTOVER":
@@ -90,14 +98,12 @@ func (m *migration) setVerificationState(ctx context.Context, old, next string) 
 	return nil
 }
 
-func (m *migration) Inventory(ctx context.Context, r load.Run, p plan.Plan, sealed capture.Manifest) (verify.Inventory, error) {
-	var result verify.Inventory
-	if err := m.Check(ctx); err != nil {
-		return result, err
-	}
-	if r.Identity != m.owner {
-		return result, artifact.ErrInvalid
-	}
+type scope struct {
+	exact          bool
+	tables, chunks int
+}
+
+func (m *migration) scope(ctx context.Context, p plan.Plan) (s scope, err error) {
 	// The current contract contains only ordinary business tables. Indexes
 	// and constraints are checked separately from the object name set.
 	expected := map[string]bool{"MIGRATION_JOBS": true, "TABLE_GENERATIONS": true, "CHUNK_RECEIPTS": true,
@@ -107,39 +113,39 @@ func (m *migration) Inventory(ctx context.Context, r load.Run, p plan.Plan, seal
 	}
 	rows, err := m.control.QueryContext(ctx, `SELECT OBJECT_NAME,OBJECT_TYPE,STATUS FROM USER_OBJECTS`)
 	if err != nil {
-		return result, err
+		return s, err
 	}
 	defer rows.Close()
-	result.ExactScope = true
+	s.exact = true
 	for rows.Next() {
 		var name, kind, status string
 		if err := rows.Scan(&name, &kind, &status); err != nil {
-			return result, err
+			return s, err
 		}
 		if status != "VALID" {
-			result.ExactScope = false
+			s.exact = false
 		}
 		switch kind {
 		case "INDEX", "CONSTRAINT":
 		case "TABLE":
 			if !expected[name] {
-				result.ExactScope = false
+				s.exact = false
 			}
 			delete(expected, name)
 		default:
-			result.ExactScope = false
+			s.exact = false
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return result, err
+		return s, err
 	}
 	if err := rows.Close(); err != nil {
-		return result, err
+		return s, err
 	}
 	if len(expected) != 0 {
-		result.ExactScope = false
+		s.exact = false
 	}
-	var jobs, gens, ddl, tables, chunks, indexes int
+	var jobs, gens, ddl, indexes int
 	err = m.control.QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM MIGRATION_JOBS),
 		(SELECT COUNT(*) FROM TABLE_GENERATIONS),
@@ -147,14 +153,30 @@ func (m *migration) Inventory(ctx context.Context, r load.Run, p plan.Plan, seal
 		(SELECT COUNT(*) FROM TABLE_RECEIPTS),
 		(SELECT COUNT(*) FROM CHUNK_RECEIPTS),
 		(SELECT COUNT(*) FROM USER_INDEXES WHERE GENERATED<>'Y' OR STATUS<>'VALID')
-		FROM DUAL`).Scan(&jobs, &gens, &ddl, &tables, &chunks, &indexes)
+		FROM DUAL`).Scan(&jobs, &gens, &ddl, &s.tables, &s.chunks, &indexes)
+	if err != nil {
+		return s, err
+	}
+	n := len(p.Objects)
+	if jobs != 1 || gens != n || ddl != n || indexes != 0 {
+		s.exact = false
+	}
+	return s, nil
+}
+
+func (m *migration) Inventory(ctx context.Context, r load.Run, p plan.Plan, sealed capture.Manifest) (verify.Inventory, error) {
+	var result verify.Inventory
+	if err := m.Check(ctx); err != nil {
+		return result, err
+	}
+	if r.Identity != m.owner {
+		return result, artifact.ErrInvalid
+	}
+	scope, err := m.scope(ctx, p)
 	if err != nil {
 		return result, err
 	}
-	n := len(p.Objects)
-	if jobs != 1 || gens != n || ddl != n || tables != n || chunks != r.CompletedChunks || indexes != 0 {
-		result.ExactScope = false
-	}
+	result.ExactScope = scope.exact && scope.tables == len(p.Objects) && scope.chunks == r.CompletedChunks
 
 	for i, o := range p.Objects {
 		shape, err := m.inspectTable(ctx, o)

@@ -1,0 +1,95 @@
+//go:build dm8 && dbarkfaults
+
+// Only the disposable process tests build this alternative Store factory.
+// They control the proxy and the child process, including SIGKILL, from
+// outside the binary. Never synthesize a commit outcome inside the driver.
+package dm8
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"net/netip"
+	"os"
+
+	"github.com/whynpc9/dbark/internal/capture"
+	"github.com/whynpc9/dbark/internal/load"
+	"github.com/whynpc9/dbark/internal/target"
+)
+
+func (m *migration) Store(w load.Work) target.Store[capture.Row] {
+	s := &chunkStore{migration: m, work: w}
+	if w.Chunk.ID != os.Getenv("DBARK_TEST_CHUNK") {
+		return s
+	}
+	return &faultStore{s}
+}
+
+type faultStore struct{ *chunkStore }
+
+func (s *faultStore) Begin(ctx context.Context) (target.Tx[capture.Row], error) {
+	e := s.endpoint
+	addr, err := netip.ParseAddrPort(os.Getenv("DBARK_TEST_PROXY"))
+	if err != nil || !addr.Addr().IsLoopback() || addr.Port() == 0 {
+		return nil, errSession
+	}
+	e.address = addr.String()
+	db := e.pool()
+	t, err := s.begin(ctx, db)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &faultTx{t, db}, nil
+}
+
+type faultTx struct {
+	*chunkTx
+	pool *sql.DB
+}
+
+func pause(point string) {
+	if point != os.Getenv("DBARK_TEST_POINT") {
+		return
+	}
+	fmt.Fprintln(os.Stderr, "DBARK_PAUSED", point)
+	var b [1]byte
+	if n, _ := os.Stdin.Read(b[:]); n != 1 || b[0] != 'g' {
+		os.Exit(99)
+	}
+}
+
+func (t *faultTx) Claim(ctx context.Context, k target.Key) error {
+	pause("before_claim")
+	if err := t.chunkTx.Claim(ctx, k); err != nil {
+		return err
+	}
+	pause("after_claim")
+	return nil
+}
+
+func (t *faultTx) Append(ctx context.Context, rows []capture.Row) (target.WriteStats, error) {
+	stats, err := t.chunkTx.Append(ctx, rows)
+	if err == nil && os.Getenv("DBARK_TEST_POINT") == "first_row" && stats.Affected == 1 {
+		pause("first_row")
+		<-ctx.Done()
+		return stats, ctx.Err()
+	}
+	return stats, err
+}
+
+func (t *faultTx) Complete(ctx context.Context, r target.Receipt) error {
+	pause("before_receipt")
+	return t.chunkTx.Complete(ctx, r)
+}
+
+func (t *faultTx) Commit() error {
+	defer t.pool.Close()
+	pause("before_commit")
+	return t.chunkTx.Commit()
+}
+
+func (t *faultTx) Rollback() error {
+	defer t.pool.Close()
+	return t.chunkTx.Rollback()
+}

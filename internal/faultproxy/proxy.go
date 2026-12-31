@@ -1,5 +1,5 @@
 // Package faultproxy provides a one-connection TCP relay for live contract
-// tests. It never parses, buffers for later use, or logs database traffic.
+// tests. It never parses, persists, or logs database traffic.
 package faultproxy
 
 import (
@@ -14,6 +14,8 @@ import (
 const (
 	idle = iota
 	armed
+	delaying
+	held
 	sent
 	dropped
 )
@@ -23,6 +25,8 @@ type Proxy struct {
 	state  atomic.Int32
 	cancel context.CancelFunc
 	done   chan struct{}
+	paused chan struct{}
+	resume chan struct{}
 }
 
 // Start listens only on loopback. After accepting the test client it closes
@@ -33,7 +37,8 @@ func Start(ctx context.Context, upstream string) (*Proxy, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	p := &Proxy{addr: listener.Addr().String(), cancel: cancel, done: make(chan struct{})}
+	p := &Proxy{addr: listener.Addr().String(), cancel: cancel, done: make(chan struct{}),
+		paused: make(chan struct{}), resume: make(chan struct{})}
 	go p.serve(ctx, listener, upstream)
 	return p, nil
 }
@@ -46,6 +51,24 @@ func (p *Proxy) Arm() error {
 	if !p.state.CompareAndSwap(idle, armed) {
 		return errors.New("fault already armed")
 	}
+	return nil
+}
+
+// Delay disconnects the client on its next request, keeping that request
+// in flight and the server transaction open until Release. The returned
+// channel closes only once the request has reached the relay.
+func (p *Proxy) Delay() (<-chan struct{}, error) {
+	if !p.state.CompareAndSwap(idle, delaying) {
+		return nil, errors.New("fault already armed")
+	}
+	return p.paused, nil
+}
+
+func (p *Proxy) Release() error {
+	if !p.state.CompareAndSwap(held, sent) {
+		return errors.New("no request held")
+	}
+	close(p.resume)
 	return nil
 }
 
@@ -83,6 +106,22 @@ func (p *Proxy) serve(ctx context.Context, listener net.Listener, upstream strin
 		defer close(requestDone)
 		defer closePair()
 		_, _ = io.Copy(writer(func(b []byte) (int, error) {
+			if p.state.CompareAndSwap(delaying, held) {
+				client.Close()
+				close(p.paused)
+				select {
+				case <-p.resume:
+				case <-ctx.Done():
+					return 0, ctx.Err()
+				}
+				n, err := server.Write(b)
+				if err == nil {
+					// Do not let client EOF close the upstream socket
+					// until the server's reply has been observed.
+					<-ctx.Done()
+				}
+				return n, err
+			}
 			p.state.CompareAndSwap(armed, sent)
 			return server.Write(b)
 		}), client)
@@ -94,6 +133,7 @@ func (p *Proxy) serve(ctx context.Context, listener net.Listener, upstream strin
 		return client.Write(b)
 	}), server)
 	closePair()
+	p.cancel()
 	<-requestDone
 }
 

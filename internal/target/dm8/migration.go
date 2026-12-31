@@ -41,6 +41,10 @@ func OpenDestination(ctx context.Context, c config.Target, report profile.Report
 }
 
 func openGuarded(ctx context.Context, c config.Target, report profile.Report) (*migration, error) {
+	return openMigration(ctx, c, report, true)
+}
+
+func openMigration(ctx context.Context, c config.Target, report profile.Report, guarded bool) (*migration, error) {
 	dsn, err := c.Resolve()
 	if err != nil {
 		return nil, err
@@ -76,14 +80,14 @@ func openGuarded(ctx context.Context, c config.Target, report profile.Report) (*
 		return nil, err
 	}
 	m := &migration{sessions: &sessions{db: db, endpoint: e, control: control}}
-	if err := m.acquire(ctx, env); err != nil {
+	if err := m.identify(ctx, env, guarded); err != nil {
 		m.Close()
 		return nil, err
 	}
 	return m, nil
 }
 
-func (m *migration) acquire(ctx context.Context, env profile.Environment) error {
+func (m *migration) identify(ctx context.Context, env profile.Environment, guarded bool) error {
 	s, err := inspect(ctx, m.control, m.endpoint.user)
 	if err != nil {
 		return err
@@ -106,7 +110,7 @@ func (m *migration) acquire(ctx context.Context, env profile.Environment) error 
 		return err
 	}
 	m.id.NamespaceKey, err = artifact.Hash([]string{m.id.TargetIdentity, m.id.Namespace, fmt.Sprint(s.schema)})
-	if err != nil {
+	if err != nil || !guarded {
 		return err
 	}
 	// Session locks survive implicit commits by DDL. Never release them
