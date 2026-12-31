@@ -11,3 +11,5 @@ import (
 func (m *migration) Store(w load.Work) target.Store[capture.Row] {
 	return &chunkStore{migration: m, work: w}
 }
+
+func sequenceCheckpoint(after bool) {}

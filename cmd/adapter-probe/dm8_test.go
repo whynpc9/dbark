@@ -70,7 +70,8 @@ func TestDM8Fixture(t *testing.T) {
 		"claim_wait_commit", "claim_wait_rollback", "commit_reconciliation", "bulk_commit_reconciliation", "deadlock_rollback",
 		"reliable_chunk_recovery", "write_strategy", "golden_write", "bulk_golden_write", "exact_decimal", "unicode", "empty_string", "empty_binary",
 		"binary", "null", "uuid", "local_timestamp", "datetime_offset", "lob_read_mode", "lob_write_mode", "max_bind_parameters", "max_statement_bytes",
-		"max_verified_row_bytes", "max_verified_value_bytes", "cgo_disabled", "core_types_v2", "max_decimal_precision", "max_inline_row_bytes", "checked_projection", "max_identifier_bytes", "integer_structure"} {
+		"max_verified_row_bytes", "max_verified_value_bytes", "cgo_disabled", "core_types_v2", "max_decimal_precision", "max_inline_row_bytes", "checked_projection", "max_identifier_bytes", "integer_structure",
+		"identity_explicit_insert", "sequence_reseed"} {
 		if c := p.Capabilities[k]; c.State != profile.Supported || c.Provenance != "tested" {
 			t.Errorf("%s: %s (%s)", k, c.State, e.Observations[k])
 		}

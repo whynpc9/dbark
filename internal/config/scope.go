@@ -66,9 +66,9 @@ func (c Config) NormalizeScope() error {
 		return cmp.Or(strings.Compare(a.ObjectID, b.ObjectID), cmp.Compare(a.Column, b.Column))
 	})
 	for i, a := range changes {
-		column := a.Action == "materialize" || a.Action == "virtualize"
+		column := a.Action == "materialize" || a.Action == "virtualize" || a.Action == "reseed_identity"
 		if !a.valid() || !lowerDigest.MatchString(a.ObjectID) || a.Column < 0 || column != (a.Column > 0) ||
-			!column && a.Action != "accept_nulls" && a.Action != "validate" ||
+			!column && a.Action != "accept_nulls" && a.Action != "validate" && a.Action != "disable_cache" ||
 			i > 0 && changes[i-1].ObjectID == a.ObjectID && changes[i-1].Column == a.Column {
 			return errors.New("invalid or duplicate policy.structure_approvals object, column, action or approval")
 		}

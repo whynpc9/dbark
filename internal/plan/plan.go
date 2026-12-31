@@ -17,7 +17,8 @@ import (
 	"github.com/whynpc9/dbark/internal/profile"
 )
 
-const FormatVersion = 5
+const FormatVersion = 6
+const StructureVersion = 5
 const ScopeVersion = 4
 const TransformVersion = 3
 const CoreVersion = 2
@@ -58,6 +59,7 @@ type Entry struct {
 	Mappings         []Mapping         `json:"type_mappings,omitempty"`
 	BehaviorChanged  bool              `json:"behavior_changed,omitempty"`
 	TypeApprovalHash string            `json:"type_approval_hash,omitempty"`
+	Counter          *Counter          `json:"target_generator,omitempty"`
 	Layout           *Layout           `json:"target_structure,omitempty"`
 	Changes          []StructureChange `json:"structure_changes,omitempty"`
 }
@@ -112,7 +114,7 @@ func (p Plan) Rebuild(inv catalog.Inventory, c config.Config, r profile.Report) 
 }
 
 func (p Plan) knownVersion() bool {
-	return (p.FormatVersion == FormatVersion || p.FormatVersion == ScopeVersion) && (p.Rules == Rules || p.Rules == TransformRules) ||
+	return (p.FormatVersion >= ScopeVersion && p.FormatVersion <= FormatVersion) && (p.Rules == Rules || p.Rules == TransformRules) ||
 		p.FormatVersion == TransformVersion && p.Rules == TransformRules ||
 		p.FormatVersion == CoreVersion && p.Rules == Rules || p.FormatVersion == 1 && p.Rules == LegacyRules
 }
@@ -132,7 +134,7 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 		approval := *c.Policy.PrefixApproval
 		c.Policy.PrefixApproval = &approval
 	}
-	if c.NormalizeScope() != nil || version < FormatVersion && len(c.Policy.StructureApprovals) > 0 ||
+	if c.NormalizeScope() != nil || version < StructureVersion && len(c.Policy.StructureApprovals) > 0 ||
 		version < ScopeVersion && (c.Source.ExpectedObjects != nil || len(c.Target.SchemaMappings) > 0 || len(c.Policy.Exclusions) > 0 || c.Policy.PrefixApproval != nil) {
 		return Plan{}, artifact.ErrInvalid
 	}
@@ -171,9 +173,13 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 	var entries []Entry
 	if version >= ScopeVersion {
 		wantVersion := catalog.ScopeVersion
+		if version >= StructureVersion {
+			wantVersion = catalog.StructureVersion
+			p.DAG = []string{"approve", "capture", "namespace_guard", "control_tables", "create_tables", "load", "validate_foreign_keys", "verify"}
+		}
 		if version == FormatVersion {
 			wantVersion = catalog.FormatVersion
-			p.DAG = []string{"approve", "capture", "namespace_guard", "control_tables", "create_tables", "load", "validate_foreign_keys", "verify"}
+			p.DAG = []string{"approve", "capture", "namespace_guard", "control_tables", "create_sequences", "create_tables", "load", "validate_foreign_keys", "reconcile_generators", "verify"}
 		}
 		if inv.FormatVersion != wantVersion || inv.Discovery == nil ||
 			(c.Source.ExpectedObjects == nil) != (inv.Discovery.Expected == nil) || !slices.Equal(c.Source.ExpectedObjects, inv.Discovery.Expected) {
@@ -210,9 +216,12 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 	}
 	target := dm8Target(c.Target.Namespace, r, included, version, rules)
 	p.Target = target
-	if version == FormatVersion && !p.planStructures(entries) {
+	if version >= StructureVersion && !p.planStructures(entries) {
 		p.Blockers = append(p.Blockers, "unmatched_structure_approval")
 		p.Executable = false
+	}
+	if version == FormatVersion && slices.ContainsFunc(included, func(o catalog.Object) bool { return o.Generator != nil }) {
+		p.Preconditions = append(p.Preconditions, "freeze_generator_allocations", "seal_source_and_column_high_water_marks", "no_target_trial_allocations")
 	}
 	for _, entry := range entries {
 		if entry.Decision == Excluded {
@@ -222,8 +231,10 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 		o := entry.Object
 		var ddl string
 		var reasons []string
-		if o.Rule == nil {
-			ddl, reasons = tableDDL(target.Namespace, entry.Physical(), version, entry.Layout)
+		if entry.Kind == "sequence" && entry.Counter != nil {
+			ddl = entry.SequenceDDL()
+		} else if o.Rule == nil {
+			ddl, reasons = tableDDL(target.Namespace, entry.Physical(), entry.Layout, entry.Counter, nil, version)
 		}
 		for _, reason := range entry.Reasons {
 			if !slices.Contains(reasons, reason) {
@@ -354,11 +365,24 @@ func (c Contract) Hash() (string, error) {
 
 // CreateTable renders exactly one statement, even for names containing semicolons.
 func (c Contract) CreateTable(o Entry) (string, error) {
+	return c.table(o, nil)
+}
+
+// CreateSeededTable materializes the approved identity placeholder only
+// after the seed has been computed and sealed against this table.
+func (c Contract) CreateSeededTable(o Entry, seed int64) (string, error) {
+	if o.Counter == nil || o.Kind != "table" || seed < o.Counter.Start || seed > o.Counter.Maximum {
+		return "", artifact.ErrInvalid
+	}
+	return c.table(o, &seed)
+}
+
+func (c Contract) table(o Entry, seed *int64) (string, error) {
 	if o.TargetName != quote(c.Target.Namespace)+"."+quote(o.PhysicalName()) || (o.Decision != Auto && o.Decision != Unverified) ||
 		o.Names != nil && len(o.Names.Columns) != len(o.Columns) {
 		return "", artifact.ErrInvalid
 	}
-	sql, reasons := tableDDL(c.Target.Namespace, o.Physical(), c.FormatVersion, o.Layout)
+	sql, reasons := tableDDL(c.Target.Namespace, o.Physical(), o.Layout, o.Counter, seed, c.FormatVersion)
 	if len(reasons) > 0 {
 		return "", artifact.ErrInvalid
 	}
@@ -368,7 +392,7 @@ func (c Contract) CreateTable(o Entry) (string, error) {
 // DDL is derived only from typed catalog fields. Blocked objects never
 // generate partial CREATE statements. Unverified DDL is for review only.
 func (c Contract) DDL() ([]byte, error) {
-	var ddl, deferred strings.Builder
+	var sequences, ddl, deferred strings.Builder
 	omit := c.omittedTables()
 	for _, o := range c.ordered() {
 		switch o.Decision {
@@ -381,6 +405,13 @@ func (c Contract) DDL() ([]byte, error) {
 			continue
 		case Auto, Unverified:
 			if o.Rule != nil || omit[o.PhysicalName()] {
+				continue
+			}
+			if o.Kind == "sequence" {
+				if o.Counter == nil || o.TargetName != quote(c.Target.Namespace)+"."+quote(o.PhysicalName()) {
+					return nil, artifact.ErrInvalid
+				}
+				sequences.WriteString(o.SequenceDDL())
 				continue
 			}
 			sql, err := c.CreateTable(o)
@@ -404,7 +435,7 @@ func (c Contract) DDL() ([]byte, error) {
 		}
 	}
 	ddl.WriteString(deferred.String())
-	return []byte(ddl.String()), nil
+	return []byte(sequences.String() + ddl.String()), nil
 }
 
 func (p Plan) verify(expected string, ddl []byte) error {
@@ -444,7 +475,7 @@ func (p Plan) verify(expected string, ddl []byte) error {
 				}
 				for i, m := range o.Mappings {
 					if m.Decision != Auto || m.Rules != p.Rules ||
-						p.FormatVersion == FormatVersion && (m.Column != o.Columns[i].Ordinal || (m.Bind == "generated_read_only") == o.Writable(m.Column)) {
+						p.FormatVersion >= StructureVersion && (m.Column != o.Columns[i].Ordinal || (m.Bind == "generated_read_only") == o.Writable(m.Column)) {
 						return artifact.ErrInvalid
 					}
 				}

@@ -4,7 +4,7 @@
 
 ## 运行与判定
 
-下文记录 #9 的基础路径。v2 报告增加 `conclusion` 和 `loss_report`。v3 报告还会披露[整库预期、批准范围和审批排除项](../scope/README.md)。v4 报告增加[结构审批和成员级指纹](../structure/README.md)。带转换的计划还要复核封存的原值及逐列计数，详见[逐列审批和校验](../transformations/README.md)。
+下文记录 #9 的基础路径。v2 报告增加 `conclusion` 和 `loss_report`。v3 报告还会披露[整库预期、批准范围和审批排除项](../scope/README.md)。v4 报告增加[结构审批和成员级指纹](../structure/README.md)。v5 报告增加[自增列和序列的续接证据](../generators/README.md)。带转换的计划还要复核封存的原值及逐列计数，详见[逐列审批和校验](../transformations/README.md)。
 
 按[命令示例](../../README.md#sql-server--dm8-独立全量校验)运行。保持源冻结和目标独占，禁止在验证期间开放业务写入或变更结构。凭据和密钥沿用[装载要求](../transfer/README.md)。验证使用与装载相同的目标会话互斥机制。仅更新迁移控制表的校验状态，不改写业务表。
 

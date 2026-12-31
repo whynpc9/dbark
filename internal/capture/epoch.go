@@ -83,6 +83,9 @@ func Open(ctx context.Context, c config.Config, p plan.Plan, path string) (*Read
 	if err != nil {
 		return nil, err
 	}
+	if !f.coversGenerators(p.Generators()) {
+		return nil, ErrGenerators
+	}
 	report, err := profile.Read(c.Target.ProfileFile)
 	if err != nil || report.Profile.ID != p.Target.ProfileID {
 		return nil, artifact.ErrInvalid
@@ -124,6 +127,8 @@ func (r *Reader) initialize(ctx context.Context, c config.Config) error {
 		inv, err = catalog.InspectLegacySQLServer(ctx, r.db, c.Source.Schemas)
 	} else if r.Plan.FormatVersion == plan.ScopeVersion {
 		inv, err = catalog.InspectScopeSQLServer(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
+	} else if r.Plan.FormatVersion == plan.StructureVersion {
+		inv, err = catalog.InspectStructureSQLServer(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
 	} else {
 		inv, err = catalog.InspectSQLServer(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
 	}
@@ -133,6 +138,10 @@ func (r *Reader) initialize(ctx context.Context, c config.Config) error {
 	rebuilt, err := r.Plan.Rebuild(inv, c, r.Profile)
 	if err != nil || !rebuilt.Executable || rebuilt.PlanHash != r.Plan.PlanHash {
 		return artifact.ErrInvalid
+	}
+	r.Epoch.Positions, err = r.positions(ctx)
+	if err != nil {
+		return err
 	}
 	return r.CheckFreeze()
 }

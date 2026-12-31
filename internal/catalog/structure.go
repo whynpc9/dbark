@@ -45,7 +45,7 @@ SELECT object_id,column_id,name,definition,is_persisted,
  COALESCE(COLUMNPROPERTY(object_id,name,'IsPrecise'),0)
 FROM sys.computed_columns`
 
-func (s *Snapshot) structures(ctx context.Context, conn *sql.Conn, inScope map[int]int) error {
+func (s *Snapshot) structures(ctx context.Context, conn *sql.Conn, inScope map[int]int, version int) error {
 	children := make(map[Key]*Object)
 	for i := range s.Objects {
 		o := &s.Objects[i]
@@ -155,7 +155,9 @@ func (s *Snapshot) structures(ctx context.Context, conn *sql.Conn, inScope map[i
 		if index, ok := inScope[id]; ok {
 			o := &s.Objects[index]
 			d.Kind = o.Kind
-			d.Parse(def.String)
+			if version < FormatVersion || !d.SequenceDefault(def.String) {
+				d.Parse(def.String)
+			}
 			if legacyRule != 0 {
 				d.Rejected = "bound_rule"
 			}

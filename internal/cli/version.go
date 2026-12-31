@@ -4,6 +4,7 @@ import (
 	"runtime"
 	"runtime/debug"
 
+	"github.com/whynpc9/dbark/internal/capture"
 	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/verify"
@@ -48,7 +49,7 @@ func versionInfo(verbose bool) versionResult {
 	}
 	if verbose {
 		v.Build = b
-		v.Protocols = map[string]int{"cli": 1, "config": 1, "inventory": catalog.FormatVersion, "plan": plan.FormatVersion, "capture": 1, "run": 1, "recovery": 1, "canonical": 2, "verify": verify.FormatVersion}
+		v.Protocols = map[string]int{"cli": 1, "config": 1, "inventory": catalog.FormatVersion, "plan": plan.FormatVersion, "capture": capture.FormatVersion, "run": 1, "recovery": 1, "canonical": 2, "verify": verify.FormatVersion}
 	}
 	return v
 }

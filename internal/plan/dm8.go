@@ -41,7 +41,14 @@ func dm8Target(namespace string, r profile.Report, objects []catalog.Object, ver
 			t.InlineBytes = r.Profile.Capabilities["max_inline_row_bytes"].VerifiedBytes
 		}
 		for _, o := range objects {
-			if version >= FormatVersion && (o.Rule != nil || slices.ContainsFunc(o.Columns, func(c catalog.Column) bool { return c.Generated != nil })) {
+			if version >= FormatVersion && o.Generator != nil {
+				capability := "identity_explicit_insert"
+				if o.Kind == "sequence" {
+					capability = "sequence_reseed"
+				}
+				t.Required = append(t.Required, capability)
+			}
+			if version >= StructureVersion && (o.Rule != nil || slices.ContainsFunc(o.Columns, func(c catalog.Column) bool { return c.Generated != nil })) {
 				t.Required = append(t.Required, "integer_structure")
 			}
 			for _, col := range o.Columns {
@@ -89,7 +96,7 @@ func reserved(name string) bool {
 	return false
 }
 
-func tableDDL(namespace string, o catalog.Object, version int, layout *Layout) (string, []string) {
+func tableDDL(namespace string, o catalog.Object, layout *Layout, counter *Counter, seed *int64, version int) (string, []string) {
 	if o.Kind != "table" {
 		return "", []string{"unsupported_object"}
 	}
@@ -112,7 +119,15 @@ func tableDDL(namespace string, o catalog.Object, version int, layout *Layout) (
 			reasons = append(reasons, fmt.Sprintf("column_%d_type", c.Ordinal))
 		}
 		var supported bool
-		typ, supported = layout.column(c, typ)
+		identity := counter != nil && counter.Column == c.Ordinal
+		if identity {
+			n := ":dbark_capture_seed"
+			if seed != nil {
+				n = fmt.Sprint(*seed)
+			}
+			typ += " IDENTITY(" + n + ",1)"
+		}
+		typ, supported = layout.column(c, typ, identity)
 		if !supported {
 			reasons = append(reasons, fmt.Sprintf("column_%d_features", c.Ordinal))
 		}

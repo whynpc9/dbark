@@ -157,7 +157,7 @@ func (m *migration) InspectLoad(ctx context.Context, b load.Binding, p plan.Plan
 				return l, artifact.ErrInvalid
 			}
 		}
-		ddl, err := p.CreateTable(o)
+		ddl, err := sealed.CreateTable(p, o)
 		if err != nil {
 			return l, err
 		}
@@ -181,6 +181,9 @@ func (m *migration) InspectLoad(ctx context.Context, b load.Binding, p plan.Plan
 	}
 	if scope.tables != len(l.Published) {
 		return l, target.ErrReceipt
+	}
+	if err := m.checkGeneratorSteps(ctx, p, sealed, b.Tables, scope.tables == len(b.Tables), state == "DATA_LOADED"); err != nil {
+		return l, err
 	}
 	return l, m.Check(ctx)
 }

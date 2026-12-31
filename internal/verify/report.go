@@ -11,7 +11,7 @@ import (
 	"github.com/whynpc9/dbark/internal/value"
 )
 
-const FormatVersion = 4
+const FormatVersion = 5
 
 // Loss reports only the changed non-NULL values observed at capture.
 // Full verification independently recounts them before it can pass.
@@ -49,6 +49,28 @@ type Member struct {
 type Inventory struct {
 	ExactScope bool
 	Tables     []TargetShape
+	Generators []Generator
+}
+
+// No live sequence numbers or column maxima leave the encrypted capture.
+// The verifier reads the catalog and never consumes a trial number.
+type Generator struct {
+	ObjectID            string `json:"object_id"`
+	Kind                string `json:"kind"`
+	TableID             string `json:"table_id,omitempty"`
+	Column              int    `json:"column_ordinal,omitempty"`
+	SourceCalled        bool   `json:"source_called"`
+	Usage               string `json:"sequence_usage,omitempty"`
+	PhysicalID          int64  `json:"physical_identity"`
+	StepConfirmed       bool   `json:"step_confirmed"`
+	StructureMatches    bool   `json:"structure_matches"`
+	ContinuationMatches bool   `json:"continuation_matches"`
+	HighWaterMatches    bool   `json:"bound_values_verified"`
+	TrialValues         int    `json:"trial_values_consumed"`
+}
+
+func (g Generator) validated() bool {
+	return g.PhysicalID > 0 && g.StepConfirmed && g.StructureMatches && g.ContinuationMatches && g.HighWaterMatches && g.TrialValues == 0
 }
 
 type Difference struct {
@@ -123,6 +145,7 @@ type Report struct {
 	Constraints      string                 `json:"constraint_status"`
 	Sequences        string                 `json:"sequence_status"`
 	Identities       string                 `json:"identity_status"`
+	Generators       []Generator            `json:"generator_states,omitzero"`
 	Views            ViewStatus             `json:"views"`
 	ApprovedLosses   []string               `json:"approved_losses"`
 	LossReport       []Loss                 `json:"loss_report,omitzero"`
@@ -134,7 +157,7 @@ type Report struct {
 // A v1 report predates both fields. Omit only their zero values so strict
 // artifact decoding preserves v1 while a v2 no-loss report still writes [].
 func (r Report) compatibleWith(p plan.Plan) bool {
-	if r.FormatVersion < FormatVersion && r.StructureChanges != nil {
+	if r.FormatVersion < 4 && r.StructureChanges != nil || r.FormatVersion < FormatVersion && r.Generators != nil {
 		return false
 	}
 	switch r.FormatVersion {
@@ -143,9 +166,11 @@ func (r Report) compatibleWith(p plan.Plan) bool {
 	case 2:
 		return p.FormatVersion < plan.ScopeVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport == nil
 	case 3:
-		return p.FormatVersion < plan.FormatVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil
+		return p.FormatVersion < plan.StructureVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil
+	case 4:
+		return p.FormatVersion < plan.FormatVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil && r.StructureChanges != nil
 	case FormatVersion:
-		return r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil && r.StructureChanges != nil
+		return r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil && r.StructureChanges != nil && r.Generators != nil
 	default:
 		return false
 	}
@@ -163,12 +188,19 @@ func newReport(r load.Run, p plan.Plan, m capture.Manifest) Report {
 		Level: p.Verification.Level, Mode: p.Verification.ContentMode, SourceProof: p.Verification.SourceProof,
 		Encoding: encoding, Mapping: p.Rules, BucketBits: p.Verification.BucketBits, Coverage: Coverage{Approved: len(entries)},
 		ScopeReport: &ScopeReport{Scope: p.ScopeCoverage(), Exclusions: []plan.Exclusion{}, EnvironmentUnverified: []string{"legacy_database_scope", "legacy_environment"}},
-		Tables:      []Table{}, StructureChanges: []plan.StructureChange{}, Constraints: "unverified", Sequences: "not_applicable", Identities: "not_applicable",
+		Tables:      []Table{}, StructureChanges: []plan.StructureChange{}, Generators: []Generator{}, Constraints: "unverified", Sequences: "not_applicable", Identities: "not_applicable",
 		Views: ViewStatus{"not_applicable", "not_applicable"}, ApprovedLosses: []string{}, LossReport: []Loss{}, Excluded: []string{},
 		Unverified: []string{"full_verification_pending"},
 		Pending:    []string{"permissions", "functions_and_triggers", "application_sql_and_transactions", "manual_cutover_decision"}}
 	if p.Scope != nil {
 		report.EnvironmentUnverified = p.Scope.Unverified
+	}
+	for _, o := range p.Generators() {
+		if o.Kind == "sequence" {
+			report.Sequences = "unverified"
+		} else {
+			report.Identities = "unverified"
+		}
 	}
 	for _, o := range p.Objects {
 		report.StructureChanges = append(report.StructureChanges, o.Changes...)

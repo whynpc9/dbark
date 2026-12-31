@@ -12,7 +12,8 @@ import (
 	"github.com/whynpc9/dbark/internal/structure"
 )
 
-const FormatVersion = 3
+const FormatVersion = 4
+const StructureVersion = 3
 const ScopeVersion = 2
 const MaxBytes = 64 << 20
 
@@ -45,6 +46,7 @@ type Structure struct {
 	PrimaryIndex *structure.Rule `json:"primary_index,omitempty"`
 	Rule         *structure.Rule `json:"rule,omitempty"`
 	Members      []string        `json:"member_fingerprints,omitempty"`
+	Generator    *Generator      `json:"generator,omitempty"`
 }
 
 type Object struct {
@@ -104,6 +106,9 @@ func (o *Object) identify(s Source, verify bool) error {
 	slices.SortFunc(o.Dependencies, compareDependency)
 	o.Dependencies = slices.Compact(o.Dependencies)
 	slices.Sort(o.Features)
+	if o.Generator != nil {
+		slices.Sort(o.Generator.Uses)
+	}
 	if o.Rule != nil {
 		if o.Kind != o.Rule.Kind || o.Parent == "" {
 			return artifact.ErrInvalid
@@ -194,7 +199,7 @@ func (i *Inventory) normalize(verify bool) error {
 	// The names, including auto-generated constraint names, do not.
 	members := make(map[[2]string][]string)
 	for _, o := range i.Objects {
-		if i.FormatVersion < FormatVersion && o.HasStructure() {
+		if i.FormatVersion < StructureVersion && o.HasStructure() || i.FormatVersion < FormatVersion && o.HasGenerator() {
 			return artifact.ErrInvalid
 		}
 		if o.Rule != nil {
@@ -240,6 +245,10 @@ func (o Object) HasStructure() bool {
 		slices.ContainsFunc(o.Columns, func(c Column) bool { return c.Generated != nil })
 }
 
+func (o Object) HasGenerator() bool {
+	return o.Generator != nil || o.Rule != nil && o.Rule.Sequence != nil
+}
+
 // Hash expects a normalized snapshot. Copy the disclosure before omitting
 // the inspector's platform so the published inventory still records it.
 func (s Snapshot) Hash() (string, error) {
@@ -264,7 +273,7 @@ func Read(path string) (Inventory, error) {
 		if i.Discovery != nil || slices.ContainsFunc(i.Objects, func(o Object) bool { return o.DefinitionDigest != "" || len(o.Dependencies) > 0 }) {
 			return Inventory{}, artifact.ErrInvalid
 		}
-	case ScopeVersion, FormatVersion:
+	case ScopeVersion, StructureVersion, FormatVersion:
 		if i.Discovery == nil || i.reconcile(true) != nil {
 			return Inventory{}, artifact.ErrInvalid
 		}

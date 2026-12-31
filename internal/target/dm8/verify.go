@@ -104,12 +104,18 @@ type scope struct {
 }
 
 func (m *migration) scope(ctx context.Context, p plan.Plan) (s scope, err error) {
-	// The current contract contains only ordinary business tables. Indexes
-	// and constraints are checked separately from the object name set.
+	// Indexes and constraints are checked separately from the object name set.
 	expected := map[string]bool{"MIGRATION_JOBS": true, "TABLE_GENERATIONS": true, "CHUNK_RECEIPTS": true,
 		"TABLE_RECEIPTS": true, "DDL_STEPS": true}
 	entries := p.Tables()
 	stepCount, indexCount := len(entries), 0
+	sequences := map[string]bool{}
+	for _, o := range p.Generators() {
+		stepCount++
+		if o.Kind == "sequence" {
+			sequences[o.PhysicalName()] = true
+		}
+	}
 	for _, o := range entries {
 		expected[o.PhysicalName()] = true
 		steps, err := o.StructureSteps()
@@ -139,6 +145,11 @@ func (m *migration) scope(ctx context.Context, p plan.Plan) (s scope, err error)
 		}
 		switch kind {
 		case "INDEX", "CONSTRAINT":
+		case "SEQUENCE":
+			if !sequences[name] {
+				s.exact = false
+			}
+			delete(sequences, name)
 		case "TABLE":
 			if !expected[name] {
 				s.exact = false
@@ -154,7 +165,7 @@ func (m *migration) scope(ctx context.Context, p plan.Plan) (s scope, err error)
 	if err := rows.Close(); err != nil {
 		return s, err
 	}
-	if len(expected) != 0 {
+	if len(expected) != 0 || len(sequences) != 0 {
 		s.exact = false
 	}
 	var jobs, gens, ddl, indexes, invalid int
@@ -198,7 +209,7 @@ func (m *migration) Inventory(ctx context.Context, r load.Run, p plan.Plan, seal
 			return result, err
 		}
 		g, t := r.Tables[i], sealed.Tables[i]
-		statement, err := p.CreateTable(o)
+		statement, err := sealed.CreateTable(p, o)
 		if err != nil {
 			return result, err
 		}
@@ -235,6 +246,10 @@ func (m *migration) Inventory(ctx context.Context, r load.Run, p plan.Plan, seal
 			}
 		}
 		result.Tables = append(result.Tables, shape)
+	}
+	result.Generators, err = m.verifyGenerators(ctx, p, sealed, r.Tables, result.Tables)
+	if err != nil {
+		return result, err
 	}
 	return result, nil
 }

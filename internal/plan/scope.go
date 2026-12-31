@@ -87,7 +87,7 @@ func newScope(inv catalog.Inventory, mappings []config.SchemaMapping, r profile.
 // Tables is the sole projection from approval order to execution order.
 // Indexes and constraints are executed with their parent, never scanned.
 func (c Contract) Tables() []Entry {
-	if len(c.Policy.Exclusions) == 0 && c.FormatVersion < FormatVersion {
+	if len(c.Policy.Exclusions) == 0 && c.FormatVersion < StructureVersion {
 		return c.Objects
 	}
 	return slices.DeleteFunc(slices.Clone(c.Objects), func(e Entry) bool { return e.Decision == Excluded || e.Kind != "table" })
@@ -196,7 +196,10 @@ func (p Contract) decideScope(objects []catalog.Object) ([]Entry, *Approval, []s
 // Check the typed projection before rendering or using it. Live execution
 // additionally rebuilds the inventory and all decisions from the configuration.
 func (p Plan) validScope() bool {
-	if p.FormatVersion < FormatVersion {
+	if p.FormatVersion < FormatVersion && slices.ContainsFunc(p.Objects, func(o Entry) bool { return o.HasGenerator() || o.Counter != nil }) {
+		return false
+	}
+	if p.FormatVersion < StructureVersion {
 		if len(p.Policy.StructureApprovals) != 0 || slices.ContainsFunc(p.Objects, func(o Entry) bool {
 			return o.HasStructure() || o.Layout != nil || len(o.Changes) != 0
 		}) {
@@ -233,16 +236,16 @@ func (p Plan) validScope() bool {
 	if err != nil || !reflect.DeepEqual(prefix, p.Scope.Prefix) || p.Executable && len(blockers) != 0 {
 		return false
 	}
-	if p.FormatVersion == FormatVersion && !p.planStructures(want) && p.Executable {
+	if p.FormatVersion >= StructureVersion && !p.planStructures(want) && p.Executable {
 		return false
 	}
 	active := []string{}
 	observed := slices.Clone(p.Scope.Coverage.Outside)
 	for i, o := range p.Objects {
 		w := want[i]
-		if !reflect.DeepEqual(o.Layout, w.Layout) || !reflect.DeepEqual(o.Changes, w.Changes) ||
+		if !reflect.DeepEqual(o.Counter, w.Counter) || !reflect.DeepEqual(o.Layout, w.Layout) || !reflect.DeepEqual(o.Changes, w.Changes) ||
 			p.Executable && o.Decision != Excluded && (o.Decision != Auto || w.structurePending() || len(o.Reasons) != 0 ||
-				o.Kind != "table" && (o.Rule == nil || o.BehaviorChanged != (len(o.Changes) > 0))) {
+				o.Kind != "table" && (o.Rule == nil && o.Counter == nil || o.BehaviorChanged != (len(o.Changes) > 0))) {
 			return false
 		}
 		if !reflect.DeepEqual(o.Names, w.Names) || !reflect.DeepEqual(o.Bindings, w.Bindings) || o.TargetName != w.TargetName ||

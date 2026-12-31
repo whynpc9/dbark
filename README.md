@@ -29,9 +29,10 @@ bin/dbark plan --config migration.yaml --inventory work/inventory.json --out wor
 
 - `inspect` 读取 SQL Server 2022 系统目录，先记录整库可见对象，再按 `source.schemas` 原名选择范围。可用 `source.expected_objects` 核对整库清单。需要数据库级 `VIEW DEFINITION` 和范围内的 `SELECT`，有表达式依赖时还需读取 `sys.sql_expression_dependencies`。权限缺口、行过滤或清单差异会使 `inventory_complete=false`，返回 3。
 - `plan` 离线读取清单和目标能力证据，不连接源库或目标库。它在新目录生成 `plan.json` 和 `ddl.sql`。审批时请单独保存 `plan_hash`，检查每个对象的裁决、目标映射和数据前提。工件和目录均拒绝覆盖，stdout 输出阶段摘要。
-- 新建 v5 计划需要 v3 清单和含 `max_identifier_bytes` 的实测档案。在 `target.schema_mappings` 中逐个列出源 schema，包括 `dbo`。多个 schema 迁入同一命名空间还要分别指定前缀并批准整套映射。排除对象需填写原因及逐项审批。见[整库清单、名称规则与审批示例](evidence/scope/README.md)。
-- 当前可执行对象为单列整数主键的普通表，覆盖整数、布尔、精确十进制、金额、浮点、有限长文本和二进制、日期时间、UUID 及 rowversion 历史值。缺少关键实测证据、名称冲突或未处理的不支持项返回 3。工件格式、摘要或配置范围不符返回 7。
+- 新建 v6 计划需要 v4 清单和含 `max_identifier_bytes` 的实测档案。在 `target.schema_mappings` 中逐个列出源 schema，包括 `dbo`。多个 schema 迁入同一命名空间还要分别指定前缀并批准整套映射。排除对象需填写原因及逐项审批。见[整库清单、名称规则与审批示例](evidence/scope/README.md)。
+- 当前可装载的普通表需要单列整数主键，覆盖整数、布尔、精确十进制、金额、浮点、有限长文本和二进制、日期时间、UUID 及 rowversion 历史值。缺少关键实测证据、名称冲突或未处理的不支持项返回 3。工件格式、摘要或配置范围不符返回 7。
 - 整数唯一约束、普通及唯一索引、外键、整数默认值、CHECK 和生成列需要 `integer_structure` 实测证据。可空唯一键放宽、约束重新验证、生成列物化或改为虚拟列均须逐项批准。请核对[结构规则及审批示例](evidence/structure/README.md)。
+- SQL Server 的 `INT`、`BIGINT` 自增列和序列仅支持非循环、正向步长 1。含自增列须批准续接种子，含缓存序列须批准目标 `NOCACHE`。封存前还要暂停取号、预留号段和重设操作，在冻结证据中说明序列用途。对应实测能力、权限与范例见[自增列与序列续接](evidence/generators/README.md)。
 - 若返回 `type_behavior_approval_required`，逐表审阅 `type_mappings` 中的字符长度单位、时间范围和历史版本机制等变化，把同意的 `type_approval_hash` 加入 `policy.type_approvals`，再用新目录生成最终计划。该审批不能放行现有值的精度损失。见[类型规则与审批示例](evidence/types/README.md)。
 - 需要舍去 `time(7)` 的第七位小数秒或将 `datetimeoffset` 统一为 UTC 时，按[逐列审批流程](evidence/transformations/README.md)配置 `policy.transformations`。每列须单独核对影响和审批记录，目标档案须有 `checked_projection` 实测证据。保留 `allow_lossy: false`，禁止全局放宽。缺少批准或出现计划外损失时，规划或封存返回 3。
 
@@ -53,7 +54,7 @@ bin/dbark apply --config migration.yaml --plan work/plan/plan.json \
   --run-dir work/run --yes
 ```
 
-`apply` 会创建控制表和业务表并按块提交。有显式索引时先确认 `CREATE INDEX` 权限。主键、唯一约束、CHECK 和索引在装载前建立，外键在所有表的回执齐全后建立。目标命名空间必须由本次运行独占。已有对象时停止，`--yes` 仅确认执行。输出目录必须是新路径。成功时 `work/run/run.json` 记录 `DATA_LOADED`，`ready_for_cutover` 仍为 `false`。失败时保留目标与工件供核对，不要清空对象或以新 run 接管。
+`apply` 会创建控制表和所需的序列、业务表，按块提交。有显式索引或序列时，分别预检 `CREATE INDEX` 或 `CREATE SEQUENCE` 权限。主键、唯一约束、CHECK 和索引在装载前建立，外键在所有表的回执齐全后建立，随后独立核对自增列和调整序列。目标命名空间必须由本次运行独占。已有对象时停止，`--yes` 仅确认执行。输出目录必须是新路径。成功时 `work/run/run.json` 记录 `DATA_LOADED`，`ready_for_cutover` 仍为 `false`。失败时保留目标与工件供核对，不要清空对象或以新 run 接管。
 
 ## SQL Server → DM8 装载中断与恢复
 
@@ -185,6 +186,7 @@ make integration-types       # 核心类型边界、精度与原生值回读
 make integration-transform   # 逐列批准、停写期漂移、损失报告和目标篡改
 make integration-scope       # 目录权限、同名表、长名称、依赖和审批范围
 make integration-structure   # 整数键、约束、生成列、外键恢复与结构篡改
+make integration-generators  # 自增值、序列预留、续接中断和首次插入
 make cross TAGS=dm8    # 六个平台的 DM8 探测构建与导入检查
 make integration-kingbasees  # 还需 GOKB_ZIP 和 DBARK_TEST_KINGBASE_SERVER
 make integration-oceanbase   # 要求已有锁定版本的 OceanBase CE 镜像

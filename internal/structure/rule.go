@@ -29,27 +29,37 @@ type Key struct {
 // Rule uses ordered keys and an ordered referenced key. Included columns
 // form an unordered set. Actions are explicit even for NO ACTION.
 type Rule struct {
-	Kind              string     `json:"kind"`
-	Keys              []Key      `json:"keys,omitempty"`
-	Include           []string   `json:"include,omitempty"`
-	Unique            bool       `json:"unique,omitempty"`
-	Nulls             string     `json:"null_comparison,omitempty"`
-	Method            string     `json:"method,omitempty"`
-	Filter            bool       `json:"filtered,omitempty"`
-	IgnoreDuplicate   bool       `json:"ignore_duplicate,omitempty"`
-	Disabled          bool       `json:"disabled,omitempty"`
-	Untrusted         bool       `json:"untrusted,omitempty"`
-	NotForReplication bool       `json:"not_for_replication,omitempty"`
-	Deferrable        bool       `json:"deferrable,omitempty"`
-	Deferred          bool       `json:"initially_deferred,omitempty"`
-	Reference         *Reference `json:"reference,omitempty"`
-	Column            string     `json:"column,omitempty"`
-	Expression        *Expr      `json:"expression,omitempty"`
-	Rejected          string     `json:"rejected,omitempty"`
-	RejectedHash      string     `json:"rejected_hash,omitempty"`
-	Persisted         bool       `json:"persisted,omitempty"`
-	Deterministic     bool       `json:"deterministic,omitempty"`
-	Precise           bool       `json:"precise,omitempty"`
+	Kind              string        `json:"kind"`
+	Keys              []Key         `json:"keys,omitempty"`
+	Include           []string      `json:"include,omitempty"`
+	Unique            bool          `json:"unique,omitempty"`
+	Nulls             string        `json:"null_comparison,omitempty"`
+	Method            string        `json:"method,omitempty"`
+	Filter            bool          `json:"filtered,omitempty"`
+	IgnoreDuplicate   bool          `json:"ignore_duplicate,omitempty"`
+	Disabled          bool          `json:"disabled,omitempty"`
+	Untrusted         bool          `json:"untrusted,omitempty"`
+	NotForReplication bool          `json:"not_for_replication,omitempty"`
+	Deferrable        bool          `json:"deferrable,omitempty"`
+	Deferred          bool          `json:"initially_deferred,omitempty"`
+	Reference         *Reference    `json:"reference,omitempty"`
+	Column            string        `json:"column,omitempty"`
+	Expression        *Expr         `json:"expression,omitempty"`
+	Sequence          *SequenceName `json:"sequence,omitempty"`
+	Rejected          string        `json:"rejected,omitempty"`
+	RejectedHash      string        `json:"rejected_hash,omitempty"`
+	Persisted         bool          `json:"persisted,omitempty"`
+	Deterministic     bool          `json:"deterministic,omitempty"`
+	Precise           bool          `json:"precise,omitempty"`
+}
+
+type SequenceName struct {
+	Schema string `json:"schema"`
+	Name   string `json:"name"`
+}
+
+func (s SequenceName) SQL() string {
+	return Quote(s.Schema) + "." + Quote(s.Name) + ".NEXTVAL"
 }
 
 type Reference struct {

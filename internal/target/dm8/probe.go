@@ -25,7 +25,7 @@ var checks = []string{
 	"exact_decimal", "unicode", "local_timestamp", "datetime_offset", "uuid", "binary", "null", "empty_string", "empty_binary",
 	"golden_write", "bulk_golden_write", "lob_read_mode", "lob_write_mode", "max_verified_value_bytes", "max_verified_row_bytes",
 	"max_bind_parameters", "max_statement_bytes", "core_types_v2", "max_decimal_precision", "max_inline_row_bytes",
-	"checked_projection", "max_identifier_bytes", "integer_structure",
+	"checked_projection", "max_identifier_bytes", "integer_structure", "identity_explicit_insert", "sequence_reseed",
 }
 
 // Run emits a profile even for a blocked combination. The current native
@@ -49,7 +49,7 @@ func Run(ctx context.Context, dsn, caFile string, n int) (*profile.Report, bool,
 	r.Record("redistribution_license", profile.Unverified, "manual approval required for source and binaries", "no redistribution decision")
 	r.Record("native_tls_verify", profile.Unverified, "driver v1.8.23 skips server certificate verification", "no native TLS claim")
 	r.Record("tls_verify", profile.Unverified, "requires a verified external TLS endpoint", "unverified transport; production use blocked")
-	for _, name := range []string{"client_platform_matrix", "lob_streaming", "prefetch_memory", "temporary_files", "identity_explicit_insert", "sequence_reseed"} {
+	for _, name := range []string{"client_platform_matrix", "lob_streaming", "prefetch_memory", "temporary_files"} {
 		r.Record(name, profile.Unverified, "outside this probe", "not tested")
 	}
 	if r.Profile.Environment.CGO == "0" {
@@ -178,6 +178,10 @@ func (f *fixture) run(ctx context.Context, r *profile.Report, n int) {
 }
 
 func (f *fixture) catalog(ctx context.Context, r *profile.Report) {
+	record(r, "identity_explicit_insert", "native signed integer identity with increment 1 and a sealed seed",
+		"pinned explicit insert preserved negative, zero and positive IDs, peer and reset session refused explicit IDs, first generated ID matched the seed", f.identityProbe(ctx))
+	record(r, "sequence_reseed", "ascending increment 1, NOCYCLE NOCACHE, dedicated sequence",
+		"CURRENT VALUE and LAST_NUMBER agreed across sessions, explicit NULL did not allocate, isolated default consumed one value and advanced the catalog", f.sequenceProbe(ctx))
 	record(r, "integer_structure", "native integer keys, immediate constraints, virtual expressions and B-tree indexes",
 		"all-null duplicates accepted, partial-null duplicate rejected, CHECK and virtual writes enforced, default and generation read back, old orphan rejected, FK actions verified by DML and catalog", f.integerStructure(ctx))
 	record(r, "max_identifier_bytes", "quoted UTF-8 table and column identifiers on the tested native-mode server",

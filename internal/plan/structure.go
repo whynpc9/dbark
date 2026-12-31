@@ -49,9 +49,10 @@ func (o Entry) Writable(ordinal int) bool {
 }
 
 type structurePlanner struct {
-	contract Contract
-	tables   map[[2]string]*Entry
-	requests map[slot]config.StructureApproval
+	contract  Contract
+	tables    map[[2]string]*Entry
+	sequences map[string]*Entry
+	requests  map[slot]config.StructureApproval
 }
 
 func (p *structurePlanner) change(o *Entry, column int, action, impact string, target structure.Rule) {
@@ -97,6 +98,9 @@ func (c Contract) planStructures(entries []Entry) bool {
 				p.generated(o, j)
 			}
 		}
+	}
+	if c.FormatVersion >= FormatVersion {
+		p.generators(entries)
 	}
 	for _, foreign := range []bool{false, true} {
 		for i := range entries {
@@ -267,6 +271,19 @@ func (p *structurePlanner) member(o, t *Entry) structure.Rule {
 		return p.index(o, t, d)
 	case structure.Default:
 		c, name, ok := column(t, d.Column)
+		if d.Sequence != nil {
+			seq := p.sequences[o.StableID]
+			if !ok || seq == nil {
+				o.refuse("unverified_sequence_default")
+				return d
+			}
+			if seq.structurePending() || seq.Exclusion != nil {
+				t.Layout.Pending = true
+			}
+			d.Column = name
+			d.Sequence = &structure.SequenceName{Schema: p.contract.Target.Namespace, Name: seq.PhysicalName()}
+			return d
+		}
 		if !ok || c.Generated != nil || d.Expression == nil || d.Expression.Op != "integer" || !validInteger(c, d.Expression.Integer) {
 			o.refuse("unsupported_default")
 		}

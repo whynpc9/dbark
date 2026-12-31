@@ -18,10 +18,11 @@ import (
 const FormatVersion = 1
 
 var (
-	ErrConflict       = errors.New("target namespace unavailable or already in use")
-	ErrUnknown        = errors.New("target outcome requires reconciliation")
-	ErrGuard          = errors.New("controller lock lost")
-	ErrIndexPrivilege = errors.New("target CREATE INDEX privilege not verified")
+	ErrConflict          = errors.New("target namespace unavailable or already in use")
+	ErrUnknown           = errors.New("target outcome requires reconciliation")
+	ErrGuard             = errors.New("controller lock lost")
+	ErrIndexPrivilege    = errors.New("target CREATE INDEX privilege not verified")
+	ErrSequencePrivilege = errors.New("target CREATE SEQUENCE privilege not verified")
 )
 
 type DestinationID struct {
@@ -88,7 +89,7 @@ func (id Identity) Work(t plan.Entry, g Generation, c capture.Chunk) (Work, erro
 }
 
 // Recovery never creates a generation. It may finish only pre-recorded
-// constraint steps after every table receipt has been reconciled.
+// constraint and generator steps after every table receipt is reconciled.
 type Loader interface {
 	ID() DestinationID
 	MaxWorkers() int
@@ -96,6 +97,7 @@ type Loader interface {
 	Store(Work) target.Store[capture.Row]
 	CompleteTable(context.Context, Generation, capture.Table) error
 	Finalize(context.Context, plan.Entry, Generation) error
+	FinalizeGenerators(context.Context, plan.Plan, capture.Manifest, []Generation) error
 	Loaded(context.Context, int, int, int64) error
 	Close() error
 }
@@ -103,6 +105,7 @@ type Loader interface {
 type Destination interface {
 	Loader
 	Bootstrap(context.Context, Identity) error
+	CreateSequence(context.Context, plan.Entry) error
 	Create(context.Context, plan.Entry, string) (int64, error)
 	ControlHash(context.Context) (string, error)
 }

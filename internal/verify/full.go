@@ -124,6 +124,27 @@ func (r *Report) check(ctx context.Context, root *os.Root, run load.Run, c confi
 	r.Coverage.ExactTargetScope = before.ExactScope
 	r.Constraints = "validated"
 	r.Unverified = []string{}
+	gens := src.Plan.Generators()
+	if len(before.Generators) != len(gens) {
+		return artifact.ErrInvalid
+	}
+	for i, o := range gens {
+		g := before.Generators[i]
+		if g.Kind != o.Counter.Kind || g.ObjectID != o.StableID || g.TableID != o.Counter.TableID || g.Column != o.Counter.Column {
+			return artifact.ErrInvalid
+		}
+		r.Generators = append(r.Generators, g)
+		status := &r.Identities
+		if o.Kind == "sequence" {
+			status = &r.Sequences
+		}
+		if !g.validated() {
+			*status = "failed"
+			r.Unverified = append(r.Unverified, "generator_mismatch_"+o.StableID)
+		} else if *status != "failed" {
+			*status = "validated"
+		}
+	}
 	for i, o := range entries {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -187,6 +208,15 @@ func (r *Report) check(ctx context.Context, root *os.Root, run load.Run, c confi
 	after, err := dst.Inventory(ctx, run, src.Plan, m)
 	if err != nil {
 		return err
+	}
+	if !reflect.DeepEqual(before.Generators, after.Generators) {
+		if r.Sequences != "not_applicable" {
+			r.Sequences = "failed"
+		}
+		if r.Identities != "not_applicable" {
+			r.Identities = "failed"
+		}
+		r.Unverified = append(r.Unverified, "target_generator_changed")
 	}
 	if !reflect.DeepEqual(before.Tables, after.Tables) || before.ExactScope != after.ExactScope {
 		r.Coverage.ExactTargetScope = false

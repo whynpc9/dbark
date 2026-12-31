@@ -1,0 +1,226 @@
+package capture
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"reflect"
+	"slices"
+
+	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/source"
+)
+
+var ErrGenerators = errors.New("generator freeze and per-sequence usage evidence required")
+
+// Positions and continuations live only in the encrypted payload. The plan
+// can be made while the application is still allocating numbers.
+type Position struct {
+	ID        string `json:"object_id"`
+	Current   *int64 `json:"current,omitempty"`
+	LastUsed  *int64 `json:"last_used,omitempty"`
+	Called    bool   `json:"called"`
+	Exhausted bool   `json:"exhausted"`
+}
+
+type Continuation struct {
+	ID      string `json:"object_id"`
+	Maximum *int64 `json:"column_high_water,omitempty"`
+	Next    int64  `json:"next"`
+}
+
+// Catalog dependencies cannot reveal dynamic SQL or application-side range
+// reservations. Require explicit evidence about consumers at freeze time.
+func (f Freeze) coversGenerators(gens []plan.Entry) bool {
+	if len(gens) > 0 && !f.GeneratorsFrozen {
+		return false
+	}
+	n := 0
+	for _, o := range gens {
+		if o.Kind != "sequence" {
+			continue
+		}
+		n++
+		switch f.SequenceUsage[o.StableID] {
+		case "catalog_defaults_only":
+			if o.Counter.TableID == "" {
+				return false
+			}
+		case "direct_calls_no_other_bindings":
+		default:
+			return false
+		}
+	}
+	return n == len(f.SequenceUsage)
+}
+
+func (r *Reader) positions(ctx context.Context) ([]Position, error) {
+	gens := r.Plan.Generators()
+	if len(gens) == 0 {
+		return nil, nil
+	}
+	c, err := r.pin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	out := make([]Position, len(gens))
+	for i, o := range gens {
+		p := &out[i]
+		p.ID = o.StableID
+		query, check := source.CheckMessages(ctx)
+		if o.Kind == "sequence" {
+			err = c.QueryRowContext(query, `SELECT CONVERT(bigint,current_value),CONVERT(bigint,last_used_value),is_exhausted
+				FROM sys.sequences WHERE object_id=OBJECT_ID(@name,'SO') AND HAS_PERMS_BY_NAME(@name,'OBJECT','VIEW DEFINITION')=1`,
+				sql.Named("name", o.Qualified())).Scan(&p.Current, &p.LastUsed, &p.Exhausted)
+		} else {
+			err = c.QueryRowContext(query, `SELECT CONVERT(bigint,last_value) FROM sys.identity_columns
+				WHERE object_id=OBJECT_ID(@name,'U') AND column_id=@ordinal`,
+				sql.Named("name", o.Qualified()), sql.Named("ordinal", o.Counter.Column)).Scan(&p.Current)
+			p.LastUsed = p.Current
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err = check(); err != nil {
+			return nil, err
+		}
+		p.Called = p.LastUsed != nil
+	}
+	return out, nil
+}
+
+func (r *Reader) CheckGenerators(ctx context.Context) error {
+	got, err := r.positions(ctx)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(got, r.Epoch.Positions) {
+		return artifact.ErrInvalid
+	}
+	return nil
+}
+
+// SQL Server current_value includes the last reservation made by
+// sp_sequence_get_range. Before the first call it equals start_value.
+// Validate before adding one, including at the signed BIGINT boundary.
+func continuation(c plan.Counter, p Position, high *int64) (int64, bool) {
+	if c.Cycle || c.Cached || c.Increment != 1 || c.Minimum > c.Start || c.Start > c.Maximum ||
+		p.Exhausted || p.Called != (p.LastUsed != nil) {
+		return 0, false
+	}
+	switch c.Kind {
+	case "identity":
+		if !reflect.DeepEqual(p.Current, p.LastUsed) {
+			return 0, false
+		}
+	case "sequence":
+		if p.Current == nil || *p.Current < c.Minimum || *p.Current > c.Maximum ||
+			p.LastUsed != nil && (*p.LastUsed < c.Minimum || *p.LastUsed > *p.Current) {
+			return 0, false
+		}
+	default:
+		return 0, false
+	}
+	next := c.Start
+	if p.Current != nil && (p.Called || *p.Current != c.Start) {
+		if *p.Current >= c.Maximum {
+			return 0, false
+		}
+		next = max(next, *p.Current+1)
+	}
+	if high != nil {
+		if *high >= c.Maximum {
+			return 0, false
+		}
+		next = max(next, *high+1)
+	}
+	return next, true
+}
+
+type boundColumn struct{ index, field int }
+
+func (m *Manifest) bindGenerators(gens, tables []plan.Entry) map[string][]boundColumn {
+	if len(gens) == 0 {
+		return nil
+	}
+	byID := make(map[string]plan.Entry, len(tables))
+	for _, t := range tables {
+		byID[t.StableID] = t
+	}
+	columns := map[string][]boundColumn{}
+	for i, o := range gens {
+		m.Generators = append(m.Generators, Continuation{ID: o.StableID})
+		id := o.Counter.TableID
+		for j, col := range byID[id].Columns {
+			if col.Ordinal == o.Counter.Column {
+				columns[id] = append(columns[id], boundColumn{i, j})
+			}
+		}
+	}
+	return columns
+}
+
+func (c *Continuation) observe(v any) error {
+	if v == nil {
+		return nil
+	}
+	n, ok := v.(int64)
+	if !ok {
+		return ErrValue
+	}
+	if c.Maximum == nil {
+		c.Maximum = &n
+	} else if n > *c.Maximum {
+		*c.Maximum = n
+	}
+	return nil
+}
+
+func (m Manifest) validateGenerators(p plan.Plan) error {
+	gens := p.Generators()
+	if len(m.Generators) != len(gens) || len(m.Epoch.Positions) != len(gens) || !m.Epoch.Evidence.coversGenerators(gens) {
+		return artifact.ErrInvalid
+	}
+	if len(gens) == 0 {
+		return nil
+	}
+	byID := make(map[string]Table, len(m.Tables))
+	for _, t := range m.Tables {
+		byID[t.ID] = t
+	}
+	for i, o := range gens {
+		b, pos := m.Generators[i], m.Epoch.Positions[i]
+		c := o.Counter
+		if c.TableID != "" {
+			t := byID[c.TableID]
+			if !slices.ContainsFunc(t.Preflight, func(d Domain) bool {
+				return d.Column == c.Column && (d.NonNull > 0) == (b.Maximum != nil)
+			}) {
+				return artifact.ErrInvalid
+			}
+		} else if b.Maximum != nil {
+			return artifact.ErrInvalid
+		}
+		want, ok := continuation(*c, pos, b.Maximum)
+		if !ok || b.ID != o.StableID || pos.ID != b.ID || b.Next != want {
+			return artifact.ErrInvalid
+		}
+	}
+	return nil
+}
+
+// CreateTable uses exactly the same sealed seed on creation, recovery and
+// both independent catalog reads. The plan itself contains no live keys.
+func (m Manifest) CreateTable(p plan.Plan, o plan.Entry) (string, error) {
+	if o.Counter == nil {
+		return p.CreateTable(o)
+	}
+	for _, g := range m.Generators {
+		if g.ID == o.StableID {
+			return p.CreateSeededTable(o, g.Next)
+		}
+	}
+	return "", artifact.ErrInvalid
+}

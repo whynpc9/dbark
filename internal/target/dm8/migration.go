@@ -38,19 +38,30 @@ func OpenDestination(ctx context.Context, c config.Target, report profile.Report
 		m.Close()
 		return nil, load.ErrConflict
 	}
-	// Probe and migration users can have different privileges. Refuse an
-	// index-bearing plan before even creating the control tables.
+	// Probe and migration users can have different privileges. Check all
+	// required object classes before even creating the control tables.
+	checked := map[string]bool{}
 	for _, o := range p.Objects {
-		if o.Kind != structure.Index || o.Decision != plan.Auto {
+		if o.Decision != plan.Auto || checked[o.Kind] {
+			continue
+		}
+		checked[o.Kind] = true
+		var privilege string
+		var refusal error
+		switch o.Kind {
+		case structure.Index:
+			privilege, refusal = "INDEX", load.ErrIndexPrivilege
+		case "sequence":
+			privilege, refusal = "SEQUENCE", load.ErrSequencePrivilege
+		default:
 			continue
 		}
 		var n int
-		err := m.control.QueryRowContext(ctx, `SELECT COUNT(*) FROM SESSION_PRIVS WHERE PRIVILEGE IN ('CREATE INDEX','CREATE ANY INDEX')`).Scan(&n)
+		err := m.control.QueryRowContext(ctx, `SELECT COUNT(*) FROM SESSION_PRIVS WHERE PRIVILEGE IN (?,?)`, "CREATE "+privilege, "CREATE ANY "+privilege).Scan(&n)
 		if err != nil || n == 0 {
 			m.Close()
-			return nil, errors.Join(load.ErrIndexPrivilege, err)
+			return nil, errors.Join(refusal, err)
 		}
-		break
 	}
 	return m, nil
 }
@@ -274,6 +285,12 @@ func (m *migration) Create(ctx context.Context, entry plan.Entry, ddl string) (i
 	if err := exactlyOne(tx.ExecContext(ctx, `UPDATE DDL_STEPS SET STEP_STATE='EXPECTED',PHYSICAL_ID=?
         WHERE RUN_ID=? AND STEP_ID=? AND STEP_STATE='INTENT'`, physical, run, entry.StableID)); err != nil {
 		return 0, errors.Join(load.ErrUnknown, err)
+	}
+	if entry.Counter != nil {
+		if err := exactlyOne(tx.ExecContext(ctx, `INSERT INTO DDL_STEPS (RUN_ID,STEP_ID,EXPECTED_HASH,STEP_STATE,PHYSICAL_ID)
+			VALUES (?,?,?,'PENDING',?)`, run, entry.GeneratorStep(), m.generatorHash(entry, physical), physical)); err != nil {
+			return 0, errors.Join(load.ErrUnknown, err)
+		}
 	}
 	for _, s := range steps {
 		hash := artifact.SHA256([]byte(s.SQL))
