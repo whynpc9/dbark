@@ -58,7 +58,7 @@ GRANT SELECT ON V$TRX TO DBARK_PROBE;
 
 ```sh
 out=$(mktemp -d)
-git archive HEAD | tar -x -C "$out"
+git archive 5122e632cd5e41795478324c94758e2b8af0e92c | tar -x -C "$out"
 cd "$out"
 mkdir results
 make cross TAGS=dm8

@@ -1,6 +1,6 @@
 # dbark
 
-dbark 是用 Go 编写的离线全量迁移 CLI。当前处于 P0 可行性验证阶段，可检查配置、查询版本，并用独立的 `adapter-probe` 测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
+dbark 是用 Go 编写的离线全量迁移 CLI。当前处于 P0 可行性验证阶段，可检查配置、查询版本，并用独立的 `adapter-probe` 测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
 
 ## 构建与运行
 
@@ -47,6 +47,23 @@ bin/adapter-probe --target dm8 --disposable-loopback --dsn-file credentials/dm8-
 - 第二条命令使用 `dm+tls` URL，指向 DBA 已部署的本机 TLS 网关。程序先验证证书链和地址，再经网关连接 DM8。可指定 PEM 信任根，省略时使用系统根。失败时不会转为明文。证书校验范围只到网关，后端连接需单独管理。
 - 退出码 0 只表示当前测试组合通过探测。两种档案都会保留未实测项，`ready_for_cutover` 始终为 `false`。`--out`、`--value-bytes` 和凭据引用沿用源端探测规则。
 
+## KingbaseES 和 OceanBase MySQL 目标端能力探测
+
+**仅在全新的一次性测试库中运行。** 两个探测器会执行 DDL、提交合成值、制造死锁并切断提交连接。请先按[准备步骤和权限清单](evidence/targets/README.md)配置测试环境。两个驱动均按构建标签引入，可单独构建。金仓需要在构建机上准备 Python 3.10+ 和获授权的原始 Gokb 源码 ZIP。运行生成的命令不需要 Python 或数据库客户端。
+
+```sh
+export GOKB_ZIP=/path/to/KingbaseES_V009R004C019B0004_GOLANG.zip
+make build TAGS=kingbasees
+bin/adapter-probe --target kingbasees --disposable-loopback --dsn-env KES_PROBE_DSN --ca-file kes-ca.pem --out ./kes-report
+
+make build TAGS=oceanbase
+bin/adapter-probe --target oceanbase_mysql --disposable-loopback --dsn-env OB_PROBE_DSN --ca-file ob-ca.pem --out ./ob-report
+```
+
+- 金仓使用 `kingbase://dbark_probe:密码@127.0.0.1:端口/dbark_probe`。测试角色须拥有同名空 schema。本次只验证 `pg` 模式与 `ora_input_emptystr_isnull=off`。金仓驱动再分发许可保留为 `unverified`。
+- OceanBase 使用 `oceanbase://dbark_probe%40租户名:密码@127.0.0.1:端口/dbark_probe`。登录名中的 `%40` 表示 `@`。直连可写 MySQL 用户租户，验证强一致读。默认关闭 `LOAD DATA` 和外部加载器。
+- 两者都需要原生 TLS、匹配回环 IP 的证书和显式端口。密码按 URL 编码，不接受额外参数。凭据只经引用传入。退出码 0 仅说明对应环境的探测通过，3 表示阻断。请检查各自的 `profile.json` 和 `evidence.json`，未实测的能力不能用于放行迁移。
+
 ## 配置
 
 复制 [样例](examples/migration.yaml) 到本地 `migration.yaml`。使用一个 YAML 文档，必填 `format_version: 1`、源和目标类型、各自的凭据引用、目标命名空间。例如
@@ -90,6 +107,8 @@ make cross        # Linux、Windows、macOS 各 amd64 和 arm64
 make test TAGS=dm8     # 包含 DM8 驱动和档案门禁测试
 make integration-dm8   # 单独运行真实 DM8 测试，要求已有获授权的本地镜像
 make cross TAGS=dm8    # 六个平台的 DM8 探测构建与导入检查
+make integration-kingbasees  # 还需 GOKB_ZIP 和 DBARK_TEST_KINGBASE_SERVER
+make integration-oceanbase   # 要求已有锁定版本的 OceanBase CE 镜像
 ```
 
 集成测试需要可用的本机 Docker Engine 和能运行 SQL Server 的 Linux amd64 环境。仅在接受 SQL Server Developer 开发测试许可的环境中运行。默认镜像为 `mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04` 和 `postgres:17.6`。可用 `DBARK_TEST_MSSQL_IMAGE`、`DBARK_TEST_POSTGRES_IMAGE` 指定受控镜像，镜像须自带相应的 sqlcmd 18 和 psql。

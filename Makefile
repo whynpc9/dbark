@@ -1,12 +1,16 @@
 export CGO_ENABLED := 0
 TAGS ?=
+GO := go
+ifneq ($(findstring kingbasees,$(TAGS)),)
+GO := python3 scripts/with-gokb.py go
+endif
 
-.PHONY: build test integration integration-dm8 cross
+.PHONY: build test integration integration-dm8 integration-kingbasees integration-oceanbase cross
 build:
-	go build -trimpath -mod=readonly -tags="$(TAGS)" -o bin/ ./cmd/...
+	$(GO) build -trimpath -mod=readonly -tags="$(TAGS)" -o bin/ ./cmd/...
 
 test:
-	go test -mod=readonly -tags="$(TAGS)" ./...
+	$(GO) test -mod=readonly -tags="$(TAGS)" ./...
 
 integration:
 	DBARK_INTEGRATION=1 go test -mod=readonly -count=1 -timeout=15m -v ./...
@@ -14,11 +18,17 @@ integration:
 integration-dm8:
 	DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -timeout=10m -v ./...
 
+integration-kingbasees:
+	DBARK_KINGBASEES_INTEGRATION=1 python3 scripts/with-gokb.py go test -tags=kingbasees -mod=readonly -count=1 -timeout=10m -v ./cmd/adapter-probe ./internal/target/sqlprobe
+
+integration-oceanbase:
+	DBARK_OCEANBASE_INTEGRATION=1 go test -tags=oceanbase -mod=readonly -count=1 -timeout=10m -v ./cmd/adapter-probe ./internal/target/sqlprobe
+
 cross:
 	@set -e; for os in linux windows darwin; do \
 		for arch in amd64 arm64; do \
 			echo "Building $$os/$$arch"; \
-			GOOS=$$os GOARCH=$$arch go build -trimpath -mod=readonly -tags="$(TAGS)" -o bin/$$os-$$arch/ ./cmd/...; \
+			GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -mod=readonly -tags="$(TAGS)" -o bin/$$os-$$arch/ ./cmd/...; \
 		done; \
 	done
-	go run -mod=readonly -tags="$(TAGS)" ./internal/cmd/probe-builds > bin/probe-builds.json
+	$(GO) run -mod=readonly -tags="$(TAGS)" ./internal/cmd/probe-builds > bin/probe-builds.json

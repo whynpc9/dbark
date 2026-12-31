@@ -45,7 +45,7 @@ func run(ctx context.Context, args []string, out, log io.Writer) int {
 	if f.Parse(args) != nil || f.NArg() != 0 || *dir == "" || *n < 1 || *n > probe.MaxValueBytes ||
 		(*kind == "") == (*dest == "") || (*dest != "") != *disposable {
 		fmt.Fprintln(log, "usage: adapter-probe --source sqlserver|postgresql (--dsn-env NAME | --dsn-file FILE) [--ca-file FILE] [--value-bytes N] --out DIR")
-		fmt.Fprintln(log, "or: adapter-probe --target dm8 --disposable-loopback (--dsn-env NAME | --dsn-file FILE) [--ca-file FILE] [--value-bytes N] --out DIR (requires dm8 build)")
+		fmt.Fprintln(log, "or: adapter-probe --target dm8|kingbasees|oceanbase_mysql --disposable-loopback (--dsn-env NAME | --dsn-file FILE) [--ca-file FILE] [--value-bytes N] --out DIR (requires corresponding target build)")
 		return cli.Usage
 	}
 	if _, ok := source.Driver(*kind); *kind != "" && !ok {
