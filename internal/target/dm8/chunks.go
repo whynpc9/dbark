@@ -76,6 +76,7 @@ type chunkTx struct {
 	tx         *sql.Tx
 	stmt       *sql.Stmt
 	projection *writeCheck
+	writable   []int
 }
 
 func (s *chunkStore) Begin(ctx context.Context) (target.Tx[capture.Row], error) {
@@ -119,6 +120,9 @@ func (t *chunkTx) Claim(ctx context.Context, key target.Key) error {
 func insertSQL(o plan.Entry) string {
 	var fields, params []string
 	for _, c := range o.Physical().Columns {
+		if !o.Writable(c.Ordinal) {
+			continue
+		}
 		fields = append(fields, quoteColumn(c.Name))
 		bind := "?"
 		switch c.Type {
@@ -146,16 +150,21 @@ func (t *chunkTx) Append(ctx context.Context, rows []capture.Row) (target.WriteS
 			return stats, err
 		}
 		t.stmt = stmt
+		for i, c := range t.work.Entry.Columns {
+			if t.work.Entry.Writable(c.Ordinal) {
+				t.writable = append(t.writable, i)
+			}
+		}
 	}
-	args := make([]any, len(t.work.Entry.Columns))
+	args := make([]any, len(t.writable))
 	for _, row := range rows {
 		if t.projection != nil {
 			if err := t.projection.add(row); err != nil {
 				return stats, err
 			}
 		}
-		for i, c := range t.work.Entry.Columns {
-			args[i] = bindValue(c.Type, row[i])
+		for j, i := range t.writable {
+			args[j] = bindValue(t.work.Entry.Columns[i].Type, row[i])
 		}
 		if err := exactlyOne(t.stmt.ExecContext(ctx, args...)); err != nil {
 			return stats, err

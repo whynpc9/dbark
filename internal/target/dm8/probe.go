@@ -25,7 +25,7 @@ var checks = []string{
 	"exact_decimal", "unicode", "local_timestamp", "datetime_offset", "uuid", "binary", "null", "empty_string", "empty_binary",
 	"golden_write", "bulk_golden_write", "lob_read_mode", "lob_write_mode", "max_verified_value_bytes", "max_verified_row_bytes",
 	"max_bind_parameters", "max_statement_bytes", "core_types_v2", "max_decimal_precision", "max_inline_row_bytes",
-	"checked_projection", "max_identifier_bytes",
+	"checked_projection", "max_identifier_bytes", "integer_structure",
 }
 
 // Run emits a profile even for a blocked combination. The current native
@@ -178,6 +178,8 @@ func (f *fixture) run(ctx context.Context, r *profile.Report, n int) {
 }
 
 func (f *fixture) catalog(ctx context.Context, r *profile.Report) {
+	record(r, "integer_structure", "native integer keys, immediate constraints, virtual expressions and B-tree indexes",
+		"all-null duplicates accepted, partial-null duplicate rejected, CHECK and virtual writes enforced, default and generation read back, old orphan rejected, FK actions verified by DML and catalog", f.integerStructure(ctx))
 	record(r, "max_identifier_bytes", "quoted UTF-8 table and column identifiers on the tested native-mode server",
 		"128 bytes preserved, 129 rejected, quoted keyword and embedded quote round-tripped, ROWID refused as a column", f.identifiers(ctx))
 	r.VerifiedBytes("max_identifier_bytes", 128)

@@ -17,7 +17,8 @@ import (
 	"github.com/whynpc9/dbark/internal/profile"
 )
 
-const FormatVersion = 4
+const FormatVersion = 5
+const ScopeVersion = 4
 const TransformVersion = 3
 const CoreVersion = 2
 const TransformRules = "sqlserver_dm8_transform_v3"
@@ -48,15 +49,17 @@ type Target struct {
 
 type Entry struct {
 	catalog.Object
-	TargetName       string     `json:"target_name,omitempty"`
-	Names            *NameMap   `json:"name_mapping,omitempty"`
-	Bindings         []Binding  `json:"bindings,omitempty"`
-	Exclusion        *Exclusion `json:"exclusion,omitempty"`
-	Decision         Decision   `json:"decision"`
-	Reasons          []string   `json:"reasons,omitempty"`
-	Mappings         []Mapping  `json:"type_mappings,omitempty"`
-	BehaviorChanged  bool       `json:"behavior_changed,omitempty"`
-	TypeApprovalHash string     `json:"type_approval_hash,omitempty"`
+	TargetName       string            `json:"target_name,omitempty"`
+	Names            *NameMap          `json:"name_mapping,omitempty"`
+	Bindings         []Binding         `json:"bindings,omitempty"`
+	Exclusion        *Exclusion        `json:"exclusion,omitempty"`
+	Decision         Decision          `json:"decision"`
+	Reasons          []string          `json:"reasons,omitempty"`
+	Mappings         []Mapping         `json:"type_mappings,omitempty"`
+	BehaviorChanged  bool              `json:"behavior_changed,omitempty"`
+	TypeApprovalHash string            `json:"type_approval_hash,omitempty"`
+	Layout           *Layout           `json:"target_structure,omitempty"`
+	Changes          []StructureChange `json:"structure_changes,omitempty"`
 }
 
 type Chunking struct {
@@ -109,7 +112,7 @@ func (p Plan) Rebuild(inv catalog.Inventory, c config.Config, r profile.Report) 
 }
 
 func (p Plan) knownVersion() bool {
-	return p.FormatVersion == FormatVersion && (p.Rules == Rules || p.Rules == TransformRules) ||
+	return (p.FormatVersion == FormatVersion || p.FormatVersion == ScopeVersion) && (p.Rules == Rules || p.Rules == TransformRules) ||
 		p.FormatVersion == TransformVersion && p.Rules == TransformRules ||
 		p.FormatVersion == CoreVersion && p.Rules == Rules || p.FormatVersion == 1 && p.Rules == LegacyRules
 }
@@ -118,17 +121,19 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 	rules := Rules
 	if version == 1 {
 		rules = LegacyRules
-	} else if version == TransformVersion || version == FormatVersion && len(c.Policy.Transformations) > 0 {
+	} else if version == TransformVersion || version >= ScopeVersion && len(c.Policy.Transformations) > 0 {
 		rules = TransformRules
 	}
 	c.Source.ExpectedObjects = slices.Clone(c.Source.ExpectedObjects)
 	c.Target.SchemaMappings = slices.Clone(c.Target.SchemaMappings)
 	c.Policy.Exclusions = slices.Clone(c.Policy.Exclusions)
+	c.Policy.StructureApprovals = slices.Clone(c.Policy.StructureApprovals)
 	if c.Policy.PrefixApproval != nil {
 		approval := *c.Policy.PrefixApproval
 		c.Policy.PrefixApproval = &approval
 	}
-	if c.NormalizeScope() != nil || version < FormatVersion && (c.Source.ExpectedObjects != nil || len(c.Target.SchemaMappings) > 0 || len(c.Policy.Exclusions) > 0 || c.Policy.PrefixApproval != nil) {
+	if c.NormalizeScope() != nil || version < FormatVersion && len(c.Policy.StructureApprovals) > 0 ||
+		version < ScopeVersion && (c.Source.ExpectedObjects != nil || len(c.Target.SchemaMappings) > 0 || len(c.Policy.Exclusions) > 0 || c.Policy.PrefixApproval != nil) {
 		return Plan{}, artifact.ErrInvalid
 	}
 	c.Policy.Transformations = slices.Clone(c.Policy.Transformations)
@@ -164,8 +169,13 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 	byName := map[string]int{}
 	from := map[string]bool{}
 	var entries []Entry
-	if version == FormatVersion {
-		if inv.FormatVersion != catalog.FormatVersion || inv.Discovery == nil ||
+	if version >= ScopeVersion {
+		wantVersion := catalog.ScopeVersion
+		if version == FormatVersion {
+			wantVersion = catalog.FormatVersion
+			p.DAG = []string{"approve", "capture", "namespace_guard", "control_tables", "create_tables", "load", "validate_foreign_keys", "verify"}
+		}
+		if inv.FormatVersion != wantVersion || inv.Discovery == nil ||
 			(c.Source.ExpectedObjects == nil) != (inv.Discovery.Expected == nil) || !slices.Equal(c.Source.ExpectedObjects, inv.Discovery.Expected) {
 			return Plan{}, artifact.ErrInvalid
 		}
@@ -200,13 +210,21 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 	}
 	target := dm8Target(c.Target.Namespace, r, included, version, rules)
 	p.Target = target
+	if version == FormatVersion && !p.planStructures(entries) {
+		p.Blockers = append(p.Blockers, "unmatched_structure_approval")
+		p.Executable = false
+	}
 	for _, entry := range entries {
 		if entry.Decision == Excluded {
 			p.Objects = append(p.Objects, entry)
 			continue
 		}
 		o := entry.Object
-		ddl, reasons := tableDDL(target.Namespace, entry.Physical(), version)
+		var ddl string
+		var reasons []string
+		if o.Rule == nil {
+			ddl, reasons = tableDDL(target.Namespace, entry.Physical(), version, entry.Layout)
+		}
 		for _, reason := range entry.Reasons {
 			if !slices.Contains(reasons, reason) {
 				reasons = append(reasons, reason)
@@ -220,14 +238,13 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 			if err != nil {
 				return Plan{}, err
 			}
-			entry.BehaviorChanged = entry.TypeApprovalHash != ""
 			for _, m := range entry.Mappings {
 				if m.Decision == Blocked && m.Target != "" {
 					reasons = append(reasons, "target_type_range")
 					break
 				}
 			}
-			if entry.BehaviorChanged && !pending {
+			if entry.TypeApprovalHash != "" && !pending {
 				usedApprovals++
 			}
 			if len(requests) != 0 {
@@ -241,6 +258,7 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 				}
 			}
 		}
+		entry.BehaviorChanged = entry.TypeApprovalHash != "" || len(entry.Changes) > 0
 		caps := r.Profile.Capabilities
 		if n := caps["max_bind_parameters"].VerifiedCount; n > 0 && int64(len(o.Columns)) > n {
 			reasons = append(reasons, "bind_limit")
@@ -271,8 +289,11 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 			if len(target.Missing) > 0 {
 				entry.Reasons = append(entry.Reasons, "target_evidence_required")
 			}
-		case pending || pendingLoss:
+		case pending || pendingLoss || entry.structurePending():
 			entry.Decision = OverrideRequired
+			if entry.structurePending() {
+				entry.Reasons = append(entry.Reasons, "structure_approval_required")
+			}
 			if pending {
 				entry.Reasons = append(entry.Reasons, "type_behavior_approval_required")
 			}
@@ -337,7 +358,7 @@ func (c Contract) CreateTable(o Entry) (string, error) {
 		o.Names != nil && len(o.Names.Columns) != len(o.Columns) {
 		return "", artifact.ErrInvalid
 	}
-	sql, reasons := tableDDL(c.Target.Namespace, o.Physical(), c.FormatVersion)
+	sql, reasons := tableDDL(c.Target.Namespace, o.Physical(), c.FormatVersion, o.Layout)
 	if len(reasons) > 0 {
 		return "", artifact.ErrInvalid
 	}
@@ -347,7 +368,8 @@ func (c Contract) CreateTable(o Entry) (string, error) {
 // DDL is derived only from typed catalog fields. Blocked objects never
 // generate partial CREATE statements. Unverified DDL is for review only.
 func (c Contract) DDL() ([]byte, error) {
-	var ddl strings.Builder
+	var ddl, deferred strings.Builder
+	omit := c.omittedTables()
 	for _, o := range c.ordered() {
 		switch o.Decision {
 		case Excluded:
@@ -358,15 +380,30 @@ func (c Contract) DDL() ([]byte, error) {
 		case Blocked, OverrideRequired:
 			continue
 		case Auto, Unverified:
+			if o.Rule != nil || omit[o.PhysicalName()] {
+				continue
+			}
 			sql, err := c.CreateTable(o)
 			if err != nil {
 				return nil, err
 			}
 			ddl.WriteString(sql)
+			steps, err := o.StructureSteps()
+			if err != nil {
+				return nil, err
+			}
+			for _, step := range steps {
+				if step.Deferred {
+					deferred.WriteString(step.SQL)
+				} else {
+					ddl.WriteString(step.SQL)
+				}
+			}
 		default:
 			return nil, artifact.ErrInvalid
 		}
 	}
+	ddl.WriteString(deferred.String())
 	return []byte(ddl.String()), nil
 }
 
@@ -401,12 +438,13 @@ func (p Plan) verify(expected string, ddl []byte) error {
 				return artifact.ErrInvalid
 			}
 			if p.FormatVersion >= CoreVersion {
-				if len(o.Mappings) != len(o.Columns) || o.BehaviorChanged != (o.TypeApprovalHash != "") ||
-					o.BehaviorChanged && !slices.Contains(p.Policy.TypeApprovals, o.TypeApprovalHash) {
+				if len(o.Mappings) != len(o.Columns) || o.BehaviorChanged != (o.TypeApprovalHash != "" || len(o.Changes) > 0) ||
+					o.TypeApprovalHash != "" && !slices.Contains(p.Policy.TypeApprovals, o.TypeApprovalHash) {
 					return artifact.ErrInvalid
 				}
-				for _, m := range o.Mappings {
-					if m.Decision != Auto || m.Rules != p.Rules {
+				for i, m := range o.Mappings {
+					if m.Decision != Auto || m.Rules != p.Rules ||
+						p.FormatVersion == FormatVersion && (m.Column != o.Columns[i].Ordinal || (m.Bind == "generated_read_only") == o.Writable(m.Column)) {
 						return artifact.ErrInvalid
 					}
 				}

@@ -148,9 +148,14 @@ func (m *migration) InspectLoad(ctx context.Context, b load.Binding, p plan.Plan
 	pending := false
 	for i, o := range p.Tables() {
 		g, t := b.Tables[i], sealed.Tables[i]
-		physical, err := m.confirmTable(ctx, o)
-		if err != nil || physical != g.PhysicalID {
-			return l, artifact.ErrInvalid
+		steps, err := m.reconcileSteps(ctx, o, g, state == "DATA_LOADED")
+		if err != nil {
+			return l, err
+		}
+		for _, s := range steps {
+			if s.Deferred && s.state != "PENDING" && scope.tables != len(b.Tables) {
+				return l, artifact.ErrInvalid
+			}
 		}
 		ddl, err := p.CreateTable(o)
 		if err != nil {

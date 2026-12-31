@@ -32,7 +32,7 @@ func dm8Target(namespace string, r profile.Report, objects []catalog.Object, ver
 	if rules == TransformRules {
 		t.Required = append(t.Required, "checked_projection")
 	}
-	if version == FormatVersion {
+	if version >= ScopeVersion {
 		t.Required = append(t.Required, "max_identifier_bytes")
 	}
 	if version >= CoreVersion {
@@ -41,6 +41,9 @@ func dm8Target(namespace string, r profile.Report, objects []catalog.Object, ver
 			t.InlineBytes = r.Profile.Capabilities["max_inline_row_bytes"].VerifiedBytes
 		}
 		for _, o := range objects {
+			if version >= FormatVersion && (o.Rule != nil || slices.ContainsFunc(o.Columns, func(c catalog.Column) bool { return c.Generated != nil })) {
+				t.Required = append(t.Required, "integer_structure")
+			}
 			for _, col := range o.Columns {
 				t.Required = append(t.Required, mapping(col).Required...)
 			}
@@ -86,11 +89,11 @@ func reserved(name string) bool {
 	return false
 }
 
-func tableDDL(namespace string, o catalog.Object, version int) (string, []string) {
+func tableDDL(namespace string, o catalog.Object, version int, layout *Layout) (string, []string) {
 	if o.Kind != "table" {
 		return "", []string{"unsupported_object"}
 	}
-	reasons := slices.Clone(o.Features)
+	members, reasons := layout.table(o.Features)
 	if !identifier(namespace) || !identifier(o.Name) || reserved(o.Name) {
 		reasons = append(reasons, "target_identifier")
 	}
@@ -108,7 +111,9 @@ func tableDDL(namespace string, o catalog.Object, version int) (string, []string
 		if typ == "" {
 			reasons = append(reasons, fmt.Sprintf("column_%d_type", c.Ordinal))
 		}
-		if len(c.Features) > 0 {
+		var supported bool
+		typ, supported = layout.column(c, typ)
+		if !supported {
 			reasons = append(reasons, fmt.Sprintf("column_%d_features", c.Ordinal))
 		}
 		if len(o.PrimaryKey) == 1 && o.PrimaryKey[0] == c.Name && integer && !c.Nullable {
@@ -126,5 +131,6 @@ func tableDDL(namespace string, o catalog.Object, version int) (string, []string
 		return "", reasons
 	}
 	columns = append(columns, "    PRIMARY KEY ("+quote(o.PrimaryKey[0])+")")
+	columns = append(columns, members...)
 	return "CREATE TABLE " + quote(namespace) + "." + quote(o.Name) + " (\n" + strings.Join(columns, ",\n") + "\n);\n", nil
 }

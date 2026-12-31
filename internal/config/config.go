@@ -45,18 +45,19 @@ type Target struct {
 }
 
 type Policy struct {
-	Consistency     string           `yaml:"consistency" json:"consistency"`
-	ExistingObjects string           `yaml:"existing_objects" json:"existing_objects"`
-	Unsupported     string           `yaml:"unsupported" json:"unsupported"`
-	AllowLossy      bool             `yaml:"allow_lossy" json:"allow_lossy"`
-	Views           string           `yaml:"views" json:"views"`
-	NoStableKey     string           `yaml:"no_stable_key" json:"no_stable_key"`
-	FailFast        bool             `yaml:"fail_fast" json:"fail_fast"`
-	AutoTakeover    bool             `yaml:"auto_takeover" json:"auto_takeover"`
-	TypeApprovals   []string         `yaml:"type_approvals" json:"type_approvals,omitempty"`
-	Transformations []Transformation `yaml:"transformations" json:"transformations,omitempty"`
-	PrefixApproval  *Approval        `yaml:"prefix_approval" json:"prefix_approval,omitempty"`
-	Exclusions      []Exclusion      `yaml:"exclusions" json:"exclusions,omitempty"`
+	Consistency        string              `yaml:"consistency" json:"consistency"`
+	ExistingObjects    string              `yaml:"existing_objects" json:"existing_objects"`
+	Unsupported        string              `yaml:"unsupported" json:"unsupported"`
+	AllowLossy         bool                `yaml:"allow_lossy" json:"allow_lossy"`
+	Views              string              `yaml:"views" json:"views"`
+	NoStableKey        string              `yaml:"no_stable_key" json:"no_stable_key"`
+	FailFast           bool                `yaml:"fail_fast" json:"fail_fast"`
+	AutoTakeover       bool                `yaml:"auto_takeover" json:"auto_takeover"`
+	TypeApprovals      []string            `yaml:"type_approvals" json:"type_approvals,omitempty"`
+	Transformations    []Transformation    `yaml:"transformations" json:"transformations,omitempty"`
+	PrefixApproval     *Approval           `yaml:"prefix_approval" json:"prefix_approval,omitempty"`
+	Exclusions         []Exclusion         `yaml:"exclusions" json:"exclusions,omitempty"`
+	StructureApprovals []StructureApproval `yaml:"structure_approvals" json:"structure_approvals,omitempty"`
 }
 
 type Verification struct {

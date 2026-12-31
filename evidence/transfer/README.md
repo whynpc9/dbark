@@ -23,7 +23,7 @@
 
 2. `capture` 和 `apply` 都重新读取源目录、构建计划并核对审批摘要。每次读表前验证服务器名、数据库、产品版本和 [Service Broker GUID](https://learn.microsoft.com/en-us/sql/database-engine/service-broker/managing-service-broker-identities?view=sql-server-ver17)。源账号使用检查所需的读取权限。CLI 不修改源库设置。装载期间在分块读写边界和定时检查中核对证据。声明撤销、过期、内容变化或源行与封存不符会中止。文件无法证明持续停写，克隆也可能复用数据库标识。已读范围后续的外部写入需要独立审计与校验。
 3. 目标使用已核验的 `profile.json` 和相邻的 `evidence.json`。应与驱动、产品构建号、运行平台、工具链、字符集及会话设置一致。只接受 `dm+tls://用户:密码@127.0.0.1:端口`，凭据用环境变量或受限文件传入。证书验证到本机网关为止，DBA 负责将网关接到约定的本机 DM8。使用与 `target.namespace` 大小写完全相同的专用登录账号和空 schema。必须禁止其他人员和应用在装载期间写入目标或改变结构。
-4. 本次独立装载账号获授 `CREATE SESSION`、`CREATE TABLE` 和 `V$INSTANCE`、`V$DM_INI`、`V$SESSIONS` 的 `SELECT`，还可使用 `DBMS_LOCK` 和本用户目录。动态视图可能暴露其他会话信息，由 DBA 评估授权。目标身份包含数据库名、[DB_MAGIC 与 PERMANENT_MAGIC](https://eco.dameng.com/document/dm/zh-cn/pm/backup-restore-principle.html)，命名空间绑定 schema 名和实际编号。控制会话独占 schema 编号两倍及该值加一的两个锁号，需避免与其他应用冲突。控制器失锁后禁止自动重新取得。
+4. 本次独立装载账号获授 `CREATE SESSION`、`CREATE TABLE` 和 `V$INSTANCE`、`V$DM_INI`、`V$SESSIONS` 的 `SELECT`，还可使用 `DBMS_LOCK` 和本用户目录。含显式索引的 v5 计划还需 `CREATE INDEX`，外键需要读取本用户的 `DBMS_METADATA.GET_DDL`，见[结构语义](../structure/README.md)。动态视图可能暴露其他会话信息，由 DBA 评估授权。目标身份包含数据库名、[DB_MAGIC 与 PERMANENT_MAGIC](https://eco.dameng.com/document/dm/zh-cn/pm/backup-restore-principle.html)，命名空间绑定 schema 名和实际编号。控制会话独占 schema 编号两倍及该值加一的两个锁号，需避免与其他应用冲突。控制器失锁后禁止自动重新取得。
 
 ## 工件与事务
 

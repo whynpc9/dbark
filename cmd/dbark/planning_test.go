@@ -195,7 +195,7 @@ target: {kind: dm8, dsn_env: DEST7, namespace: DBARK_PROBE, schema_mappings: [{s
 		t.Fatal("non-deterministic approval")
 	}
 	for _, replacement := range [][2]string{
-		{`"format_version":2`, `"format_version":2,"format_version":2`},
+		{`"format_version":3`, `"format_version":3,"format_version":3`},
 		{`"precision":38`, `"precision":38,"override":true`},
 		{`"scale":8`, `"scale":8.0`},
 		{`"type":"int"`, `"type":"bigint"`},

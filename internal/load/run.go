@@ -18,9 +18,10 @@ import (
 const FormatVersion = 1
 
 var (
-	ErrConflict = errors.New("target namespace unavailable or already in use")
-	ErrUnknown  = errors.New("target outcome requires reconciliation")
-	ErrGuard    = errors.New("controller lock lost")
+	ErrConflict       = errors.New("target namespace unavailable or already in use")
+	ErrUnknown        = errors.New("target outcome requires reconciliation")
+	ErrGuard          = errors.New("controller lock lost")
+	ErrIndexPrivilege = errors.New("target CREATE INDEX privilege not verified")
 )
 
 type DestinationID struct {
@@ -86,13 +87,15 @@ func (id Identity) Work(t plan.Entry, g Generation, c capture.Chunk) (Work, erro
 	return Work{t, g, c, target.Key{ID: c.ID, Descriptor: descriptor}}, nil
 }
 
-// Loader cannot create objects. Resume can only re-enter an existing load.
+// Recovery never creates a generation. It may finish only pre-recorded
+// constraint steps after every table receipt has been reconciled.
 type Loader interface {
 	ID() DestinationID
 	MaxWorkers() int
 	Check(context.Context) error
 	Store(Work) target.Store[capture.Row]
 	CompleteTable(context.Context, Generation, capture.Table) error
+	Finalize(context.Context, plan.Entry, Generation) error
 	Loaded(context.Context, int, int, int64) error
 	Close() error
 }

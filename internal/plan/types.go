@@ -202,6 +202,9 @@ func (o *Entry) mapTypes(target Target, approved []string, rules string) (bool, 
 	tooWide := target.InlineBytes > 0 && mandatory > target.InlineBytes
 	for _, c := range o.Physical().Columns {
 		m := mapping(c)
+		if !o.Writable(c.Ordinal) {
+			m.Bind = "generated_read_only"
+		}
 		m.Rules = rules
 		if target.InlineBytes > 0 && worst > target.InlineBytes && m.Decision != Blocked {
 			switch c.Type {

@@ -21,7 +21,7 @@ import (
 )
 
 // The untagged CLI can capture without linking any target database driver.
-var openDestination func(context.Context, config.Target, profile.Report) (load.Destination, error)
+var openDestination func(context.Context, config.Target, profile.Report, plan.Plan) (load.Destination, error)
 
 func transfer(args []string, stdout, stderr io.Writer) int {
 	apply := args[0] == "apply"
@@ -108,7 +108,7 @@ func transfer(args []string, stdout, stderr io.Writer) int {
 		return transferError(stderr, err, Unsafe)
 	}
 	fmt.Fprintln(stderr, "checking target identity, controller locks and empty namespace")
-	dst, err := openDestination(ctx, c.Target, src.Profile)
+	dst, err := openDestination(ctx, c.Target, src.Profile, src.Plan)
 	if err != nil {
 		return transferError(stderr, err, Blocked)
 	}
@@ -155,6 +155,8 @@ func transferError(log io.Writer, err error, fallback int) int {
 		code, msg = Interrupted, "interrupted"
 	case errors.As(err, &preflight):
 		code, msg = Blocked, preflight.Error()
+	case errors.Is(err, load.ErrIndexPrivilege):
+		code, msg = Blocked, load.ErrIndexPrivilege.Error()
 	case errors.Is(err, target.ErrIncomplete), errors.Is(err, source.ErrWarning):
 		code, msg = Blocked, "unhandled warning, incomplete write or stored value mismatch"
 	case errors.Is(err, capture.ErrFreeze), errors.Is(err, capture.ErrLimit), errors.Is(err, capture.ErrValue), errors.Is(err, load.ErrConflict):

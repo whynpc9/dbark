@@ -85,12 +85,12 @@ func newScope(inv catalog.Inventory, mappings []config.SchemaMapping, r profile.
 }
 
 // Tables is the sole projection from approval order to execution order.
-// All executable, non-excluded entries in this version are ordinary tables.
+// Indexes and constraints are executed with their parent, never scanned.
 func (c Contract) Tables() []Entry {
-	if len(c.Policy.Exclusions) == 0 {
+	if len(c.Policy.Exclusions) == 0 && c.FormatVersion < FormatVersion {
 		return c.Objects
 	}
-	return slices.DeleteFunc(slices.Clone(c.Objects), func(e Entry) bool { return e.Decision == Excluded })
+	return slices.DeleteFunc(slices.Clone(c.Objects), func(e Entry) bool { return e.Decision == Excluded || e.Kind != "table" })
 }
 
 type scopeInput struct {
@@ -196,7 +196,14 @@ func (p Contract) decideScope(objects []catalog.Object) ([]Entry, *Approval, []s
 // Check the typed projection before rendering or using it. Live execution
 // additionally rebuilds the inventory and all decisions from the configuration.
 func (p Plan) validScope() bool {
-	if p.FormatVersion != FormatVersion {
+	if p.FormatVersion < FormatVersion {
+		if len(p.Policy.StructureApprovals) != 0 || slices.ContainsFunc(p.Objects, func(o Entry) bool {
+			return o.HasStructure() || o.Layout != nil || len(o.Changes) != 0
+		}) {
+			return false
+		}
+	}
+	if p.FormatVersion < ScopeVersion {
 		if p.Scope != nil || len(p.Policy.Exclusions) > 0 || p.Policy.PrefixApproval != nil {
 			return false
 		}
@@ -212,8 +219,10 @@ func (p Plan) validScope() bool {
 	}
 	c := config.Config{Policy: p.Policy}
 	c.Policy.Exclusions = slices.Clone(c.Policy.Exclusions)
+	c.Policy.StructureApprovals = slices.Clone(c.Policy.StructureApprovals)
 	c.Target.SchemaMappings = slices.Clone(p.Scope.Schemas)
-	if c.NormalizeScope() != nil || !slices.Equal(c.Policy.Exclusions, p.Policy.Exclusions) || !slices.Equal(c.Target.SchemaMappings, p.Scope.Schemas) {
+	if c.NormalizeScope() != nil || !slices.Equal(c.Policy.Exclusions, p.Policy.Exclusions) ||
+		!slices.Equal(c.Policy.StructureApprovals, p.Policy.StructureApprovals) || !slices.Equal(c.Target.SchemaMappings, p.Scope.Schemas) {
 		return false
 	}
 	objects := make([]catalog.Object, len(p.Objects))
@@ -224,10 +233,18 @@ func (p Plan) validScope() bool {
 	if err != nil || !reflect.DeepEqual(prefix, p.Scope.Prefix) || p.Executable && len(blockers) != 0 {
 		return false
 	}
+	if p.FormatVersion == FormatVersion && !p.planStructures(want) && p.Executable {
+		return false
+	}
 	active := []string{}
 	observed := slices.Clone(p.Scope.Coverage.Outside)
 	for i, o := range p.Objects {
 		w := want[i]
+		if !reflect.DeepEqual(o.Layout, w.Layout) || !reflect.DeepEqual(o.Changes, w.Changes) ||
+			p.Executable && o.Decision != Excluded && (o.Decision != Auto || w.structurePending() || len(o.Reasons) != 0 ||
+				o.Kind != "table" && (o.Rule == nil || o.BehaviorChanged != (len(o.Changes) > 0))) {
+			return false
+		}
 		if !reflect.DeepEqual(o.Names, w.Names) || !reflect.DeepEqual(o.Bindings, w.Bindings) || o.TargetName != w.TargetName ||
 			!reflect.DeepEqual(o.Exclusion, w.Exclusion) || (o.Decision == Excluded) != (w.Decision == Excluded) ||
 			o.Decision == Excluded && (len(o.Mappings) != 0 || len(o.Reasons) != 0 || o.TypeApprovalHash != "" || o.BehaviorChanged) ||

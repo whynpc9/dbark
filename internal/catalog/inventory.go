@@ -1,5 +1,5 @@
 // Package catalog describes source metadata. No connection, row, key
-// boundary or SQL expression belongs in an inventory.
+// boundary or raw SQL expression belongs in an inventory.
 package catalog
 
 import (
@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/structure"
 )
 
-const FormatVersion = 2
+const FormatVersion = 3
+const ScopeVersion = 2
 const MaxBytes = 64 << 20
 
 type Source struct {
@@ -23,22 +25,26 @@ type Source struct {
 }
 
 type Column struct {
-	Ordinal   int      `json:"ordinal"`
-	Name      string   `json:"name"`
-	Type      string   `json:"type"`
-	MaxBytes  int      `json:"max_bytes"`
-	Precision int      `json:"precision"`
-	Scale     int      `json:"scale"`
-	Nullable  bool     `json:"nullable"`
-	Collation string   `json:"collation,omitempty"`
-	Features  []string `json:"features,omitempty"`
+	Ordinal   int             `json:"ordinal"`
+	Name      string          `json:"name"`
+	Type      string          `json:"type"`
+	MaxBytes  int             `json:"max_bytes"`
+	Precision int             `json:"precision"`
+	Scale     int             `json:"scale"`
+	Nullable  bool            `json:"nullable"`
+	Collation string          `json:"collation,omitempty"`
+	Features  []string        `json:"features,omitempty"`
+	Generated *structure.Rule `json:"generated,omitempty"`
 }
 
 type Structure struct {
-	Columns      []Column     `json:"columns,omitempty"`
-	PrimaryKey   []string     `json:"primary_key,omitempty"`
-	Features     []string     `json:"features,omitempty"`
-	Dependencies []Dependency `json:"dependencies,omitempty"`
+	Columns      []Column        `json:"columns,omitempty"`
+	PrimaryKey   []string        `json:"primary_key,omitempty"`
+	Features     []string        `json:"features,omitempty"`
+	Dependencies []Dependency    `json:"dependencies,omitempty"`
+	PrimaryIndex *structure.Rule `json:"primary_index,omitempty"`
+	Rule         *structure.Rule `json:"rule,omitempty"`
+	Members      []string        `json:"member_fingerprints,omitempty"`
 }
 
 type Object struct {
@@ -50,6 +56,7 @@ type Object struct {
 	Kind             string `json:"kind"`
 	Fingerprint      string `json:"structure_fingerprint"`
 	DefinitionDigest string `json:"definition_digest,omitempty"`
+	SystemNamed      bool   `json:"system_named,omitempty"`
 	Structure
 }
 
@@ -97,6 +104,12 @@ func (o *Object) identify(s Source, verify bool) error {
 	slices.SortFunc(o.Dependencies, compareDependency)
 	o.Dependencies = slices.Compact(o.Dependencies)
 	slices.Sort(o.Features)
+	if o.Rule != nil {
+		if o.Kind != o.Rule.Kind || o.Parent == "" {
+			return artifact.ErrInvalid
+		}
+		slices.Sort(o.Rule.Include)
+	}
 	slices.SortFunc(o.Columns, func(a, b Column) int { return cmp.Compare(a.Ordinal, b.Ordinal) })
 	names := make(map[string]bool)
 	for i, c := range o.Columns {
@@ -127,6 +140,10 @@ func (o *Object) identify(s Source, verify bool) error {
 // Seal takes ownership of the snapshot. Primary key order is semantic. Column
 // order follows the catalog ordinal, independent of the order of delivery.
 func Seal(s Snapshot) (Inventory, error) {
+	return sealScope(s, FormatVersion)
+}
+
+func sealScope(s Snapshot, version int) (Inventory, error) {
 	if s.Discovery == nil {
 		s.Discovery = &Discovery{}
 		for _, o := range s.Objects {
@@ -136,14 +153,15 @@ func Seal(s Snapshot) (Inventory, error) {
 	if err := s.reconcile(false); err != nil {
 		return Inventory{}, err
 	}
-	return seal(s)
+	return sealVersion(s, version)
 }
 
 func seal(s Snapshot) (Inventory, error) {
-	i := Inventory{FormatVersion: FormatVersion, CreatedAt: time.Now().UTC(), Snapshot: s}
-	if s.Discovery == nil {
-		i.FormatVersion = 1
-	}
+	return sealVersion(s, 1)
+}
+
+func sealVersion(s Snapshot, version int) (Inventory, error) {
+	i := Inventory{FormatVersion: version, CreatedAt: time.Now().UTC(), Snapshot: s}
 	i.Complete, i.Status = len(i.Gaps) == 0, "inspected"
 	if !i.Complete {
 		i.Status = "incomplete"
@@ -172,7 +190,30 @@ func (i *Inventory) normalize(verify bool) error {
 	slices.SortFunc(i.Gaps, func(a, b Gap) int {
 		return cmp.Or(strings.Compare(a.Scope, b.Scope), strings.Compare(a.Reason, b.Reason))
 	})
+	// The multiset of child semantics belongs in the table fingerprint.
+	// The names, including auto-generated constraint names, do not.
+	members := make(map[[2]string][]string)
+	for _, o := range i.Objects {
+		if i.FormatVersion < FormatVersion && o.HasStructure() {
+			return artifact.ErrInvalid
+		}
+		if o.Rule != nil {
+			key := [2]string{o.Schema, o.Parent}
+			members[key] = append(members[key], o.Rule.Fingerprint())
+		}
+	}
 	for n := range i.Objects {
+		o := &i.Objects[n]
+		var want []string
+		if o.Kind == "table" {
+			want = members[[2]string{o.Schema, o.Name}]
+			slices.Sort(want)
+		}
+		slices.Sort(o.Members)
+		if verify && !slices.Equal(want, o.Members) {
+			return artifact.ErrInvalid
+		}
+		o.Members = want
 		if err := i.Objects[n].identify(i.Source, verify); err != nil {
 			return err
 		}
@@ -192,6 +233,11 @@ func (i *Inventory) normalize(verify bool) error {
 	}
 	i.InventoryHash = hash
 	return nil
+}
+
+func (o Object) HasStructure() bool {
+	return o.SystemNamed || o.Rule != nil || o.PrimaryIndex != nil || len(o.Members) != 0 ||
+		slices.ContainsFunc(o.Columns, func(c Column) bool { return c.Generated != nil })
 }
 
 // Hash expects a normalized snapshot. Copy the disclosure before omitting
@@ -218,7 +264,7 @@ func Read(path string) (Inventory, error) {
 		if i.Discovery != nil || slices.ContainsFunc(i.Objects, func(o Object) bool { return o.DefinitionDigest != "" || len(o.Dependencies) > 0 }) {
 			return Inventory{}, artifact.ErrInvalid
 		}
-	case FormatVersion:
+	case ScopeVersion, FormatVersion:
 		if i.Discovery == nil || i.reconcile(true) != nil {
 			return Inventory{}, artifact.ErrInvalid
 		}
