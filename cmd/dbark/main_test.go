@@ -50,6 +50,21 @@ func TestCLI(t *testing.T) {
 		if again := bin.Run(t, "version", "--out", out); again.Code != 7 || again.Stdout != "" {
 			t.Errorf("expected refusal to overwrite: %+v", again)
 		}
+		if runtime.GOOS != "windows" {
+			if info, err := os.Stat(out); err != nil || info.Mode().Perm() != 0600 {
+				t.Fatal("result file must be private")
+			}
+			link := out + ".link"
+			if err := os.Symlink(out, link); err != nil {
+				t.Fatal(err)
+			}
+			if again := bin.Run(t, "version", "--out", link); again.Code != 7 || again.Stdout != "" {
+				t.Errorf("expected refusal to follow output symlink: %+v", again)
+			}
+		}
+		if after, err := os.ReadFile(out); err != nil || string(after) != r.Stdout {
+			t.Fatal("existing output changed")
+		}
 	})
 	t.Run("usage and redaction", func(t *testing.T) {
 		const marker = "DO_NOT_ECHO"

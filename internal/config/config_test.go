@@ -51,6 +51,7 @@ func TestInvalidConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	for _, input := range []string{
 		"", "{}", "invalid yaml: [", minimal + "---\n{}",
+		minimal + strings.Repeat("#", 1<<20), minimal + "policy: &p [*p]",
 		minimal + "other: 1", minimal + "security: {tls_verfy: true}",
 		minimal + "policy: {allow_lossy: true, allow_lossy: false}",
 		minimal + "policy: {auto_takeover: true}", minimal + "policy: {existing_objects: drop}",
@@ -58,6 +59,7 @@ func TestInvalidConfig(t *testing.T) {
 		minimal + "security: {sensitive_artifacts_encryption: none}",
 		minimal + "verification: {bucket_bits: 0}", minimal + "verification: {level: null}",
 		minimal + "limits: {workers: -1}", minimal + "limits: {batch_rows: 1.5}",
+		minimal + "limits: {workers: 184467440737095516161}", minimal + "limits: {workers: .NaN}",
 		strings.Replace(minimal, "format_version: 1", "format_version: 2", 1),
 		strings.Replace(minimal, "kind: postgresql", "kind: unsupported", 1),
 		strings.Replace(minimal, "dsn_env: DBARK_TEST_TARGET", "dsn: 'dm://DO_NOT_ECHO'", 1),
@@ -67,7 +69,7 @@ func TestInvalidConfig(t *testing.T) {
 	} {
 		_, err := config.Load(write(t, path, input))
 		if err == nil || strings.Contains(err.Error(), "DO_NOT_ECHO") {
-			t.Errorf("expected sanitized rejection of %q, got %v", input, err)
+			t.Errorf("expected sanitized rejection of %.160q, got %v", input, err)
 		}
 	}
 }
