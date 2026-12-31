@@ -13,6 +13,7 @@ import (
 	"github.com/whynpc9/dbark/internal/capture"
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/load"
+	"github.com/whynpc9/dbark/internal/multiset"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/source"
 	"github.com/whynpc9/dbark/internal/target"
@@ -41,7 +42,7 @@ func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *c
 	if err := src.CheckEpoch(m.Epoch); err != nil {
 		return Report{}, err
 	}
-	root, err := openSpool(c.Security.SpoolDir)
+	root, err := multiset.OpenSpool(c.Security.SpoolDir)
 	if err != nil {
 		return Report{}, err
 	}
@@ -176,16 +177,9 @@ func (r *Report) check(ctx context.Context, root *os.Root, run load.Run, c confi
 			continue
 		}
 
-		sourceCount, err := src.Count(ctx, o)
-		if err != nil {
-			return err
-		}
-		left, err := measure(ctx, root, c.Limits, r.BucketBits, enc, sourceCount, func(visit func([]any) error) error {
-			var scanErr error
-			t.CaptureMatched, scanErr = src.FullScan(ctx, o, m.Tables[i], visit)
-			return scanErr
-		})
-		r.PeakBytes = max(r.PeakBytes, left.peak)
+		left, same, err := src.MeasureSource(ctx, root, enc, o, m.Tables[i])
+		t.CaptureMatched = same
+		r.PeakBytes = max(r.PeakBytes, left.Peak)
 		if err != nil {
 			return err
 		}
@@ -193,10 +187,10 @@ func (r *Report) check(ctx context.Context, root *os.Root, run load.Run, c confi
 		if err != nil {
 			return err
 		}
-		right, err := measure(ctx, root, c.Limits, r.BucketBits, enc, targetCount, func(visit func([]any) error) error {
+		right, err := multiset.Measure(ctx, root, c.Limits, r.BucketBits, enc, targetCount, func(visit func([]any) error) error {
 			return dst.Scan(ctx, o, visit)
 		})
-		r.PeakBytes = max(r.PeakBytes, right.peak)
+		r.PeakBytes = max(r.PeakBytes, right.Peak)
 		if err != nil {
 			return err
 		}

@@ -7,11 +7,16 @@ import (
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
 	"github.com/whynpc9/dbark/internal/load"
+	"github.com/whynpc9/dbark/internal/multiset"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/value"
 )
 
 const FormatVersion = 5
+
+type Evidence = multiset.Evidence
+
+var ErrBudget = multiset.ErrBudget
 
 // Loss reports only the changed non-NULL values observed at capture.
 // Full verification independently recounts them before it can pass.
@@ -168,7 +173,7 @@ func (r Report) compatibleWith(p plan.Plan) bool {
 	case 3:
 		return p.FormatVersion < plan.StructureVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil
 	case 4:
-		return p.FormatVersion < plan.FormatVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil && r.StructureChanges != nil
+		return p.FormatVersion < plan.GeneratorVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil && r.StructureChanges != nil
 	case FormatVersion:
 		return r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil && r.StructureChanges != nil && r.Generators != nil
 	default:
@@ -233,18 +238,23 @@ func validate(r load.Run, p plan.Plan, m capture.Manifest) error {
 		return artifact.ErrInvalid
 	}
 	var count int64
-	var chunks int
+	var chunks, direct int
 	for _, t := range m.Tables {
+		if t.Whole != nil {
+			direct++
+		}
 		count += t.Rows
 		chunks += len(t.Chunks)
 	}
-	if r.LoadedRows != count || r.CompletedChunks != chunks {
+	// The precise batch count for a heap is recorded only at normal EOF.
+	// Inventory checks it against the sealed table receipt and current generation.
+	if r.LoadedRows != count || r.CompletedChunks < chunks+direct || direct == 0 && r.CompletedChunks != chunks {
 		return artifact.ErrInvalid
 	}
 	return nil
 }
 
-func (t *Table) compare(a, b summary) {
+func (t *Table) compare(a, b multiset.Summary) {
 	left, right := a.Evidence, b.Evidence
 	t.Source, t.Target = &left, &right
 	if !t.CaptureMatched {
@@ -256,9 +266,9 @@ func (t *Table) compare(a, b summary) {
 	if a.ExactCount != b.ExactCount {
 		t.Problems = append(t.Problems, "row_count_mismatch")
 	}
-	for id, x := range a.buckets {
-		if y := b.buckets[id]; x != y {
-			t.Differences = append(t.Differences, Difference{id, x.count, y.count})
+	for id, x := range a.Buckets {
+		if y := b.Buckets[id]; x != y {
+			t.Differences = append(t.Differences, Difference{id, x.Count, y.Count})
 		}
 	}
 	if a.Digest != b.Digest || len(t.Differences) > 0 {

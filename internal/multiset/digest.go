@@ -1,4 +1,4 @@
-package verify
+package multiset
 
 import (
 	"context"
@@ -22,26 +22,26 @@ type Evidence struct {
 	Digest     string `json:"table_digest"`
 }
 
-type bucket struct {
-	count  int64
-	digest value.Hash
+type Bucket struct {
+	Count  int64
+	Digest value.Hash
 }
 
-type summary struct {
+type Summary struct {
 	Evidence
-	buckets []bucket
-	peak    int64
+	Buckets []Bucket
+	Peak    int64
 }
 
 func number(h hash.Hash, n int64) {
 	h.Write(binary.BigEndian.AppendUint64(nil, uint64(n)))
 }
 
-func digest(ctx context.Context, s *sorter, schema value.Hash, bits int) (summary, error) {
+func digest(ctx context.Context, s *sorter, schema value.Hash, bits int) (Summary, error) {
 	if bits < 1 || bits > 16 {
-		return summary{}, artifact.ErrInvalid
+		return Summary{}, artifact.ErrInvalid
 	}
-	result := summary{buckets: make([]bucket, 1<<bits)}
+	result := Summary{Buckets: make([]Bucket, 1<<bits)}
 	start := func(prefix string) hash.Hash {
 		h := sha256.New()
 		h.Write([]byte(prefix))
@@ -55,13 +55,13 @@ func digest(ctx context.Context, s *sorter, schema value.Hash, bits int) (summar
 	number(part, 0)
 	// Include every bucket, even when the entire table is empty.
 	finish := func() {
-		b := &result.buckets[id]
-		part.Sum(b.digest[:0])
+		b := &result.Buckets[id]
+		part.Sum(b.Digest[:0])
 		number(table, int64(id))
-		number(table, b.count)
-		table.Write(b.digest[:])
+		number(table, b.Count)
+		table.Write(b.Digest[:])
 		id++
-		if id < len(result.buckets) {
+		if id < len(result.Buckets) {
 			part = start("dbark-bucket-v1")
 			number(part, int64(id))
 		}
@@ -76,26 +76,26 @@ func digest(ctx context.Context, s *sorter, schema value.Hash, bits int) (summar
 		}
 		number(part, sha256.Size)
 		part.Write(row[:])
-		result.buckets[id].count++
+		result.Buckets[id].Count++
 		result.Scanned++
 		return nil
 	})
 	if err != nil {
-		return summary{}, err
+		return Summary{}, err
 	}
-	for id < len(result.buckets) {
+	for id < len(result.Buckets) {
 		finish()
 	}
 	result.Digest = hex.EncodeToString(table.Sum(nil))
-	result.peak = s.peak
+	result.Peak = s.peak
 	return result, ctx.Err()
 }
 
-type scan func(func([]any) error) error
+type Scan func(func([]any) error) error
 
-func measure(ctx context.Context, root *os.Root, limits config.Limits, bits int, enc value.Encoder, count int64, read scan) (out summary, err error) {
+func Measure(ctx context.Context, root *os.Root, limits config.Limits, bits int, enc value.Encoder, count int64, read Scan) (out Summary, err error) {
 	if count < 0 || bits < 1 || bits > 16 {
-		return summary{}, artifact.ErrInvalid
+		return Summary{}, artifact.ErrInvalid
 	}
 	// Keep both sides' bucket summaries and reserve space for the merge
 	// cursors, output page, ciphertext and a single decoded row.
@@ -103,10 +103,10 @@ func measure(ctx context.Context, root *os.Root, limits config.Limits, bits int,
 	pageRows := int(min(1<<15, available/(8*sha256.Size)))
 	s, err := newSorter(root, pageRows, limits.TempDiskBudgetBytes)
 	if err != nil {
-		return summary{}, err
+		return Summary{}, err
 	}
 	defer func() {
-		out.peak = s.peak
+		out.Peak = s.peak
 		err = errors.Join(err, s.close())
 	}()
 	if err = read(func(row []any) error {
@@ -116,7 +116,7 @@ func measure(ctx context.Context, root *os.Root, limits config.Limits, bits int,
 		}
 		return s.add(ctx, h)
 	}); err != nil {
-		return summary{}, err
+		return Summary{}, err
 	}
 	out, err = digest(ctx, s, enc.Schema, bits)
 	out.ExactCount = count

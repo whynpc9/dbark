@@ -196,7 +196,11 @@ func (p Contract) decideScope(objects []catalog.Object) ([]Entry, *Approval, []s
 // Check the typed projection before rendering or using it. Live execution
 // additionally rebuilds the inventory and all decisions from the configuration.
 func (p Plan) validScope() bool {
-	if p.FormatVersion < FormatVersion && slices.ContainsFunc(p.Objects, func(o Entry) bool { return o.HasGenerator() || o.Counter != nil }) {
+	direct := slices.ContainsFunc(p.Objects, func(o Entry) bool { return o.Direct != nil })
+	if direct && p.FormatVersion < FormatVersion || (p.Chunking.Strategy == "per_table") != direct {
+		return false
+	}
+	if p.FormatVersion < GeneratorVersion && slices.ContainsFunc(p.Objects, func(o Entry) bool { return o.HasGenerator() || o.Counter != nil }) {
 		return false
 	}
 	if p.FormatVersion < StructureVersion {
@@ -243,7 +247,7 @@ func (p Plan) validScope() bool {
 	observed := slices.Clone(p.Scope.Coverage.Outside)
 	for i, o := range p.Objects {
 		w := want[i]
-		if !reflect.DeepEqual(o.Counter, w.Counter) || !reflect.DeepEqual(o.Layout, w.Layout) || !reflect.DeepEqual(o.Changes, w.Changes) ||
+		if !reflect.DeepEqual(o.Direct, w.Direct) || !reflect.DeepEqual(o.Counter, w.Counter) || !reflect.DeepEqual(o.Layout, w.Layout) || !reflect.DeepEqual(o.Changes, w.Changes) ||
 			p.Executable && o.Decision != Excluded && (o.Decision != Auto || w.structurePending() || len(o.Reasons) != 0 ||
 				o.Kind != "table" && (o.Rule == nil && o.Counter == nil || o.BehaviorChanged != (len(o.Changes) > 0))) {
 			return false

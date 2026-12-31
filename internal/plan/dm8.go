@@ -41,7 +41,7 @@ func dm8Target(namespace string, r profile.Report, objects []catalog.Object, ver
 			t.InlineBytes = r.Profile.Capabilities["max_inline_row_bytes"].VerifiedBytes
 		}
 		for _, o := range objects {
-			if version >= FormatVersion && o.Generator != nil {
+			if version >= GeneratorVersion && o.Generator != nil {
 				capability := "identity_explicit_insert"
 				if o.Kind == "sequence" {
 					capability = "sequence_reseed"
@@ -96,7 +96,7 @@ func reserved(name string) bool {
 	return false
 }
 
-func tableDDL(namespace string, o catalog.Object, layout *Layout, counter *Counter, seed *int64, version int) (string, []string) {
+func tableDDL(namespace string, o catalog.Object, layout *Layout, counter *Counter, seed *int64, version int, direct bool) (string, []string) {
 	if o.Kind != "table" {
 		return "", []string{"unsupported_object"}
 	}
@@ -139,13 +139,24 @@ func tableDDL(namespace string, o catalog.Object, layout *Layout, counter *Count
 		}
 		columns = append(columns, "    "+quote(c.Name)+" "+typ)
 	}
-	if !validKey {
+	if direct {
+		if version < FormatVersion || len(o.PrimaryKey) != 0 || o.PrimaryIndex != nil {
+			reasons = append(reasons, "invalid_whole_table_strategy")
+		}
+		// Named members are installed after publication. A retired
+		// generation must not occupy any of their approved names.
+		members = nil
+	} else if version >= FormatVersion && len(o.PrimaryKey) == 0 {
+		reasons = append(reasons, "table_spool_required")
+	} else if !validKey {
 		reasons = append(reasons, "single_integer_primary_key_required")
 	}
 	if len(reasons) > 0 {
 		return "", reasons
 	}
-	columns = append(columns, "    PRIMARY KEY ("+quote(o.PrimaryKey[0])+")")
+	if validKey {
+		columns = append(columns, "    PRIMARY KEY ("+quote(o.PrimaryKey[0])+")")
+	}
 	columns = append(columns, members...)
 	return "CREATE TABLE " + quote(namespace) + "." + quote(o.Name) + " (\n" + strings.Join(columns, ",\n") + "\n);\n", nil
 }

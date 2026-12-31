@@ -17,7 +17,8 @@ import (
 	"github.com/whynpc9/dbark/internal/profile"
 )
 
-const FormatVersion = 6
+const FormatVersion = 7
+const GeneratorVersion = 6
 const StructureVersion = 5
 const ScopeVersion = 4
 const TransformVersion = 3
@@ -48,8 +49,17 @@ type Target struct {
 	DecimalPrecision       int64    `json:"decimal_precision,omitempty"`
 }
 
+// Direct describes the cost and publication rule of an unkeyed transfer.
+// It is part of the approval hash and is never inferred during recovery.
+type Direct struct {
+	Strategy       string `json:"strategy"`
+	OnInterruption string `json:"before_table_receipt"`
+	Publication    string `json:"publication"`
+}
+
 type Entry struct {
 	catalog.Object
+	Direct           *Direct           `json:"direct_transfer,omitempty"`
 	TargetName       string            `json:"target_name,omitempty"`
 	Names            *NameMap          `json:"name_mapping,omitempty"`
 	Bindings         []Binding         `json:"bindings,omitempty"`
@@ -177,7 +187,7 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 			wantVersion = catalog.StructureVersion
 			p.DAG = []string{"approve", "capture", "namespace_guard", "control_tables", "create_tables", "load", "validate_foreign_keys", "verify"}
 		}
-		if version == FormatVersion {
+		if version >= GeneratorVersion {
 			wantVersion = catalog.FormatVersion
 			p.DAG = []string{"approve", "capture", "namespace_guard", "control_tables", "create_sequences", "create_tables", "load", "validate_foreign_keys", "reconcile_generators", "verify"}
 		}
@@ -220,8 +230,13 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 		p.Blockers = append(p.Blockers, "unmatched_structure_approval")
 		p.Executable = false
 	}
-	if version == FormatVersion && slices.ContainsFunc(included, func(o catalog.Object) bool { return o.Generator != nil }) {
+	if version >= GeneratorVersion && slices.ContainsFunc(included, func(o catalog.Object) bool { return o.Generator != nil }) {
 		p.Preconditions = append(p.Preconditions, "freeze_generator_allocations", "seal_source_and_column_high_water_marks", "no_target_trial_allocations")
+	}
+	if slices.ContainsFunc(entries, func(e Entry) bool { return e.Direct != nil }) {
+		p.Chunking.Strategy = "per_table"
+		p.DAG = slices.Insert(p.DAG, slices.Index(p.DAG, "validate_foreign_keys"), "verify_staging", "publish_generations", "build_deferred_structures")
+		p.Preconditions = append(p.Preconditions, "space_for_retained_generations", "full_scan_before_rename")
 	}
 	for _, entry := range entries {
 		if entry.Decision == Excluded {
@@ -234,7 +249,7 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 		if entry.Kind == "sequence" && entry.Counter != nil {
 			ddl = entry.SequenceDDL()
 		} else if o.Rule == nil {
-			ddl, reasons = tableDDL(target.Namespace, entry.Physical(), entry.Layout, entry.Counter, nil, version)
+			ddl, reasons = tableDDL(target.Namespace, entry.Physical(), entry.Layout, entry.Counter, nil, version, entry.Direct != nil)
 		}
 		for _, reason := range entry.Reasons {
 			if !slices.Contains(reasons, reason) {
@@ -382,7 +397,7 @@ func (c Contract) table(o Entry, seed *int64) (string, error) {
 		o.Names != nil && len(o.Names.Columns) != len(o.Columns) {
 		return "", artifact.ErrInvalid
 	}
-	sql, reasons := tableDDL(c.Target.Namespace, o.Physical(), o.Layout, o.Counter, seed, c.FormatVersion)
+	sql, reasons := tableDDL(c.Target.Namespace, o.Physical(), o.Layout, o.Counter, seed, c.FormatVersion, o.Direct != nil)
 	if len(reasons) > 0 {
 		return "", artifact.ErrInvalid
 	}
@@ -392,7 +407,7 @@ func (c Contract) table(o Entry, seed *int64) (string, error) {
 // DDL is derived only from typed catalog fields. Blocked objects never
 // generate partial CREATE statements. Unverified DDL is for review only.
 func (c Contract) DDL() ([]byte, error) {
-	var sequences, ddl, deferred strings.Builder
+	var sequences, ddl, local, deferred strings.Builder
 	omit := c.omittedTables()
 	for _, o := range c.ordered() {
 		switch o.Decision {
@@ -424,7 +439,9 @@ func (c Contract) DDL() ([]byte, error) {
 				return nil, err
 			}
 			for _, step := range steps {
-				if step.Deferred {
+				if step.Deferred && !step.Foreign {
+					local.WriteString(step.SQL)
+				} else if step.Deferred {
 					deferred.WriteString(step.SQL)
 				} else {
 					ddl.WriteString(step.SQL)
@@ -434,6 +451,7 @@ func (c Contract) DDL() ([]byte, error) {
 			return nil, artifact.ErrInvalid
 		}
 	}
+	ddl.WriteString(local.String())
 	ddl.WriteString(deferred.String())
 	return []byte(sequences.String() + ddl.String()), nil
 }

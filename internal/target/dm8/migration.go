@@ -25,6 +25,7 @@ type migration struct {
 	id          load.DestinationID
 	owner       load.Identity
 	legacySteps bool
+	binding     load.Binding
 }
 
 // OpenDestination accepts only the verified gateway route. The destructive

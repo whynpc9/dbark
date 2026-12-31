@@ -14,6 +14,7 @@ import (
 	"github.com/whynpc9/dbark/internal/capture"
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/load"
+	"github.com/whynpc9/dbark/internal/multiset"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/profile"
 	"github.com/whynpc9/dbark/internal/source"
@@ -155,6 +156,8 @@ func transferError(log io.Writer, err error, fallback int) int {
 		code, msg = Interrupted, "interrupted"
 	case errors.As(err, &preflight):
 		code, msg = Blocked, preflight.Error()
+	case errors.Is(err, multiset.ErrBudget):
+		code, msg = Blocked, multiset.ErrBudget.Error()
 	case errors.Is(err, load.ErrIndexPrivilege):
 		code, msg = Blocked, load.ErrIndexPrivilege.Error()
 	case errors.Is(err, load.ErrSequencePrivilege):

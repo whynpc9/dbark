@@ -99,16 +99,19 @@ func (m *migration) setVerificationState(ctx context.Context, old, next string) 
 }
 
 type scope struct {
-	exact          bool
-	tables, chunks int
+	exact                   bool
+	tables, chunks, indexes int
 }
 
-func (m *migration) scope(ctx context.Context, p plan.Plan) (s scope, err error) {
+func (m *migration) scope(ctx context.Context, p plan.Plan, whole wholeInventory) (s scope, err error) {
 	// Indexes and constraints are checked separately from the object name set.
 	expected := map[string]bool{"MIGRATION_JOBS": true, "TABLE_GENERATIONS": true, "CHUNK_RECEIPTS": true,
 		"TABLE_RECEIPTS": true, "DDL_STEPS": true}
 	entries := p.Tables()
-	stepCount, indexCount := len(entries), 0
+	stepCount := len(entries) + len(whole.retained) + len(whole.current)
+	for _, name := range whole.retained {
+		expected[name] = true
+	}
 	sequences := map[string]bool{}
 	for _, o := range p.Generators() {
 		stepCount++
@@ -117,17 +120,16 @@ func (m *migration) scope(ctx context.Context, p plan.Plan) (s scope, err error)
 		}
 	}
 	for _, o := range entries {
-		expected[o.PhysicalName()] = true
+		name := o.PhysicalName()
+		if stage, ok := whole.staged[o.StableID]; ok {
+			name = stage.PhysicalName()
+		}
+		expected[name] = true
 		steps, err := o.StructureSteps()
 		if err != nil {
 			return s, err
 		}
 		stepCount += len(steps)
-		for _, st := range steps {
-			if !st.Deferred {
-				indexCount++
-			}
-		}
 	}
 	rows, err := m.control.QueryContext(ctx, `SELECT OBJECT_NAME,OBJECT_TYPE,STATUS FROM USER_OBJECTS`)
 	if err != nil {
@@ -168,7 +170,7 @@ func (m *migration) scope(ctx context.Context, p plan.Plan) (s scope, err error)
 	if len(expected) != 0 || len(sequences) != 0 {
 		s.exact = false
 	}
-	var jobs, gens, ddl, indexes, invalid int
+	var jobs, gens, ddl, invalid int
 	err = m.control.QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM MIGRATION_JOBS),
 		(SELECT COUNT(*) FROM TABLE_GENERATIONS),
@@ -177,12 +179,12 @@ func (m *migration) scope(ctx context.Context, p plan.Plan) (s scope, err error)
 		(SELECT COUNT(*) FROM CHUNK_RECEIPTS),
 		(SELECT COUNT(*) FROM USER_INDEXES WHERE GENERATED<>'Y'),
 		(SELECT COUNT(*) FROM USER_INDEXES WHERE STATUS<>'VALID')
-		FROM DUAL`).Scan(&jobs, &gens, &ddl, &s.tables, &s.chunks, &indexes, &invalid)
+		FROM DUAL`).Scan(&jobs, &gens, &ddl, &s.tables, &s.chunks, &s.indexes, &invalid)
 	if err != nil {
 		return s, err
 	}
 	n := len(entries)
-	if jobs != 1 || gens != n || ddl != stepCount || indexes != indexCount || invalid != 0 {
+	if jobs != 1 || gens != n+len(whole.retained) || ddl != stepCount || invalid != 0 {
 		s.exact = false
 	}
 	return s, nil
@@ -196,12 +198,21 @@ func (m *migration) Inventory(ctx context.Context, r load.Run, p plan.Plan, seal
 	if r.Identity != m.owner {
 		return result, artifact.ErrInvalid
 	}
-	scope, err := m.scope(ctx, p)
+	whole, wholeErr := m.inspectWhole(ctx, p, sealed)
+	if wholeErr != nil && !errors.Is(wholeErr, artifact.ErrInvalid) && !errors.Is(wholeErr, target.ErrReceipt) {
+		return result, wholeErr
+	}
+	scope, err := m.scope(ctx, p, whole)
 	if err != nil {
 		return result, err
 	}
 	entries := p.Tables()
-	result.ExactScope = scope.exact && scope.tables == len(entries) && scope.chunks == r.CompletedChunks
+	active := whole.batches
+	for _, t := range sealed.Tables {
+		active += len(t.Chunks)
+	}
+	result.ExactScope = wholeErr == nil && len(whole.staged) == 0 && scope.exact && scope.tables == len(entries) &&
+		r.CompletedChunks == active && scope.chunks == active+whole.oldBatches
 
 	for i, o := range entries {
 		shape, err := m.inspectTable(ctx, o)
@@ -209,37 +220,43 @@ func (m *migration) Inventory(ctx context.Context, r load.Run, p plan.Plan, seal
 			return result, err
 		}
 		g, t := r.Tables[i], sealed.Tables[i]
-		statement, err := sealed.CreateTable(p, o)
-		if err != nil {
-			return result, err
-		}
-		manifest, err := artifact.Hash(t)
-		if err != nil {
-			return result, err
-		}
-		var found int
-		err = m.control.QueryRowContext(ctx, `SELECT COUNT(*) FROM TABLE_GENERATIONS G
+		if o.Direct != nil {
+			shape.Receipts = whole.current[t.ID].state == "DATA_LOADED"
+		} else {
+			statement, err := sealed.CreateTable(p, o)
+			if err != nil {
+				return result, err
+			}
+			manifest, err := artifact.Hash(t)
+			if err != nil {
+				return result, err
+			}
+			var found int
+			err = m.control.QueryRowContext(ctx, `SELECT COUNT(*) FROM TABLE_GENERATIONS G
 			JOIN TABLE_RECEIPTS R ON R.RUN_ID=G.RUN_ID AND R.TABLE_ID=G.TABLE_ID
 				AND R.GENERATION_NO=G.GENERATION_NO AND R.PHYSICAL_ID=G.PHYSICAL_ID
 			JOIN DDL_STEPS D ON D.RUN_ID=G.RUN_ID AND D.STEP_ID=G.TABLE_ID AND D.PHYSICAL_ID=G.PHYSICAL_ID
 			WHERE G.RUN_ID=? AND G.TABLE_ID=? AND G.GENERATION_NO=? AND G.PHYSICAL_ID=? AND G.SHAPE_HASH=?
 				AND G.LOAD_STATE='DATA_LOADED' AND D.STEP_STATE='EXPECTED' AND D.EXPECTED_HASH=?
 				AND R.MANIFEST_HASH=? AND R.CHUNK_QTY=? AND R.ROW_QTY=?`,
-			r.RunID, g.TableID, g.Number, g.PhysicalID, o.Fingerprint, artifact.SHA256([]byte(statement)), manifest, len(t.Chunks), t.Rows).Scan(&found)
+				r.RunID, g.TableID, g.Number, g.PhysicalID, o.Fingerprint, artifact.SHA256([]byte(statement)), manifest, len(t.Chunks), t.Rows).Scan(&found)
+			if err != nil {
+				return result, err
+			}
+			err = m.checkChunks(ctx, g, t)
+			if err != nil && !errors.Is(err, target.ErrReceipt) {
+				return result, err
+			}
+			shape.Receipts = found == 1 && err == nil
+		}
+		steps, err := m.readSteps(ctx, o, g, true)
 		if err != nil {
-			return result, err
-		}
-		err = m.checkChunks(ctx, g, t)
-		if err != nil && !errors.Is(err, target.ErrReceipt) {
-			return result, err
-		}
-		shape.Receipts = found == 1 && err == nil
-		if _, err := m.readSteps(ctx, o, g, true); err != nil {
 			if !errors.Is(err, artifact.ErrInvalid) {
 				return result, err
 			}
 			shape.Receipts = false
 		}
+		scope.indexes -= installedIndexes(steps)
 		if shape.Matches && shape.Constraints && shape.PhysicalID == g.PhysicalID {
 			if err := m.validateRows(ctx, o, &shape); err != nil {
 				return result, err
@@ -247,6 +264,7 @@ func (m *migration) Inventory(ctx context.Context, r load.Run, p plan.Plan, seal
 		}
 		result.Tables = append(result.Tables, shape)
 	}
+	result.ExactScope = result.ExactScope && scope.indexes == 0
 	result.Generators, err = m.verifyGenerators(ctx, p, sealed, r.Tables, result.Tables)
 	if err != nil {
 		return result, err

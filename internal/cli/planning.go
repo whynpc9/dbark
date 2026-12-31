@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
@@ -63,11 +64,27 @@ func planning(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "cannot publish to a new plan directory")
 		return Unsafe
 	}
+	var direct, pending []string
+	for _, o := range p.Tables() {
+		if o.Direct != nil {
+			direct = append(direct, o.StableID)
+		} else if slices.Contains(o.Reasons, "table_spool_required") {
+			pending = append(pending, o.StableID)
+		}
+	}
+	if len(pending) != 0 {
+		fmt.Fprintf(stderr, "%d unkeyed table(s) require a spool. With table_generation, an interruption before the table receipt requires a full restart of that table and space for old copies.\n", len(pending))
+	}
+	if len(direct) != 0 {
+		fmt.Fprintf(stderr, "Direct transfer selected for %d unkeyed table(s). Interruption before the table receipt requires a full table restart and a new physical copy. Old copies are retained.\n", len(direct))
+	}
 	result := struct {
 		Result
-		PlanHash   string `json:"plan_hash"`
-		Executable bool   `json:"executable"`
-	}{Result{Status: p.Status}, p.PlanHash, p.Executable}
+		PlanHash        string   `json:"plan_hash"`
+		Executable      bool     `json:"executable"`
+		Restart         []string `json:"restart_whole_table,omitempty"`
+		RestartIfDirect []string `json:"restart_whole_table_if_direct,omitempty"`
+	}{Result{Status: p.Status}, p.PlanHash, p.Executable, direct, pending}
 	if json.NewEncoder(stdout).Encode(result) != nil {
 		return Unsafe
 	}

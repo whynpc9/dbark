@@ -29,8 +29,9 @@ bin/dbark plan --config migration.yaml --inventory work/inventory.json --out wor
 
 - `inspect` 读取 SQL Server 2022 系统目录，先记录整库可见对象，再按 `source.schemas` 原名选择范围。可用 `source.expected_objects` 核对整库清单。需要数据库级 `VIEW DEFINITION` 和范围内的 `SELECT`，有表达式依赖时还需读取 `sys.sql_expression_dependencies`。权限缺口、行过滤或清单差异会使 `inventory_complete=false`，返回 3。
 - `plan` 离线读取清单和目标能力证据，不连接源库或目标库。它在新目录生成 `plan.json` 和 `ddl.sql`。审批时请单独保存 `plan_hash`，检查每个对象的裁决、目标映射和数据前提。工件和目录均拒绝覆盖，stdout 输出阶段摘要。
-- 新建 v6 计划需要 v4 清单和含 `max_identifier_bytes` 的实测档案。在 `target.schema_mappings` 中逐个列出源 schema，包括 `dbo`。多个 schema 迁入同一命名空间还要分别指定前缀并批准整套映射。排除对象需填写原因及逐项审批。见[整库清单、名称规则与审批示例](evidence/scope/README.md)。
-- 当前可装载的普通表需要单列整数主键，覆盖整数、布尔、精确十进制、金额、浮点、有限长文本和二进制、日期时间、UUID 及 rowversion 历史值。缺少关键实测证据、名称冲突或未处理的不支持项返回 3。工件格式、摘要或配置范围不符返回 7。
+- 新建 v7 计划需要 v4 清单和含 `max_identifier_bytes` 的实测档案。在 `target.schema_mappings` 中逐个列出源 schema，包括 `dbo`。多个 schema 迁入同一命名空间还要分别指定前缀并批准整套映射。排除对象需填写原因及逐项审批。见[整库清单、名称规则与审批示例](evidence/scope/README.md)。
+- 有单列整数主键的表按键范围装载。当前的列映射覆盖整数、布尔、精确十进制、金额、浮点、有限长文本和二进制、日期时间、UUID 及 rowversion 历史值。缺少关键实测证据、名称冲突或未处理的不支持项返回 3。工件格式、摘要或配置范围不符返回 7。
+- 无主键表默认要求 `table_spool`，当前直传路径会阻断并列出 `restart_whole_table_if_direct`。如能接受**表回执前中断就整表重读、旧副本占用目标空间**，可显式设置 `policy.no_stable_key: table_generation` 后重新生成计划。按 `restart_whole_table` 逐表核对成本。复合主键或非整数主键仍会阻断。详见[无键表代次和发布](evidence/keyless/README.md)。
 - 整数唯一约束、普通及唯一索引、外键、整数默认值、CHECK 和生成列需要 `integer_structure` 实测证据。可空唯一键放宽、约束重新验证、生成列物化或改为虚拟列均须逐项批准。请核对[结构规则及审批示例](evidence/structure/README.md)。
 - SQL Server 的 `INT`、`BIGINT` 自增列和序列仅支持非循环、正向步长 1。含自增列须批准续接种子，含缓存序列须批准目标 `NOCACHE`。封存前还要暂停取号、预留号段和重设操作，在冻结证据中说明序列用途。对应实测能力、权限与范例见[自增列与序列续接](evidence/generators/README.md)。
 - 若返回 `type_behavior_approval_required`，逐表审阅 `type_mappings` 中的字符长度单位、时间范围和历史版本机制等变化，把同意的 `type_approval_hash` 加入 `policy.type_approvals`，再用新目录生成最终计划。该审批不能放行现有值的精度损失。见[类型规则与审批示例](evidence/types/README.md)。
@@ -54,11 +55,11 @@ bin/dbark apply --config migration.yaml --plan work/plan/plan.json \
   --run-dir work/run --yes
 ```
 
-`apply` 会创建控制表和所需的序列、业务表，按块提交。有显式索引或序列时，分别预检 `CREATE INDEX` 或 `CREATE SEQUENCE` 权限。主键、唯一约束、CHECK 和索引在装载前建立，外键在所有表的回执齐全后建立，随后独立核对自增列和调整序列。目标命名空间必须由本次运行独占。已有对象时停止，`--yes` 仅确认执行。输出目录必须是新路径。成功时 `work/run/run.json` 记录 `DATA_LOADED`，`ready_for_cutover` 仍为 `false`。失败时保留目标与工件供核对，不要清空对象或以新 run 接管。
+`apply` 会创建控制表和所需的序列、业务表，按块提交。有显式索引或序列时，分别预检 `CREATE INDEX` 或 `CREATE SEQUENCE` 权限。有主键表在装载前建立主键、唯一约束、CHECK 和索引。无键表先装入独占暂存表，逐表全量校验通过后才改为正式名称。所有表发布后再补齐无键表的唯一约束、CHECK 和索引，然后建立外键、核对自增列和调整序列。目标命名空间必须由本次运行独占。已有对象时停止，`--yes` 仅确认执行。输出目录必须是新路径。成功时 `work/run/run.json` 记录 `DATA_LOADED`，`ready_for_cutover` 仍为 `false`。失败时保留目标与工件供核对，不要清空对象或以新 run 接管。
 
 ## SQL Server → DM8 装载中断与恢复
 
-`apply` 在建表前写入 `preparation.json`，用 `bootstrap.json` 记录控制表身份，在首次认领前写入 `recovery.json`。连同审批工件一起保护和备份整个运行目录。`run.json` 是本地进度缓存。使用装载时的配置和原运行目录执行以下命令。
+`apply` 在建表前写入 `preparation.json`，用 `bootstrap.json` 记录控制表身份，在首次认领前写入 `recovery.json`。无键表换代时还会写入 `generations.json`，保留初始凭据和历代物理编号。连同审批工件一起保护和备份整个运行目录。`run.json` 是本地进度缓存。使用装载时的配置和原运行目录执行以下命令。
 
 ```sh
 bin/dbark status --run-dir work/run --format json
@@ -66,6 +67,7 @@ bin/dbark resume --run-dir work/run
 ```
 
 - `status` 在目标归属确认后可查看 `PREPARING` 和后续进度，不连接源库、不修改缓存。查看 `target` 中的已提交块数和行数、`cache_state`、`cache` 以及 `differences`。进行中的块可能还没有可见回执。
+- `current_generations` 和 `retired_generations` 分别列出当前和已废弃的代次。进度不累计旧副本。无键表的批次回执只说明本代提交情况，不能用来跳过源端行。重跑前先确保旧事务已结束，并为新副本预留空间。
 - 若提交响应丢失，进程返回 5，报告 `RECOVERY_REQUIRED` 和 `chunk_outcome=UNKNOWN`。确认旧控制器已停止、源持续停写且目标仍独占后运行 `resume`。它核对版本、审批、冻结证据与目标归属，先协调未决块，再用新的 `attempt_id` 继续原 `run_id`。若协调仍未完成，保留现场核查旧事务。
 - `resume` 使用与下方 `verify` 相同的工件路径参数和默认值。建表中断时按已记录意图、目标目录和物理编号协调。同名对象归属不明、编号或结构变化时停止。缺失或损坏的进度缓存可重建。进入装载后必须保留正式恢复凭据。旧版缺少建表阶段凭据的运行不能接续建表。详见[目标归属与 DDL 恢复](evidence/ownership/README.md)和[块级恢复](evidence/recovery/README.md)。
 
@@ -187,6 +189,8 @@ make integration-transform   # 逐列批准、停写期漂移、损失报告和�
 make integration-scope       # 目录权限、同名表、长名称、依赖和审批范围
 make integration-structure   # 整数键、约束、生成列、外键恢复与结构篡改
 make integration-generators  # 自增值、序列预留、续接中断和首次插入
+make integration-ownership   # 控制器失锁、所有权和 DDL 中断恢复
+make integration-keyless    # 无键表整表重跑、改名协调与重复行核验
 make cross TAGS=dm8    # 六个平台的 DM8 探测构建与导入检查
 make integration-kingbasees  # 还需 GOKB_ZIP 和 DBARK_TEST_KINGBASE_SERVER
 make integration-oceanbase   # 要求已有锁定版本的 OceanBase CE 镜像

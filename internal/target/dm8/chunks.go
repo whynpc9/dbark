@@ -113,7 +113,9 @@ func (s *chunkStore) begin(ctx context.Context, db *sql.DB) (*chunkTx, error) {
 		return nil, errors.Join(err, t.retire())
 	}
 	t.tx = tx
-	if s.owner.Rules == plan.TransformRules {
+	// Unordered batches have no range predicate. Check the complete
+	// stored projection independently before publishing the stage.
+	if s.owner.Rules == plan.TransformRules && s.work.Entry.Direct == nil {
 		t.projection, err = newWriteCheck(s.work.Entry)
 		if err != nil {
 			return nil, errors.Join(err, t.Rollback())
@@ -245,7 +247,13 @@ func (t *chunkTx) Commit() error {
 	if err := t.tx.Commit(); err != nil {
 		return t.discard(err)
 	}
-	return t.retire()
+	if err := t.retire(); err != nil {
+		return err
+	}
+	if t.work.Entry.Direct != nil {
+		generationCheckpoint("after_direct_batch")
+	}
+	return nil
 }
 
 func (t *chunkTx) Rollback() error {

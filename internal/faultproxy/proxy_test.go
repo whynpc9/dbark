@@ -13,11 +13,8 @@ import (
 )
 
 func TestRealResponseLoss(t *testing.T) {
-	for _, reply := range []bool{true, false} {
-		name := "upstream EOF"
-		if reply {
-			name = "commit response"
-		}
+	for _, name := range []string{"upstream EOF", "commit response", "after setup"} {
+		reply := name != "upstream EOF"
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
@@ -57,7 +54,13 @@ func TestRealResponseLoss(t *testing.T) {
 			}
 			send(client, server, "write")
 			send(server, client, "ok")
-			if p.Arm() != nil || p.Arm() == nil {
+			if name == "after setup" {
+				if p.ArmAfterSetup() != nil || p.ArmAfterSetup() == nil || p.Arm() == nil {
+					t.Fatal("expected one-shot fault after setup")
+				}
+				send(client, server, "open")
+				send(server, client, "handle")
+			} else if p.Arm() != nil || p.Arm() == nil {
 				t.Fatal("expected one-shot fault")
 			}
 			send(client, server, "commit")

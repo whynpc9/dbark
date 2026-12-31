@@ -67,12 +67,15 @@ func readSQL(o plan.Entry, bounds Chunk) (string, []any, int) {
 	pk := -1
 	for i, c := range o.Columns {
 		fields[i] = projection(c)
-		if c.Name == o.PrimaryKey[0] {
+		if len(o.PrimaryKey) == 1 && c.Name == o.PrimaryKey[0] {
 			pk = i
 		}
 	}
-	key := catalog.QuoteSQLServer(o.PrimaryKey[0])
 	q := "SELECT " + strings.Join(fields, ",") + " FROM " + o.Qualified()
+	if o.Direct != nil || pk < 0 {
+		return q, nil, -1
+	}
+	key := catalog.QuoteSQLServer(o.PrimaryKey[0])
 	var conditions []string
 	var args []any
 	if bounds.After != nil {
@@ -316,7 +319,7 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, observati
 	}
 	defer conn.Close()
 	q, args, pk := readSQL(o, bounds)
-	if pk < 0 {
+	if pk < 0 && (o.Direct == nil || len(o.PrimaryKey) != 0 || bounds != (Chunk{})) {
 		return ErrValue
 	}
 	ctx, check := source.CheckMessages(ctx)
@@ -333,11 +336,15 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, observati
 		if err != nil {
 			return err
 		}
-		id, ok := values[pk].(int64)
-		if !ok || seen && id <= previous || bounds.After != nil && id <= *bounds.After || bounds.Through != nil && id > *bounds.Through {
-			return ErrValue
+		var id int64
+		if pk >= 0 {
+			var ok bool
+			id, ok = values[pk].(int64)
+			if !ok || seen && id <= previous || bounds.After != nil && id <= *bounds.After || bounds.Through != nil && id > *bounds.Through {
+				return ErrValue
+			}
+			previous, seen = id, true
 		}
-		previous, seen = id, true
 		pair, err := r.decode(o, values, observations)
 		if err != nil {
 			return err

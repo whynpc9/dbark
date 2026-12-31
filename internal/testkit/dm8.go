@@ -13,8 +13,11 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/whynpc9/dbark/internal/faultproxy"
 )
 
 // The image is provided separately by the operator. Never use production
@@ -98,6 +101,25 @@ func (db DM8) admin(ctx context.Context, sql, token string) bool {
 // database. Its backend is the published loopback port, never a remote DB.
 func (db DM8) Gateway(t testing.TB) (dsn, root string) {
 	t.Helper()
+	return db.gateway(t, func() string { return db.Address })
+}
+
+// GatewayWithProxy routes just the next connection through the disposable
+// relay. A pinned controller can lose a reply while scan sessions stay live.
+func (db DM8) GatewayWithProxy(t testing.TB, proxy *faultproxy.Proxy) (dsn, root string, routeNext func()) {
+	t.Helper()
+	var next atomic.Bool
+	dsn, root = db.gateway(t, func() string {
+		if next.Swap(false) {
+			return proxy.Address()
+		}
+		return db.Address
+	})
+	return dsn, root, func() { next.Store(true) }
+}
+
+func (db DM8) gateway(t testing.TB, backend func() string) (dsn, root string) {
+	t.Helper()
 	ca, env := fixtureTLS(t)
 	cert, err := tls.X509KeyPair([]byte(strings.TrimPrefix(env[0], "DBARK_CERT=")), []byte(strings.TrimPrefix(env[1], "DBARK_KEY=")))
 	if err != nil {
@@ -120,7 +142,7 @@ func (db DM8) Gateway(t testing.TB) (dsn, root string) {
 				if client.(*tls.Conn).HandshakeContext(ctx) != nil {
 					return
 				}
-				upstream, err := net.DialTimeout("tcp", db.Address, 5*time.Second)
+				upstream, err := net.DialTimeout("tcp", backend(), 5*time.Second)
 				if err != nil {
 					return
 				}

@@ -47,7 +47,12 @@ func (m *migration) readChunks(ctx context.Context, gens []load.Generation, tabl
 	}
 	id := m.owner
 	index := make(map[string]expected)
+	whole := make(map[string]bool)
 	for i, t := range tables {
+		if t.Whole != nil {
+			whole[t.ID] = true
+			continue
+		}
 		for j := range t.Chunks {
 			c := &t.Chunks[j]
 			index[c.ID] = expected{gens[i], c}
@@ -76,6 +81,11 @@ func (m *migration) readChunks(ctx context.Context, gens []load.Generation, tabl
 		if err := rows.Scan(&run, &g.TableID, &g.Number, &g.PhysicalID, &approval, &sealed, &key, &descriptor, &count, &digest, &valid); err != nil {
 			return nil, err
 		}
+		if whole[g.TableID] {
+			// Whole generations are validated as ordered receipt chains.
+			// The scope check also accounts for every retained batch.
+			continue
+		}
 		e, ok := index[key]
 		if !ok || done[key] || valid != 1 || run != id.RunID || approval != id.PlanHash || sealed != id.CaptureHash ||
 			e.g != g || e.c.Rows != count || e.c.Digest != digest {
@@ -91,11 +101,15 @@ func (m *migration) readChunks(ctx context.Context, gens []load.Generation, tabl
 }
 
 func (m *migration) publishTable(ctx context.Context, g load.Generation, t capture.Table) error {
-	id := m.owner
 	sum, err := artifact.Hash(t)
 	if err != nil {
 		return err
 	}
+	return m.sealTable(ctx, g, t, len(t.Chunks), sum, "DATA_LOADED")
+}
+
+func (m *migration) sealTable(ctx context.Context, g load.Generation, t capture.Table, count int, sum, state string) error {
+	id := m.owner
 	tx, err := m.control.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err
@@ -103,13 +117,13 @@ func (m *migration) publishTable(ctx context.Context, g load.Generation, t captu
 	defer tx.Rollback()
 	if err := exactlyOne(tx.ExecContext(ctx, `INSERT INTO TABLE_RECEIPTS
         (RUN_ID,TABLE_ID,GENERATION_NO,PHYSICAL_ID,CHUNK_QTY,ROW_QTY,MANIFEST_HASH) VALUES (?,?,?,?,?,?,?)`,
-		id.RunID, t.ID, g.Number, g.PhysicalID, len(t.Chunks), t.Rows, sum)); err != nil {
+		id.RunID, t.ID, g.Number, g.PhysicalID, count, t.Rows, sum)); err != nil {
 		return err
 	}
-	if err := exactlyOne(tx.ExecContext(ctx, `UPDATE TABLE_GENERATIONS SET LOAD_STATE='DATA_LOADED'
+	if err := exactlyOne(tx.ExecContext(ctx, `UPDATE TABLE_GENERATIONS SET LOAD_STATE=?
         WHERE RUN_ID=? AND TABLE_ID=? AND GENERATION_NO=? AND PHYSICAL_ID=? AND LOAD_STATE='LOADING'
         AND EXISTS (SELECT 1 FROM USER_OBJECTS WHERE OBJECT_ID=? AND OBJECT_TYPE='TABLE')`,
-		id.RunID, t.ID, g.Number, g.PhysicalID, g.PhysicalID)); err != nil {
+		state, id.RunID, t.ID, g.Number, g.PhysicalID, g.PhysicalID)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
