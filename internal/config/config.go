@@ -36,6 +36,7 @@ type Target struct {
 	Credential  `yaml:",inline"`
 	Namespace   string `yaml:"namespace"`
 	ProfileFile string `yaml:"profile_file"`
+	CAFile      string `yaml:"ca_file"`
 }
 
 type Policy struct {
@@ -163,7 +164,7 @@ func (c *Config) validate(dir string) error {
 		}
 		seen[name] = true
 	}
-	for _, path := range []*string{&c.Source.CAFile, &c.Target.ProfileFile} {
+	for _, path := range []*string{&c.Source.CAFile, &c.Target.CAFile, &c.Target.ProfileFile} {
 		if *path != "" && !filepath.IsAbs(*path) {
 			*path = filepath.Join(dir, *path)
 		}

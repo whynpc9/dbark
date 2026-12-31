@@ -1,0 +1,146 @@
+package capture
+
+import (
+	"bytes"
+	"encoding/base64"
+	"math"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/whynpc9/dbark/internal/catalog"
+	"github.com/whynpc9/dbark/internal/plan"
+)
+
+func sample(t *testing.T, keys []int64, width int) (plan.Plan, Manifest) {
+	t.Helper()
+	budget := 100
+	b := partition{table: Table{ID: "a"}, target: int64(width), digest: newDigest("a"), budget: &budget}
+	for _, k := range keys {
+		if err := b.visit(k, Row{k, nil}, 8); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.finish(nil); err != nil {
+		t.Fatal(err)
+	}
+	p := plan.Plan{PlanHash: "plan", Contract: plan.Contract{Executable: true, Objects: []plan.Entry{{Object: catalog.Object{StableID: "a"}}},
+		Chunking: plan.Chunking{Strategy: "integer_key_ranges", TargetRows: width}}}
+	f := Freeze{FormatVersion: 1, Level: "frozen_writes", ServerFingerprint: "server", Database: "db", Description: "freeze-2026",
+		FrozenAt: time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), WritesStopped: true, Drained: true, SchemaFrozen: true}
+	m := Manifest{FormatVersion: 1, Encoding: Encoding, PlanHash: p.PlanHash, Tables: []Table{b.table}, Epoch: Epoch{
+		Evidence: f, EvidenceHash: "30c035100e0886e97b7bb0e093a91ff60842064e15c30d491153a431fd0ef876",
+		SourceIdentity: "identity", DriverSHA256: "driver"}}
+	return p, m
+}
+
+func TestIntervals(t *testing.T) {
+	all := []int64{math.MinInt64, -9007199254740993, -8, -7, -1, 0, 1, 3, 9007199254740993, math.MaxInt64}
+	for n := 0; n <= len(all); n++ {
+		for width := 1; width <= len(all)+1; width++ {
+			keys := all[:n]
+			p, m := sample(t, keys, width)
+			chunks := m.Tables[0].Chunks
+			if err := m.Validate(p); err != nil || len(chunks) != max(1, (n+width-1)/width) {
+				t.Fatalf("n=%d width=%d: %v", n, width, err)
+			}
+			for i, c := range chunks {
+				start, end := i*width, min((i+1)*width, n)
+				if c.Rows != int64(end-start) || (start == 0) != (c.After == nil) || (end == n) != (c.Through == nil) ||
+					start != 0 && *c.After != keys[start-1] || end != n && *c.Through != keys[end-1] {
+					t.Fatalf("invalid range %d of %d/%d", i, n, width)
+				}
+			}
+			for _, k := range all {
+				coverage := 0
+				for _, c := range chunks {
+					if (c.After == nil || *c.After < k) && (c.Through == nil || k <= *c.Through) {
+						coverage++
+					}
+				}
+				if coverage != 1 {
+					t.Fatalf("coverage %d, expected one", coverage)
+				}
+			}
+		}
+	}
+}
+
+func TestCaptureGoldenAndEnvelope(t *testing.T) {
+	// Independently derived from compact JSON and uint64 big-endian row
+	// lengths using Python's json and hashlib on the two signed extremes.
+	const expected = "654606ce8a5c526100f7b9c1b46e8ef4c90549d4c10693147045c7939b13367b"
+	p, m := sample(t, []int64{math.MinInt64, math.MaxInt64}, 1)
+	if got, err := m.Hash(); err != nil || got != expected {
+		t.Fatalf("capture vector: %s %v", got, err)
+	}
+	t.Setenv("KEY8", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32)))
+	key, err := Key("KEY8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "capture.json")
+	h, err := m.Publish(path, p, key)
+	if err != nil || h.CaptureHash != expected {
+		t.Fatal("failed to publish", err)
+	}
+	if _, err := m.Publish(path, p, key); err == nil {
+		t.Fatal("overwritten")
+	}
+	if _, err := m.Publish(path+"2", p, key); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := os.ReadFile(path + "2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte("9223372036854775808")) || bytes.Contains(raw, []byte("freeze-2026")) || bytes.Equal(raw, next) {
+		t.Fatal("sensitive data or deterministic envelope")
+	}
+	if got, err := Read(path, p, expected, key); err != nil || *got.Tables[0].Chunks[0].Through != math.MinInt64 {
+		t.Fatal("bad decryption", err)
+	}
+	t.Setenv("KEY8", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	wrong, _ := Key("KEY8")
+	if _, err := Read(path, p, expected, wrong); err == nil {
+		t.Fatal("accepted wrong key")
+	}
+	if _, err := Read(path, p, "changed", key); err == nil {
+		t.Fatal("accepted wrong capture hash")
+	}
+	p.PlanHash = "substitute"
+	if _, err := Read(path, p, expected, key); err == nil {
+		t.Fatal("accepted different plan")
+	}
+	p.PlanHash = "plan"
+	for _, bad := range [][]byte{bytes.Replace(raw, []byte("identity"), []byte("replaced"), 1), raw[:len(raw)-20]} {
+		if err := os.WriteFile(path, bad, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Read(path, p, expected, key); err == nil {
+			t.Fatal("accepted modified envelope")
+		}
+	}
+}
+
+func TestInvalidRangeEvenWithRecomputedIDs(t *testing.T) {
+	p, m := sample(t, []int64{1, 2, 3}, 1)
+	cs := m.Tables[0].Chunks
+	gap := int64(0)
+	cs[1].After = &gap
+	cs[1].ID, _ = chunkID("a", 1, cs[1])
+	if m.Validate(p) == nil {
+		t.Fatal("accepted overlapping chunks")
+	}
+	cs[1].After = cs[0].Through
+	cs[1].Through = cs[0].Through
+	cs[1].ID, _ = chunkID("a", 1, cs[1])
+	if m.Validate(p) == nil {
+		t.Fatal("accepted non-increasing range")
+	}
+}

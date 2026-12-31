@@ -1,0 +1,164 @@
+package capture
+
+import (
+	"context"
+	"database/sql"
+	"runtime/debug"
+	"strings"
+	"time"
+
+	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/catalog"
+	"github.com/whynpc9/dbark/internal/config"
+	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/profile"
+	"github.com/whynpc9/dbark/internal/source"
+)
+
+// Reader verifies the operator's freeze assertion and the database identity
+// on every new read. It never changes a source setting or claims a snapshot.
+type Reader struct {
+	db      *sql.DB
+	path    string
+	Plan    plan.Plan
+	Epoch   Epoch
+	Limits  config.Limits
+	Profile profile.Report
+}
+
+func evidence(path string, p plan.Plan) (Freeze, string, error) {
+	var f Freeze
+	b, err := artifact.ReadFile(path, 64<<10)
+	if err != nil || artifact.Decode(b, &f) != nil {
+		return f, "", ErrFreeze
+	}
+	now := time.Now()
+	if f.FormatVersion != 1 || f.Level != "frozen_writes" || p.Policy.Consistency != f.Level ||
+		!f.WritesStopped || !f.Drained || !f.SchemaFrozen || strings.TrimSpace(f.Description) == "" ||
+		f.FrozenAt.IsZero() || f.FrozenAt.After(now) || f.ValidUntil != nil && !now.Before(*f.ValidUntil) {
+		return f, "", ErrFreeze
+	}
+	if f.Database != p.Source.Database || f.ServerFingerprint != p.Source.ServerFingerprint {
+		return f, "", artifact.ErrInvalid
+	}
+	sum, err := artifact.Hash(f)
+	return f, sum, err
+}
+
+func (r *Reader) CheckFreeze() error {
+	_, hash, err := evidence(r.path, r.Plan)
+	if err != nil {
+		return err
+	}
+	if hash != r.Epoch.EvidenceHash {
+		return ErrFreeze
+	}
+	return nil
+}
+
+// Include the database broker GUID to distinguish recreated databases on
+// the same server. A copied identity is still subject to the DBA freeze.
+func identity(ctx context.Context, conn *sql.Conn, p plan.Plan) (string, error) {
+	var server, db, guid, version string
+	err := conn.QueryRowContext(ctx, `SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')),DB_NAME(),
+        CONVERT(nvarchar(36),service_broker_guid),CONVERT(nvarchar(128),SERVERPROPERTY('ProductVersion'))
+        FROM sys.databases WHERE database_id=DB_ID()`).Scan(&server, &db, &guid, &version)
+	if err != nil {
+		return "", err
+	}
+	if artifact.SHA256([]byte(server)) != p.Source.ServerFingerprint || db != p.Source.Database || guid == "" || version != p.Source.ProductVersion {
+		return "", artifact.ErrInvalid
+	}
+	return artifact.Hash([]string{"sqlserver", server, db, guid, version})
+}
+
+// Open repeats discovery and planning against live metadata. An edited plan
+// with a newly computed self hash cannot supply SQL or relax the policy.
+func Open(ctx context.Context, c config.Config, p plan.Plan, path string) (*Reader, error) {
+	if !p.Executable || p.Source.Kind != source.SQLServer || p.Target.Kind != "dm8" ||
+		c.Source.Kind != p.Source.Kind || c.Target.Kind != p.Target.Kind {
+		return nil, artifact.ErrInvalid
+	}
+	f, sum, err := evidence(path, p)
+	if err != nil {
+		return nil, err
+	}
+	report, err := profile.Read(c.Target.ProfileFile)
+	if err != nil || report.Profile.ID != p.Target.ProfileID {
+		return nil, artifact.ErrInvalid
+	}
+	driver, _ := source.Driver(source.SQLServer)
+	if build, ok := debug.ReadBuildInfo(); !ok || !driver.Linked(build) {
+		return nil, artifact.ErrInvalid
+	}
+	dsn, err := c.Source.Resolve()
+	if err != nil {
+		return nil, err
+	}
+	db, err := source.Open(source.SQLServer, dsn, c.Source.CAFile)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(c.Limits.Workers)
+	r := &Reader{db: db, path: path, Plan: p, Limits: c.Limits, Profile: report,
+		Epoch: Epoch{Evidence: f, EvidenceHash: sum, DriverSHA256: driver.SHA256}}
+	if err := r.initialize(ctx, c); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return r, nil
+}
+
+func (r *Reader) initialize(ctx context.Context, c config.Config) error {
+	conn, err := r.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	r.Epoch.SourceIdentity, err = identity(ctx, conn, r.Plan)
+	conn.Close()
+	if err != nil {
+		return err
+	}
+	inv, err := catalog.InspectSQLServer(ctx, r.db, c.Source.Schemas)
+	if err != nil {
+		return err
+	}
+	rebuilt, err := plan.Build(inv, c, r.Profile)
+	if err != nil || !rebuilt.Executable || rebuilt.PlanHash != r.Plan.PlanHash {
+		return artifact.ErrInvalid
+	}
+	return r.CheckFreeze()
+}
+
+func (r *Reader) Close() error { return r.db.Close() }
+
+func (r *Reader) CheckEpoch(want Epoch) error {
+	a, err := artifact.Hash(want)
+	if err != nil {
+		return err
+	}
+	b, err := artifact.Hash(r.Epoch)
+	if err != nil || a != b {
+		return artifact.ErrInvalid
+	}
+	return r.CheckFreeze()
+}
+
+func (r *Reader) pin(ctx context.Context) (*sql.Conn, error) {
+	if err := r.CheckFreeze(); err != nil {
+		return nil, err
+	}
+	c, err := r.db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := identity(ctx, c, r.Plan)
+	if err != nil || id != r.Epoch.SourceIdentity {
+		c.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, artifact.ErrInvalid
+	}
+	return c, nil
+}

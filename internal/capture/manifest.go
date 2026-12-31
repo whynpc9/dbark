@@ -1,0 +1,208 @@
+// Package capture binds a frozen SQL Server source to an approved plan.
+// Key boundaries and transfer digests live only in the encrypted payload.
+package capture
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/plan"
+)
+
+const (
+	FormatVersion = 1
+	Encoding      = "sqlserver_basic_v1"
+	maxFile       = 64 << 20
+)
+
+var (
+	ErrFreeze = errors.New("frozen source evidence is missing, expired or inconsistent")
+	ErrValue  = errors.New("source value outside the approved contract")
+	ErrLimit  = errors.New("transfer exceeds configured limits")
+)
+
+type Freeze struct {
+	FormatVersion     int        `json:"format_version"`
+	Level             string     `json:"level"`
+	ServerFingerprint string     `json:"server_fingerprint"`
+	Database          string     `json:"database"`
+	Description       string     `json:"epoch"`
+	FrozenAt          time.Time  `json:"frozen_at"`
+	ValidUntil        *time.Time `json:"valid_until,omitempty"`
+	WritesStopped     bool       `json:"writes_stopped"`
+	Drained           bool       `json:"transactions_drained"`
+	SchemaFrozen      bool       `json:"schema_frozen"`
+}
+
+type Epoch struct {
+	Evidence       Freeze `json:"evidence"`
+	EvidenceHash   string `json:"evidence_hash"`
+	SourceIdentity string `json:"source_identity"`
+	DriverSHA256   string `json:"driver_sha256"`
+}
+
+type Manifest struct {
+	FormatVersion int     `json:"format_version"`
+	Encoding      string  `json:"encoding_version"`
+	PlanHash      string  `json:"plan_hash"`
+	Epoch         Epoch   `json:"source_epoch"`
+	Tables        []Table `json:"tables"`
+}
+
+type Table struct {
+	ID     string  `json:"table_id"`
+	Rows   int64   `json:"rows"`
+	Chunks []Chunk `json:"chunks"`
+}
+
+// Nil endpoints represent -infinity and +infinity. The lower endpoint is
+// exclusive and the upper endpoint inclusive. Neither requires +/-1.
+type Chunk struct {
+	ID      string `json:"chunk_id"`
+	After   *int64 `json:"after,omitempty"`
+	Through *int64 `json:"through,omitempty"`
+	Rows    int64  `json:"rows"`
+	Digest  string `json:"digest"`
+}
+
+func chunkID(table string, ordinal int, chunk Chunk) (string, error) {
+	chunk.ID = ""
+	return artifact.Hash(struct {
+		Table   string `json:"table_id"`
+		Ordinal int    `json:"ordinal"`
+		Chunk
+	}{table, ordinal, chunk})
+}
+
+func (m Manifest) Hash() (string, error) {
+	m.Tables = slices.Clone(m.Tables)
+	slices.SortFunc(m.Tables, func(a, b Table) int { return strings.Compare(a.ID, b.ID) })
+	return artifact.Hash(m)
+}
+
+// Validate checks the table order, coverage and chunk identities against
+// the approved plan. The reader separately compares the live source epoch.
+func (m Manifest) Validate(p plan.Plan) error {
+	if !p.Executable || p.Chunking.Strategy != "integer_key_ranges" || p.Chunking.TargetRows < 1 ||
+		m.FormatVersion != FormatVersion || m.Encoding != Encoding || m.PlanHash != p.PlanHash ||
+		len(m.Tables) == 0 || len(m.Tables) != len(p.Objects) {
+		return artifact.ErrInvalid
+	}
+	for i, t := range m.Tables {
+		if t.ID != p.Objects[i].StableID || len(t.Chunks) == 0 || t.Rows < 0 {
+			return artifact.ErrInvalid
+		}
+		remaining := t.Rows
+		for n, c := range t.Chunks {
+			id, err := chunkID(t.ID, n, c)
+			digest, de := hex.DecodeString(c.Digest)
+			last := n == len(t.Chunks)-1
+			if err != nil || id != c.ID || de != nil || len(digest) != 32 || c.Rows < 0 || c.Rows > remaining ||
+				c.Rows > int64(p.Chunking.TargetRows) || (!last && c.Rows != int64(p.Chunking.TargetRows)) ||
+				(c.Rows == 0 && len(t.Chunks) != 1) || (c.After == nil) != (n == 0) || (c.Through == nil) != last {
+				return artifact.ErrInvalid
+			}
+			if n > 0 && (*t.Chunks[n-1].Through != *c.After || (c.Through != nil && *c.After >= *c.Through)) {
+				return artifact.ErrInvalid
+			}
+			remaining -= c.Rows
+		}
+		if remaining != 0 {
+			return artifact.ErrInvalid
+		}
+	}
+	return nil
+}
+
+// Header is authenticated as associated data. Nonces are generated and
+// prepended by the standard library. They do not change the approval hash.
+type Header struct {
+	FormatVersion   int       `json:"format_version"`
+	Status          string    `json:"status"`
+	ReadyForCutover bool      `json:"ready_for_cutover"`
+	CreatedAt       time.Time `json:"created_at"`
+	PlanHash        string    `json:"plan_hash"`
+	CaptureHash     string    `json:"capture_hash"`
+	Level           string    `json:"evidence_level"`
+	SourceIdentity  string    `json:"source_identity"`
+	EvidenceHash    string    `json:"evidence_hash"`
+}
+
+type envelope struct {
+	Header
+	Data []byte `json:"aes_256_gcm"`
+}
+
+func Key(name string) (cipher.AEAD, error) {
+	key, err := base64.StdEncoding.Strict().DecodeString(os.Getenv(name))
+	if err != nil || len(key) != 32 {
+		return nil, artifact.ErrInvalid
+	}
+	block, err := aes.NewCipher(key)
+	clear(key)
+	if err != nil {
+		return nil, artifact.ErrInvalid
+	}
+	return cipher.NewGCMWithRandomNonce(block)
+}
+
+func (m Manifest) Publish(path string, p plan.Plan, key cipher.AEAD) (Header, error) {
+	if err := m.Validate(p); err != nil {
+		return Header{}, err
+	}
+	sum, err := m.Hash()
+	if err != nil {
+		return Header{}, err
+	}
+	h := Header{FormatVersion: FormatVersion, Status: "captured", CreatedAt: time.Now().UTC(), PlanHash: p.PlanHash,
+		CaptureHash: sum, Level: m.Epoch.Evidence.Level, SourceIdentity: m.Epoch.SourceIdentity, EvidenceHash: m.Epoch.EvidenceHash}
+	aad, err := json.Marshal(h)
+	if err != nil {
+		return Header{}, err
+	}
+	plain, err := json.Marshal(m)
+	if err != nil || len(plain) > maxFile*3/4 {
+		return Header{}, ErrLimit
+	}
+	data, err := json.Marshal(envelope{h, key.Seal(nil, nil, plain, aad)})
+	if err != nil || len(data) >= maxFile {
+		return Header{}, ErrLimit
+	}
+	if err := artifact.WriteNew(path, append(data, '\n')); err != nil {
+		return Header{}, err
+	}
+	return h, nil
+}
+
+func Read(path string, p plan.Plan, expected string, key cipher.AEAD) (Manifest, error) {
+	var e envelope
+	data, err := artifact.ReadFile(path, maxFile)
+	if err != nil || artifact.Decode(data, &e) != nil || e.FormatVersion != FormatVersion || e.Status != "captured" ||
+		e.ReadyForCutover || e.PlanHash != p.PlanHash || expected == "" || e.CaptureHash != expected {
+		return Manifest{}, artifact.ErrInvalid
+	}
+	aad, err := json.Marshal(e.Header)
+	if err != nil {
+		return Manifest{}, artifact.ErrInvalid
+	}
+	plain, err := key.Open(nil, nil, e.Data, aad)
+	var m Manifest
+	if err != nil || artifact.Decode(plain, &m) != nil || m.Epoch.Evidence.Level != e.Level ||
+		m.Epoch.SourceIdentity != e.SourceIdentity || m.Epoch.EvidenceHash != e.EvidenceHash {
+		return Manifest{}, artifact.ErrInvalid
+	}
+	slices.SortFunc(m.Tables, func(a, b Table) int { return strings.Compare(a.ID, b.ID) })
+	if sum, err := m.Hash(); err != nil || sum != expected || m.Validate(p) != nil {
+		return Manifest{}, artifact.ErrInvalid
+	}
+	return m, nil
+}

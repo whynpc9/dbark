@@ -81,7 +81,7 @@ func Run(ctx context.Context, dsn, caFile string, n int) (*profile.Report, bool,
 		r.Profile.Environment.Settings["transport"] = "verified TLS gateway on loopback"
 		r.Record("tls_verify", profile.Supported, "TLS 1.2+ to the gateway only; backend link outside this check", "trusted chain and IP address verified before database login")
 	}
-	f := &fixture{db: db, endpoint: e, base: base, control: c}
+	f := &fixture{sessions: &sessions{db: db, endpoint: e, base: base, control: c}}
 	f.run(ctx, r, n)
 	if n := target.PeakRSS(); n > 0 {
 		r.Record("process_peak_rss", profile.Supported, "process high-water mark before publication, not a memory bound", "Linux getrusage RUSAGE_SELF")
