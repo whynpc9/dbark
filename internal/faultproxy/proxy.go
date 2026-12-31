@@ -1,0 +1,102 @@
+// Package faultproxy provides a one-connection TCP relay for live contract
+// tests. It never parses, buffers for later use, or logs database traffic.
+package faultproxy
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	idle = iota
+	armed
+	sent
+	dropped
+)
+
+type Proxy struct {
+	addr   string
+	state  atomic.Int32
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// Start listens only on loopback. After accepting the test client it closes
+// the listener, so a transparent reconnect cannot hide a failed operation.
+func Start(ctx context.Context, upstream string) (*Proxy, error) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	p := &Proxy{addr: listener.Addr().String(), cancel: cancel, done: make(chan struct{})}
+	go p.serve(ctx, listener, upstream)
+	return p, nil
+}
+
+func (p *Proxy) Address() string { return p.addr }
+
+// Arm must be called on a quiescent session after the preceding response
+// was consumed, immediately before the operation whose reply must be lost.
+func (p *Proxy) Arm() error {
+	if !p.state.CompareAndSwap(idle, armed) {
+		return errors.New("fault already armed")
+	}
+	return nil
+}
+
+// Dropped is true only after receiving nonempty server traffic following
+// the armed request. An upstream dial error or early EOF cannot satisfy it.
+func (p *Proxy) Dropped() bool { return p.state.Load() == dropped }
+
+func (p *Proxy) Close() {
+	p.cancel()
+	<-p.done
+}
+
+func (p *Proxy) serve(ctx context.Context, listener net.Listener, upstream string) {
+	defer close(p.done)
+	defer p.cancel()
+	stop := context.AfterFunc(ctx, func() { listener.Close() })
+	client, err := listener.Accept()
+	stop()
+	listener.Close()
+	if err != nil {
+		return
+	}
+	defer client.Close()
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	server, err := dialer.DialContext(ctx, "tcp", upstream)
+	if err != nil {
+		return
+	}
+	defer server.Close()
+	closePair := func() { client.Close(); server.Close() }
+	stop = context.AfterFunc(ctx, closePair)
+	defer stop()
+	requestDone := make(chan struct{})
+	go func() {
+		defer close(requestDone)
+		defer closePair()
+		_, _ = io.Copy(writer(func(b []byte) (int, error) {
+			p.state.CompareAndSwap(armed, sent)
+			return server.Write(b)
+		}), client)
+	}()
+	_, _ = io.Copy(writer(func(b []byte) (int, error) {
+		if len(b) > 0 && p.state.CompareAndSwap(sent, dropped) {
+			return 0, io.ErrClosedPipe
+		}
+		return client.Write(b)
+	}), server)
+	closePair()
+	<-requestDone
+}
+
+type writer func([]byte) (int, error)
+
+func (w writer) Write(b []byte) (int, error) { return w(b) }
