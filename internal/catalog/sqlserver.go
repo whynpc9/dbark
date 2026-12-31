@@ -27,7 +27,7 @@ func InspectSQLServer(ctx context.Context, db *sql.DB, schemas []string) (Invent
         COALESCE(HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION'),0),
         CASE WHEN EXISTS (SELECT 1 FROM sys.database_permissions p JOIN sys.user_token u
             ON u.principal_id=p.grantee_principal_id
-            WHERE p.state='D' AND p.class IN (1,3,6) AND p.permission_name='VIEW DEFINITION')
+            WHERE p.state='D' AND p.class IN (1,3,6,10) AND p.permission_name='VIEW DEFINITION')
             THEN 1 ELSE 0 END`).
 		Scan(&server, &s.Source.Database, &s.Source.ProductVersion, &major, &visible, &denied)
 	if err != nil {
@@ -165,8 +165,8 @@ func flags(list string) []string {
 }
 
 // Represent the primary key within its table, without the server-generated
-// constraint name. Inventory secondary indexes and user types separately
-// because sys.objects alone does not enumerate them.
+// constraint name. Use sys.types for declared table type names and skip
+// generated TT backing objects. XML collection 1 is built into SQL Server.
 const objectsSQL = `
 SELECT o.object_id,s.name,o.name,COALESCE(parent.name,N''),
     CASE o.type WHEN 'U' THEN 'table' WHEN 'V' THEN 'view' WHEN 'SO' THEN 'sequence'
@@ -196,15 +196,19 @@ FROM sys.objects o JOIN sys.schemas s ON s.schema_id=o.schema_id
 LEFT JOIN sys.tables t ON t.object_id=o.object_id
 LEFT JOIN sys.objects parent ON parent.object_id=o.parent_object_id
 CROSS APPLY (VALUES(QUOTENAME(s.name)+N'.'+QUOTENAME(o.name))) q(n)
-WHERE o.is_ms_shipped=0 AND o.type<>'PK'
+WHERE o.is_ms_shipped=0 AND o.type NOT IN ('PK','TT')
 UNION ALL
 SELECT 0,s.name,i.name,o.name,'index','',1,1
 FROM sys.indexes i JOIN sys.objects o ON o.object_id=i.object_id JOIN sys.schemas s ON s.schema_id=o.schema_id
-WHERE o.is_ms_shipped=0 AND i.index_id>0 AND i.is_primary_key=0 AND i.is_unique_constraint=0
+WHERE o.is_ms_shipped=0 AND o.type<>'TT' AND i.index_id>0 AND i.is_primary_key=0 AND i.is_unique_constraint=0
 UNION ALL
-SELECT 0,s.name,t.name,N'','user_type','',1,1
+SELECT 0,s.name,t.name,N'',CASE WHEN t.is_table_type=1 THEN 'table_type' ELSE 'user_type' END,'',1,1
 FROM sys.types t JOIN sys.schemas s ON s.schema_id=t.schema_id
-WHERE t.is_user_defined=1 AND t.is_table_type=0`
+WHERE t.is_user_defined=1
+UNION ALL
+SELECT 0,s.name,x.name,N'','xml_schema_collection','',1,1
+FROM sys.xml_schema_collections x JOIN sys.schemas s ON s.schema_id=x.schema_id
+WHERE x.xml_collection_id<>1`
 
 const columnsSQL = `
 SELECT o.object_id,c.column_id,c.name,COALESCE(t.name,N'<unknown>'),

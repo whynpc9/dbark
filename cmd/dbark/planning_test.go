@@ -48,7 +48,13 @@ INSERT dbo.[order"line]]s] VALUES(N'ROW_NEVER_LOG', 987654321098765432, 'A', 123
 GO
 CREATE SCHEMA other
 GO
-CREATE TABLE other.outside_scope (id uniqueidentifier PRIMARY KEY)`)
+GRANT SELECT ON SCHEMA::other TO reader7
+CREATE TABLE other.outside_scope (id uniqueidentifier PRIMARY KEY)
+GO
+CREATE TYPE other.tvp AS TABLE (k int)
+GO
+CREATE XML SCHEMA COLLECTION other.xs AS
+N'<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="NEVER_COPY_XSD" type="xs:int"/></xs:schema>'`)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "migration.yaml")
 	dsn := strings.Replace(db.DSN("reader7", db.Password), "database=master", "database=dbark_test", 1)
@@ -67,7 +73,7 @@ target: {kind: dm8, dsn_env: DEST7, namespace: DBARK_PROBE, profile_file: '` + p
 	}
 	safe := func(data string) {
 		t.Helper()
-		for _, secret := range []string{"sqlserver://", db.Password, "ROW_NEVER_LOG", "987654321098765432", "NEVER_COPY_DEFAULT", "NEVER_COPY_VIEW", "DEST7", "SRC7"} {
+		for _, secret := range []string{"sqlserver://", db.Password, "ROW_NEVER_LOG", "987654321098765432", "NEVER_COPY_DEFAULT", "NEVER_COPY_VIEW", "NEVER_COPY_XSD", "DEST7", "SRC7"} {
 			if strings.Contains(data, secret) {
 				t.Fatal("secret or business value in CLI output")
 			}
@@ -209,7 +215,42 @@ target: {kind: dm8, dsn_env: DEST7, namespace: DBARK_PROBE, profile_file: '` + p
 	config("other", gateway)
 	run(7, "plan", "--config", path, "--inventory", filepath.Join(dir, "inv"), "--out", filepath.Join(dir, "wrong-scope"))
 
+	config("", gateway)
+	if all := inspect("all-schemas", 0); len(all.Objects) != 5 {
+		t.Fatalf("expected three user tables, one table type and one XML collection, got %d objects", len(all.Objects))
+	}
 	config("dbo", gateway)
+	// Each schema object must block an otherwise executable plan on its own.
+	for _, tc := range []struct{ name, kind, create, drop string }{
+		{"tvp", "table_type", "CREATE TYPE dbo.tvp AS TABLE (k int NOT NULL PRIMARY KEY)", "DROP TYPE dbo.tvp"},
+		{"xs", "xml_schema_collection", `CREATE XML SCHEMA COLLECTION dbo.xs AS
+N'<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="NEVER_COPY_XSD" type="xs:string"/></xs:schema>'`, "DROP XML SCHEMA COLLECTION dbo.xs"},
+	} {
+		db.SQL(t, "USE dbark_test\nGO\n"+tc.create)
+		snapshot := inspect(tc.name, 0)
+		if tc.kind == "xml_schema_collection" {
+			db.SQL(t, "USE dbark_test\nDENY VIEW DEFINITION ON XML SCHEMA COLLECTION::dbo.xs TO reader7")
+			denied := inspect("hidden-xml", 3)
+			if !slices.Contains(denied.Gaps, catalog.Gap{Scope: "dbark_test", Reason: "definition_denied"}) {
+				t.Fatal("missing XML collection definition denial")
+			}
+		}
+		db.SQL(t, "USE dbark_test\nGO\n"+tc.drop)
+		if len(snapshot.Objects) != len(inv.Objects)+1 {
+			t.Errorf("expected one additional %s in inventory, got %d total objects", tc.kind, len(snapshot.Objects))
+			continue
+		}
+		report, script := makePlan(tc.name+"-plan", tc.name, 3)
+		found := false
+		for _, o := range report.Objects {
+			if o.Kind == tc.kind && o.QualifiedName == "[dbo].["+tc.name+"]" && o.Decision == plan.Blocked && slices.Contains(o.Reasons, "unsupported_object") {
+				found = true
+			}
+		}
+		if !found || script != ddl || report.PlanHash == p.PlanHash {
+			t.Errorf("expected a blocking decision without extra DDL for %s", tc.kind)
+		}
+	}
 	db.SQL(t, `USE dbark_test
 CREATE TABLE dbo.no_key (id int)
 CREATE TABLE dbo.bad_type (id int PRIMARY KEY, bad_1 xml, bad_2 nvarchar(max))
