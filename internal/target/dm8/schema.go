@@ -8,9 +8,11 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+
+	"github.com/whynpc9/dbark/internal/load"
 )
 
-var errGuard = errors.New("exclusive session lock not confirmed")
+var errGuard = load.ErrGuard
 
 func lock(ctx context.Context, c *sql.Conn, id, expect int) error {
 	var result int
@@ -36,7 +38,7 @@ func unlock(ctx context.Context, c *sql.Conn, id int) error {
 
 // Both database-scoped lock numbers derive from the actual schema ID, never
 // a client-supplied run ID. Keep the control session pinned through cleanup.
-func (f *fixture) guard(ctx context.Context) error {
+func (f *sessions) guard(ctx context.Context) error {
 	peer, _, err := f.pin(ctx, f.db)
 	if err != nil {
 		return err
@@ -71,7 +73,12 @@ func (f *fixture) guard(ctx context.Context) error {
 	return f.checkGuard(ctx)
 }
 
-func (f *fixture) checkGuard(ctx context.Context) error {
+func (f *sessions) checkGuard(ctx context.Context) error {
+	f.guardMu.Lock()
+	defer f.guardMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if f.lostGuard.Load() {
 		return errGuard
 	}
@@ -88,7 +95,7 @@ func (f *fixture) checkGuard(ctx context.Context) error {
 	return nil
 }
 
-func (f *fixture) empty(ctx context.Context) error {
+func (f *sessions) empty(ctx context.Context) error {
 	var count int
 	err := f.control.QueryRowContext(ctx, "SELECT COUNT(*) FROM USER_OBJECTS").Scan(&count)
 	if err != nil {

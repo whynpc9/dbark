@@ -1,6 +1,6 @@
 # dbark
 
-dbark 是用 Go 编写的离线全量迁移 CLI。当前进入 P1，可只读检查 SQL Server 目录，并为 DM8 生成普通表审批计划。独立的 `adapter-probe` 可测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
+dbark 是用 Go 编写的离线全量迁移 CLI。当前可以检查 SQL Server 目录，为 DM8 普通表生成计划，在业务停写后封存源数据版本，并向空目标装载数据。此流程仍在验证中，尚未达到生产切换条件。独立的 `adapter-probe` 可测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
 
 ## 构建与运行
 
@@ -13,7 +13,7 @@ bin/dbark check-config --config examples/migration.yaml
 ```
 
 也可直接运行 `CGO_ENABLED=0 go build -trimpath -mod=readonly -o dbark ./cmd/dbark`。
-`version --verbose` 列出当前二进制的版本、构建平台、Go 版本、可用的 VCS 信息、已编译适配器和协议版本。当前迁移 CLI 提供 SQL Server 目录读取和离线 DM8 规划，尚未提供装载和切换。
+`version --verbose` 列出当前二进制的版本、构建平台、Go 版本、可用的 VCS 信息、已编译适配器和协议版本。默认构建提供检查、规划和封存。DM8 装载需要 `dm8` 构建标签。
 
 机器结果是 stdout 上的单个 JSON 文档。`version` 和 `check-config` 可用 `--out FILE` 改写至新文件。进度和错误只写 stderr。阶段成功与是否允许切换分别见 `status` 和 `ready_for_cutover`。
 
@@ -30,6 +30,26 @@ bin/dbark plan --config migration.yaml --inventory work/inventory.json --out wor
 - `inspect` 使用 SQL Server 2022 系统目录。需要数据库级 `VIEW DEFINITION` 和范围内的 `SELECT`。省略 `source.schemas` 时检查所有用户 schema，指定时按目录原名匹配。缺少权限时保留清单及缺口，返回 3。
 - `plan` 离线读取清单和目标能力证据，不连接源库或目标库。它在新目录生成 `plan.json` 和 `ddl.sql`。审批时请单独保存 `plan_hash`，检查每个对象的裁决、目标映射和数据前提。工件和目录均拒绝覆盖，stdout 输出阶段摘要。
 - 当前自动规划仅覆盖单 schema、单列整数主键、基础整数、有限长字符串和 decimal／numeric 普通表。缺少关键实测证据或存在范围外对象时，报告保留原因并返回 3。工件格式、摘要或配置范围不符时返回 7。详见[规划规则、黄金向量与实测边界](evidence/planning/README.md)。
+
+## SQL Server → DM8 封存与装载
+
+仅在授权的隔离环境中预演。先核对[目标权限、冻结证据格式和实测范围](evidence/transfer/README.md)，确认源端已经停写、在途事务已排空、结构已冻结。保持冻结和审计直到独立校验结束。准备专用空 schema 和同名 DM8 账号，使用已验证的本机 `dm+tls` 网关。可通过 `target.ca_file` 指定私有 CA。
+
+通过 `security.encryption_key_env` 指定的环境变量提供 32 字节随机密钥的标准 Base64 编码，默认为 `MIGRATE_ARTIFACT_KEY`。请在受控环境生成并安全保管，封存与装载需要同一把密钥。下例的 `PLAN_SHA256` 和 `CAPTURE_SHA256` 分别使用审批方独立保存的摘要。
+
+```sh
+make build TAGS=dm8
+bin/dbark capture --config migration.yaml --plan work/plan/plan.json \
+  --expected-plan-hash "$PLAN_SHA256" --freeze-evidence freeze.json --out work/capture.json
+
+# 审阅本次封存证据并保存 capture_hash 后再执行
+bin/dbark apply --config migration.yaml --plan work/plan/plan.json \
+  --expected-plan-hash "$PLAN_SHA256" --capture work/capture.json \
+  --expected-capture-hash "$CAPTURE_SHA256" --freeze-evidence freeze.json \
+  --run-dir work/run --yes
+```
+
+`apply` 会创建控制表和业务表并按块提交。目标命名空间必须由本次运行独占。已有对象时停止，`--yes` 仅确认执行。输出目录必须是新路径。成功时 `work/run/run.json` 记录 `DATA_LOADED`，`ready_for_cutover` 仍为 `false`。独立全量校验和断点恢复尚未提供。失败时保留目标与工件供核对，不要清空对象或以新 run 接管。
 
 ## 源端能力探测
 
@@ -126,6 +146,7 @@ make integration  # 同时运行真实源库与目录定义回读测试
 make cross        # Linux、Windows、macOS 各 amd64 和 arm64
 make test TAGS=dm8     # 包含 DM8 驱动和档案门禁测试
 make integration-dm8   # 单独运行真实 DM8 测试，要求已有获授权的本地镜像
+make integration-transfer    # SQL Server → DM8 封存、装载、回滚与原生回读
 make cross TAGS=dm8    # 六个平台的 DM8 探测构建与导入检查
 make integration-kingbasees  # 还需 GOKB_ZIP 和 DBARK_TEST_KINGBASE_SERVER
 make integration-oceanbase   # 要求已有锁定版本的 OceanBase CE 镜像

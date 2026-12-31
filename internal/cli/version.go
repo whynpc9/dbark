@@ -25,6 +25,9 @@ func versionInfo(verbose bool) versionResult {
 	v := versionResult{
 		Result: Result{Status: "version"}, Version: "dev", Adapters: []string{"sqlserver"},
 	}
+	if openDestination != nil {
+		v.Adapters = append(v.Adapters, "dm8")
+	}
 	b := &build{GoVersion: runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		if info.Main.Version != "" && info.Main.Version != "(devel)" {
@@ -41,7 +44,7 @@ func versionInfo(verbose bool) versionResult {
 	}
 	if verbose {
 		v.Build = b
-		v.Protocols = map[string]int{"cli": 1, "config": 1, "inventory": 1, "plan": 1}
+		v.Protocols = map[string]int{"cli": 1, "config": 1, "inventory": 1, "plan": 1, "capture": 1, "run": 1}
 	}
 	return v
 }

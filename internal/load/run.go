@@ -1,0 +1,145 @@
+// Package load schedules sealed ranges. Only the destination adapter has
+// access to the transaction that owns both the data and its final receipt.
+package load
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+
+	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/capture"
+	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/target"
+)
+
+const FormatVersion = 1
+
+var (
+	ErrConflict = errors.New("target namespace unavailable or already in use")
+	ErrUnknown  = errors.New("target outcome requires reconciliation")
+	ErrGuard    = errors.New("controller lock lost")
+)
+
+type DestinationID struct {
+	Namespace      string `json:"namespace"`
+	NamespaceKey   string `json:"namespace_key"`
+	TargetIdentity string `json:"target_identity"`
+}
+
+type Identity struct {
+	RunID          string `json:"run_id"`
+	PlanHash       string `json:"plan_hash"`
+	CaptureHash    string `json:"capture_hash"`
+	ProfileID      string `json:"profile_id"`
+	SourceIdentity string `json:"source_identity"`
+	EpochHash      string `json:"epoch_hash"`
+	Encoding       string `json:"encoding_version"`
+	Rules          string `json:"mapping_version"`
+	Strategy       string `json:"write_strategy"`
+	DestinationID
+}
+
+type Generation struct {
+	TableID    string `json:"table_id"`
+	Number     int    `json:"generation"`
+	PhysicalID int64  `json:"physical_identity"`
+}
+
+type Run struct {
+	FormatVersion   int    `json:"format_version"`
+	Status          string `json:"status"`
+	ReadyForCutover bool   `json:"ready_for_cutover"`
+	Identity
+	IdentityHash    string       `json:"identity_hash"`
+	AttemptID       string       `json:"attempt_id"`
+	Workers         int          `json:"workers"`
+	BatchRows       int          `json:"batch_rows"`
+	BatchBytes      int64        `json:"batch_bytes"`
+	Tables          []Generation `json:"tables"`
+	CompletedChunks int          `json:"completed_chunks"`
+	LoadedRows      int64        `json:"loaded_rows"`
+}
+
+// Work binds a unique claim to its immutable input and the physical table.
+type Work struct {
+	Entry      plan.Entry
+	Generation Generation
+	Chunk      capture.Chunk
+	Key        target.Key
+}
+
+func (id Identity) Work(t plan.Entry, g Generation, c capture.Chunk) (Work, error) {
+	descriptor, err := artifact.Hash(struct {
+		Identity
+		Generation
+		ChunkID string `json:"chunk_id"`
+		Rows    int64  `json:"rows"`
+		Digest  string `json:"digest"`
+	}{id, g, c.ID, c.Rows, c.Digest})
+	if err != nil {
+		return Work{}, err
+	}
+	return Work{t, g, c, target.Key{ID: c.ID, Descriptor: descriptor}}, nil
+}
+
+type Destination interface {
+	ID() DestinationID
+	MaxWorkers() int
+	Check(context.Context) error
+	Bootstrap(context.Context, Identity) error
+	Create(context.Context, plan.Entry, string) (int64, error)
+	Store(Work) target.Store[capture.Row]
+	CompleteTable(context.Context, Generation, capture.Table) error
+	Loaded(context.Context, int, int, int64) error
+	Close() error
+}
+
+func (r *Run) save(dir, status string) error {
+	r.Status = status
+	doc, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return artifact.ErrInvalid
+	}
+	temp := filepath.Join(dir, ".run-"+rand.Text())
+	if err := artifact.WriteNew(temp, append(doc, '\n')); err != nil {
+		return artifact.ErrInvalid
+	}
+	if err := os.Rename(temp, filepath.Join(dir, "run.json")); err != nil {
+		_ = os.Remove(temp)
+		return artifact.ErrInvalid
+	}
+	return nil
+}
+
+func start(dir string, source *capture.Reader, m capture.Manifest, dest Destination) (Run, error) {
+	sum, err := m.Hash()
+	if err != nil {
+		return Run{}, err
+	}
+	ep, err := artifact.Hash(m.Epoch)
+	if err != nil {
+		return Run{}, err
+	}
+	p := source.Plan
+	r := Run{FormatVersion: FormatVersion, Identity: Identity{
+		RunID: rand.Text(), PlanHash: p.PlanHash, CaptureHash: sum, ProfileID: p.Target.ProfileID,
+		SourceIdentity: m.Epoch.SourceIdentity, EpochHash: ep, Encoding: m.Encoding,
+		Rules: p.Rules, Strategy: "prepared_row", DestinationID: dest.ID(),
+	}, AttemptID: rand.Text(), Workers: source.Limits.Workers, BatchRows: source.Limits.BatchRows,
+		BatchBytes: source.Limits.BatchBytes, Tables: []Generation{}}
+	if r.Namespace != p.Target.Namespace || r.NamespaceKey == "" || r.TargetIdentity == "" {
+		return Run{}, artifact.ErrInvalid
+	}
+	r.IdentityHash, err = artifact.Hash(r.Identity)
+	if err != nil || os.Mkdir(dir, 0700) != nil {
+		return Run{}, artifact.ErrInvalid
+	}
+	if err := r.save(dir, "PREPARING"); err != nil {
+		return Run{}, err
+	}
+	return r, nil
+}

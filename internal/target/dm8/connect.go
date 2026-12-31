@@ -1,7 +1,6 @@
 //go:build dm8
 
-// Package dm8 runs destructive contract probes only in a dedicated, empty
-// DM8 test schema. It is excluded from the default build.
+// Package dm8 provides the tagged DM8 adapter for migration and probes.
 package dm8
 
 import (
@@ -14,12 +13,15 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"gitee.com/chunanyong/dm"
 	"github.com/whynpc9/dbark/internal/dbtls"
 	"github.com/whynpc9/dbark/internal/profile"
 )
+
+var Driver = profile.DM8Driver
 
 var (
 	testUser   = regexp.MustCompile(`^DBARK_PROBE(_[A-Z0-9]{1,16})?$`)
@@ -33,9 +35,19 @@ type endpoint struct {
 }
 
 func parse(dsn, caFile string) (endpoint, error) {
+	e, err := parseEndpoint(dsn, caFile)
+	if err != nil {
+		return endpoint{}, err
+	}
+	if !testUser.MatchString(e.user) {
+		return endpoint{}, errDSN
+	}
+	return e, nil
+}
+
+func parseEndpoint(dsn, caFile string) (endpoint, error) {
 	u, err := url.Parse(dsn)
-	if err != nil || (u.Scheme != "dm" && u.Scheme != "dm+tls") || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
-		!testUser.MatchString(u.User.Username()) {
+	if err != nil || (u.Scheme != "dm" && u.Scheme != "dm+tls") || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.User.Username() == "" {
 		return endpoint{}, errDSN
 	}
 	host, err := netip.ParseAddrPort(u.Host)
@@ -76,6 +88,8 @@ type session struct {
 }
 
 type settings struct {
+	database                                                        string
+	magic, permanent                                                int64
 	version, mode, zone                                             string
 	schema, compat, unicode, caseSensitive, page, ddlCommit, nowait int
 }
@@ -87,9 +101,10 @@ func inspect(ctx context.Context, c *sql.Conn, user string) (session, error) {
 		SYS_CONTEXT('USERENV','CURRENT_SCHEMAID'), BUILD_VERSION, STATUS$, MODE$, SESSIONTIMEZONE,
 		SF_GET_UNICODE_FLAG(), SF_GET_CASE_SENSITIVE_FLAG(), PAGE(), SF_GET_PARA_VALUE(2,'COMPATIBLE_MODE'),
 		SF_GET_PARA_VALUE(2,'DDL_AUTO_COMMIT'), SF_GET_PARA_VALUE(2,'NOWAIT_WHEN_UNIQUE_CONFLICT'),
-		S.AUTO_CMT, S.RDONLY FROM V$INSTANCE,V$SESSIONS S WHERE S.SESS_ID=SESSID() AND DSC_ROLE IS NULL`).
+		S.AUTO_CMT, S.RDONLY, SYS_CONTEXT('USERENV','DB_NAME'), DB_MAGIC, PERMANENT_MAGIC
+        FROM V$INSTANCE,V$SESSIONS S WHERE S.SESS_ID=SESSID() AND DSC_ROLE IS NULL`).
 		Scan(&s.id, &login, &schema, &s.schema, &s.version, &status, &s.mode, &s.zone, &s.unicode,
-			&s.caseSensitive, &s.page, &s.compat, &s.ddlCommit, &s.nowait, &auto, &readOnly)
+			&s.caseSensitive, &s.page, &s.compat, &s.ddlCommit, &s.nowait, &auto, &readOnly, &s.database, &s.magic, &s.permanent)
 	if err != nil {
 		return s, err
 	}
@@ -109,17 +124,22 @@ func inspect(ctx context.Context, c *sql.Conn, user string) (session, error) {
 	return s, err
 }
 
+type sessions struct {
+	guardMu   sync.Mutex
+	db        *sql.DB
+	endpoint  endpoint
+	base      session
+	control   *sql.Conn
+	guarded   bool
+	lostGuard atomic.Bool
+}
+
 type fixture struct {
-	db                          *sql.DB
-	endpoint                    endpoint
-	base                        session
-	control                     *sql.Conn
-	guarded                     bool
-	lostGuard                   atomic.Bool
+	*sessions
 	ledger, data, locks, values string
 }
 
-func (f *fixture) pin(ctx context.Context, db *sql.DB) (*sql.Conn, int64, error) {
+func (f *sessions) pin(ctx context.Context, db *sql.DB) (*sql.Conn, int64, error) {
 	if f.guarded {
 		if err := f.checkGuard(ctx); err != nil {
 			return nil, 0, err

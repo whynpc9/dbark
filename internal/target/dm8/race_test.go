@@ -42,7 +42,7 @@ func TestLiveDriverUnderRaceDetector(t *testing.T) {
 	if err != nil {
 		t.Fatal("test session rejected")
 	}
-	f := fixture{db: pool, endpoint: e, base: s, control: c}
+	f := sessions{db: pool, endpoint: e, base: s, control: c}
 	if f.guard(ctx) != nil || unlock(ctx, c, 2*s.schema) != nil {
 		t.Fatal("guard setup failed")
 	}

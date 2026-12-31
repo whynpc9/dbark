@@ -8,7 +8,6 @@ import (
 
 	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/profile"
-	"github.com/whynpc9/dbark/internal/target/dm8"
 )
 
 // This route uses prepared inserts and reconciles DDL through the catalog.
@@ -24,7 +23,7 @@ func dm8Target(namespace string, r profile.Report) Target {
 			"max_verified_value_bytes", "max_verified_row_bytes", "golden_write", "null", "empty_string", "unicode", "exact_decimal",
 		},
 	}
-	if e.Adapter != "dm8" || e.Role != "target" || e.Driver != dm8.Driver || e.CGO != "0" ||
+	if e.Adapter != "dm8" || e.Role != "target" || e.Driver != profile.DM8Driver || e.CGO != "0" ||
 		e.OS == "" || e.Arch == "" || e.Toolchain == "" || e.ProductVersion == "" || e.ProductVersion == "unverified" ||
 		e.Mode != "NORMAL, COMPATIBLE_MODE=0" || e.Settings["encoding"] != "UTF-8" ||
 		e.Settings["case_sensitive"] != "1" || e.Settings["page_bytes"] != "16384" {

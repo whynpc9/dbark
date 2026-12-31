@@ -176,6 +176,18 @@ func (c Contract) Hash() (string, error) {
 	return artifact.Hash(c)
 }
 
+// CreateTable renders exactly one statement, even for names containing semicolons.
+func (c Contract) CreateTable(o Entry) (string, error) {
+	if o.TargetName != quote(c.Target.Namespace)+"."+quote(o.Name) || (o.Decision != Auto && o.Decision != Unverified) {
+		return "", artifact.ErrInvalid
+	}
+	sql, reasons := tableDDL(c.Target.Namespace, o.Object)
+	if len(reasons) > 0 {
+		return "", artifact.ErrInvalid
+	}
+	return sql, nil
+}
+
 // DDL is derived only from typed catalog fields. Blocked objects never
 // generate partial CREATE statements. Unverified DDL is for review only.
 func (c Contract) DDL() ([]byte, error) {
@@ -185,12 +197,9 @@ func (c Contract) DDL() ([]byte, error) {
 		case Blocked, OverrideRequired:
 			continue
 		case Auto, Unverified:
-			if o.TargetName != quote(c.Target.Namespace)+"."+quote(o.Name) {
-				return nil, artifact.ErrInvalid
-			}
-			sql, reasons := tableDDL(c.Target.Namespace, o.Object)
-			if len(reasons) > 0 {
-				return nil, artifact.ErrInvalid
+			sql, err := c.CreateTable(o)
+			if err != nil {
+				return nil, err
 			}
 			ddl.WriteString(sql)
 		default:
