@@ -3,12 +3,9 @@ package source
 
 import (
 	"crypto/tls"
-	"crypto/x509"
 	"database/sql"
 	"errors"
-	"io"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -18,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	mssql "github.com/microsoft/go-mssqldb"
 	"github.com/microsoft/go-mssqldb/msdsn"
+	"github.com/whynpc9/dbark/internal/dbtls"
 )
 
 var errDSN = errors.New("expected a single-host source URL with password authentication and verified TLS")
@@ -62,19 +60,9 @@ func Open(kind, dsn, caFile string) (*sql.DB, error) {
 			return nil, errDSN
 		}
 	}
-	tc := &tls.Config{ServerName: u.Hostname(), MinVersion: tls.VersionTLS12}
-	if caFile != "" {
-		f, err := os.Open(caFile)
-		if err != nil {
-			return nil, errors.New("cannot open trust root")
-		}
-		defer f.Close()
-		const maxTrustBundle = 1 << 20
-		root, err := io.ReadAll(io.LimitReader(f, maxTrustBundle+1))
-		tc.RootCAs = x509.NewCertPool()
-		if err != nil || len(root) > maxTrustBundle || !tc.RootCAs.AppendCertsFromPEM(root) {
-			return nil, errors.New("cannot load trust root")
-		}
+	tc, err := dbtls.Client(u.Hostname(), caFile)
+	if err != nil {
+		return nil, err
 	}
 
 	switch kind {

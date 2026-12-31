@@ -25,6 +25,7 @@
 | `provenance` | `tested` 是实测结论，`documented` 记录范围或缺口。关键能力必须同时具备 `tested` 和 `supported` |
 | `limitation` | 结论适用条件、数据类型或测试边界 |
 | `verified_bytes` | 仅成功的大小测试携带此值，单位为有效载荷字节 |
+| `verified_count` | 仅成功的数量测试携带此值，例如目标端的已测参数数量 |
 
 `environment.driver.zip_sha256` 取自固定版本 Go 模块 ZIP 文件本身，`go_sum` 是 Go 的模块内容校验和。[归档测试](../../internal/source/driver_test.go)核对两者，探测程序再核对编入的模块、版本与校验和，拒绝本地替换。环境指纹描述组合和会话配置，不承担数据库实例身份认证。
 
@@ -32,11 +33,11 @@
 
 ## 复现
 
-使用锁定依赖、Docker 和 Linux amd64 测试机，遵循[测试许可和环境要求](../../README.md#开发与测试)。以下命令在新的目录下生成证据，不改写已审阅的文件。
+使用锁定依赖、Docker 和 Linux amd64 测试机，遵循[测试许可和环境要求](../../README.md#开发与测试)。以下命令从 #50 合并时的源码在新目录下生成证据，不改写已审阅的文件。验证当前源码时可将版本换成 `HEAD`。
 
 ```sh
 out=$(mktemp -d)
-git archive HEAD | tar -x -C "$out"
+git archive 38062b1 | tar -x -C "$out"
 cd "$out"
 mkdir results
 make cross

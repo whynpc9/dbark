@@ -1,0 +1,119 @@
+//go:build dm8
+
+package main_test
+
+import (
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/whynpc9/dbark/internal/profile"
+	"github.com/whynpc9/dbark/internal/target/dm8"
+	"github.com/whynpc9/dbark/internal/testkit"
+)
+
+func TestDM8Fixture(t *testing.T) {
+	db := testkit.StartDM8(t)
+	bin := testkit.BuildTagged(t, "adapter-probe", "dm8")
+	root := os.Getenv("DBARK_DM8_EVIDENCE")
+	if root == "" {
+		root = t.TempDir()
+	}
+	run := func(dir, dsn string, extra ...string) (testkit.Output, profile.Profile, profile.Evidence) {
+		t.Helper()
+		args := []string{"--target", "dm8", "--disposable-loopback", "--dsn-env", "DM8_TEST_URL", "--out", dir}
+		work := t.TempDir()
+		got := bin.RunIn(t, work, []string{"DM8_TEST_URL=" + dsn, "HOME=" + work, "TMPDIR=" + work}, append(args, extra...)...)
+		if files, err := os.ReadDir(work); err != nil || len(files) != 0 {
+			t.Fatal("unexpected driver log or residual temporary file")
+		}
+		u, _ := url.Parse(dsn)
+		secret, _ := u.User.Password()
+		p, e := readReport(t, dir, got, db.Database, secret, u.Host, "DBARK_PROBE", "dm://", "dm+tls://", "dbark_probe", "0011223344")
+		return got, p, e
+	}
+	got, p, e := run(filepath.Join(root, "direct"), db.URL())
+	if got.Code != 3 || !strings.Contains(got.Stdout, "target_contract_blocked") || p.Capabilities["tls_verify"].State != profile.Unverified {
+		t.Fatalf("unverified direct transport must block the profile, exit=%d", got.Code)
+	}
+	for _, k := range []string{"cleanup", "claim_wait_commit", "claim_wait_rollback", "commit_reconciliation", "bulk_commit_reconciliation", "reliable_chunk_recovery"} {
+		if p.Capabilities[k].State != profile.Supported {
+			t.Errorf("direct %s: %s", k, e.Observations[k])
+		}
+	}
+	directFingerprint := p.EnvironmentFingerprint
+	gateway, ca := db.Gateway(t)
+	untrusted, rejected, rejection := run(filepath.Join(t.TempDir(), "untrusted"), gateway)
+	if untrusted.Code != 3 || rejection.Observations["tls_verify"] != "certificate verification failed before login" ||
+		rejected.Capabilities["authentication"].State != profile.Unverified || rejection.Observations["disposable_schema"] != "not reached" {
+		t.Fatal("untrusted gateway must fail before login or DDL")
+	}
+	got, p, e = run(filepath.Join(root, "gateway"), gateway, "--ca-file", ca)
+	if got.Code != 0 || !strings.Contains(got.Stdout, "target_contract_passed") || p.Capabilities["tls_verify"].State != profile.Supported ||
+		p.Capabilities["native_tls_verify"].State != profile.Unverified || p.EnvironmentFingerprint == directFingerprint {
+		for name, c := range p.Capabilities {
+			if c.State != profile.Supported {
+				t.Log(name, c.State, e.Observations[name])
+			}
+		}
+		t.Fatalf("unexpected TLS gateway result, exit=%d", got.Code)
+	}
+	if p.Environment.Adapter != "dm8" || p.Environment.Role != "target" || p.Environment.Driver != dm8.Driver ||
+		p.Environment.ProductVersion == "unverified" || p.Environment.CGO != "0" || p.Environment.Settings["encoding"] != "UTF-8" || p.Environment.Settings["write_strategy"] != "parameter_array" {
+		t.Fatal("missing target identity")
+	}
+	for _, k := range []string{"authentication", "strong_read_route", "driver_reconnect", "session_reconnect", "cancel_semantics", "query_timeout",
+		"namespace_guard", "controller_mutex", "disposable_schema", "cleanup", "ddl_reconciliation", "physical_identity",
+		"auto_commit", "max_rows_unlimited", "batch_stop_on_error", "transactional_insert_with_ledger", "transactional_bulk_with_ledger",
+		"claim_wait_commit", "claim_wait_rollback", "commit_reconciliation", "bulk_commit_reconciliation", "deadlock_rollback",
+		"reliable_chunk_recovery", "write_strategy", "golden_write", "bulk_golden_write", "exact_decimal", "unicode", "empty_string", "empty_binary",
+		"binary", "null", "uuid", "local_timestamp", "datetime_offset", "lob_read_mode", "lob_write_mode", "max_bind_parameters", "max_statement_bytes",
+		"max_verified_row_bytes", "max_verified_value_bytes", "cgo_disabled"} {
+		if c := p.Capabilities[k]; c.State != profile.Supported || c.Provenance != "tested" {
+			t.Errorf("%s: %s (%s)", k, c.State, e.Observations[k])
+		}
+	}
+	if p.Capabilities["transactional_ddl"].State != profile.Unsupported ||
+		p.Capabilities["redistribution_license"].State != profile.Unverified || p.Capabilities["lob_streaming"].State != profile.Unverified ||
+		p.Capabilities["max_verified_value_bytes"].VerifiedBytes != 8<<20 || p.Capabilities["max_verified_row_bytes"].VerifiedBytes != 16<<20 ||
+		p.Capabilities["max_statement_bytes"].VerifiedBytes != 64<<10 || p.Capabilities["max_bind_parameters"].VerifiedCount != 1024 {
+		t.Fatal("incorrect DDL, resource or license claim")
+	}
+	// Only the native client seeds this table. A refused probe must not
+	// modify existing objects or attempt to clean the test user's schema.
+	db.Admin(t, "CREATE TABLE DBARK_PROBE.DO_NOT_TOUCH (ID INT PRIMARY KEY);\nINSERT INTO DBARK_PROBE.DO_NOT_TOUCH VALUES (42);\nCOMMIT;")
+	out, blocked, _ := run(filepath.Join(t.TempDir(), "nonempty"), db.URL())
+	if out.Code != 3 || blocked.Capabilities["disposable_schema"].State != profile.Unverified ||
+		blocked.Capabilities["golden_write"].State != profile.Unverified || blocked.Capabilities["cleanup"].State != profile.Unverified {
+		t.Fatal("expected refusal of occupied schema before DDL")
+	}
+	db.Admin(t, "SELECT 1 / CASE WHEN COUNT(*)=1 THEN 1 ELSE 0 END FROM DBARK_PROBE.DO_NOT_TOUCH WHERE ID=42;")
+}
+
+func TestUnsafeDM8Usage(t *testing.T) {
+	bin := testkit.BuildTagged(t, "adapter-probe", "dm8")
+	const base = "dm://DBARK_PROBE:NEVER_PRINT@127.0.0.1:5236"
+	for _, tc := range []struct {
+		dsn   string
+		flags []string
+	}{
+		{base, nil},
+		{base, []string{"--disposable-loopback", "--source", "postgresql"}},
+		{base + "?maxRows=1", []string{"--disposable-loopback"}},
+		{base + "?logLevel=debug", []string{"--disposable-loopback"}},
+		{strings.Replace(base, "DBARK_PROBE", "SYSDBA", 1), []string{"--disposable-loopback"}},
+		{strings.Replace(base, "127.0.0.1", "remote.invalid", 1), []string{"--disposable-loopback"}},
+	} {
+		out := filepath.Join(t.TempDir(), "profile")
+		args := []string{"--target", "dm8", "--dsn-env", "DM8_TEST_URL", "--out", out}
+		r := bin.RunEnv(t, []string{"DM8_TEST_URL=" + tc.dsn}, append(args, tc.flags...)...)
+		if r.Code != 2 || r.Stdout != "" || strings.Contains(r.Stderr, "NEVER_PRINT") {
+			t.Fatal("unsafe URL or missing consent accepted")
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Fatal("created profile on invalid usage")
+		}
+	}
+}

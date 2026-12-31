@@ -111,7 +111,7 @@ func TestSourceFixtures(t *testing.T) {
 	}
 }
 
-func readReport(t *testing.T, dir string, result testkit.Output, db testkit.Database, password string) (profile.Profile, profile.Evidence) {
+func readReport(t *testing.T, dir string, result testkit.Output, db testkit.Database, password string, extra ...string) (profile.Profile, profile.Evidence) {
 	t.Helper()
 	read := func(name string) []byte {
 		b, err := os.ReadFile(filepath.Join(dir, name))
@@ -122,7 +122,8 @@ func readReport(t *testing.T, dir string, result testkit.Output, db testkit.Data
 	}
 	document, evidence := read("profile.json"), read("evidence.json")
 	all := result.Stdout + result.Stderr + string(document) + string(evidence)
-	for _, secret := range []string{db.Password, password, db.Address, "dbark_reader", "dbark_fixture", "1234567890123456789", "00112233-4455", "中文🧪"} {
+	secrets := []string{db.Password, password, db.Address, "dbark_reader", "dbark_fixture", "1234567890123456789", "00112233-4455", "中文🧪"}
+	for _, secret := range append(secrets, extra...) {
 		if strings.Contains(all, secret) {
 			t.Fatal("sensitive output")
 		}
