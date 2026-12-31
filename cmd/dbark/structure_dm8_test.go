@@ -151,8 +151,17 @@ ALTER TABLE shapes.line14 NOCHECK CONSTRAINT disabled14`)
 	if err := os.Rename(m.file("approved"), m.file("plan")); err != nil {
 		t.Fatal(err)
 	}
+	alter := `ALTER TABLE DBARK_PROBE."line14" `
+	fk := alter + `ADD CONSTRAINT "fk14" FOREIGN KEY ("tenant","code") REFERENCES DBARK_PROBE."parent14" ("tenant","code") ON DELETE CASCADE`
+	dropFK := alter + `DROP CONSTRAINT "fk14";`
 	for _, point := range []string{"after_rename_INDEX", "before_create_CONSTRAINT", "after_create_CONSTRAINT", "after_rename_CONSTRAINT"} {
 		m.stopDDL(t, fault, point, "resume", "--run-dir", "run")
+		if point == "before_create_CONSTRAINT" {
+			// A v2 INTENT cannot own an approved-name key before anchoring its ID.
+			dest.Admin(t, fk+" ON UPDATE SET NULL;")
+			m.cli(t, 7, "resume", "--run-dir", "run")
+			dest.Admin(t, dropFK)
+		}
 	}
 	m.cli(t, 0, "resume", "--run-dir", "run")
 	dest.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE.DDL_STEPS WHERE STEP_STATE='EXPECTED')=5
@@ -160,9 +169,6 @@ ALTER TABLE shapes.line14 NOCHECK CONSTRAINT disabled14`)
  AND EXISTS (SELECT 1 FROM DBARK_PROBE."line14" WHERE "id"=2 AND "units" IS NULL AND "total" IS NULL AND "stored" IS NULL)`)
 	// A lost acknowledgement may leave the exact approved key present.
 	// After its physical ID is anchored, even an absent key must stop.
-	alter := `ALTER TABLE DBARK_PROBE."line14" `
-	fk := alter + `ADD CONSTRAINT "fk14" FOREIGN KEY ("tenant","code") REFERENCES DBARK_PROBE."parent14" ("tenant","code") ON DELETE CASCADE`
-	dropFK := alter + `DROP CONSTRAINT "fk14";`
 	hideFK := alter + `RENAME CONSTRAINT "fk14" TO "saved_fk";`
 	restoreFK := alter + `RENAME CONSTRAINT "saved_fk" TO "fk14";`
 	resumeIntent := func(drop string, code int) {

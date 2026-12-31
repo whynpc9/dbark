@@ -33,7 +33,32 @@ func withoutPendingKeys(o plan.Entry, installed map[string]string) plan.Entry {
 type stepState struct {
 	plan.StructureStep
 	state, actual string
-	physical      int64
+	physical      int64 // unchanged ledger value for the conditional update
+	keyID         int64 // separate identity used to locate and publish a foreign key
+}
+
+func (m *migration) foreignKeyID(ctx context.Context, o plan.Entry, g load.Generation, s stepState) (int64, error) {
+	if s.physical != g.PhysicalID {
+		return s.physical, nil
+	}
+	if !m.legacySteps || s.state != "INTENT" {
+		return 0, nil
+	}
+	// v1 added the approved name directly and recorded only the table ID.
+	// Pin a candidate for both locate and publish. Before advancing the
+	// ledger, confirmKeys must match the table ID and the full definition.
+	var id int64
+	err := m.control.QueryRowContext(ctx, `SELECT O.OBJECT_ID FROM USER_OBJECTS O
+		JOIN USER_CONSTRAINTS C ON C.CONSTRAINT_NAME=O.OBJECT_NAME
+		WHERE O.OBJECT_TYPE='CONSTRAINT' AND C.CONSTRAINT_TYPE='R'
+		AND C.TABLE_NAME=? AND C.CONSTRAINT_NAME=?`, o.PhysicalName(), s.Name).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, errors.Join(load.ErrUnknown, err)
+	}
+	return id, nil
 }
 
 // An INTENT may have committed implicitly before the controller received
@@ -85,15 +110,15 @@ func (m *migration) readSteps(ctx context.Context, o plan.Entry, g load.Generati
 			if err != nil {
 				return nil, err
 			}
-			physical := r.physical
-			if physical == g.PhysicalID {
-				physical = 0
-			}
-			found, state, err := m.locate(ctx, d, physical, r.state == "EXPECTED", func(string, int64) error { return nil })
+			r.keyID, err = m.foreignKeyID(ctx, o, g, r)
 			if err != nil {
 				return nil, err
 			}
-			if r.state == "PENDING" && (state != absent || physical != 0) {
+			found, state, err := m.locate(ctx, d, r.keyID, r.state == "EXPECTED", func(string, int64) error { return nil })
+			if err != nil {
+				return nil, err
+			}
+			if r.state == "PENDING" && (state != absent || r.keyID != 0) {
 				return nil, artifact.ErrInvalid
 			}
 			r.actual = found.name
@@ -175,11 +200,7 @@ func (m *migration) Finalize(ctx context.Context, o plan.Entry, g load.Generatio
 			s.actual = name
 			return m.confirmKeys(ctx, o, g, states)
 		}
-		physical := s.physical
-		if physical == g.PhysicalID {
-			physical = 0
-		}
-		id, err := m.publish(ctx, d, physical, false, confirm, anchor, freeze)
+		id, err := m.publish(ctx, d, s.keyID, false, confirm, anchor, freeze)
 		if err != nil {
 			return err
 		}

@@ -193,6 +193,9 @@ func TestOwnershipSQLServerDM8PriorRun(t *testing.T) {
 	dest := testkit.StartDM8(t)
 	dsn, ca := dest.Gateway(t)
 	m := prepare(t, testkit.Binary(filepath.Join(root, "bin/dbark")), dsn, ca)
+	m.db.SQL(t, `USE dbark8
+CREATE TABLE dbo.child16 (id int PRIMARY KEY, parent_id int,
+ CONSTRAINT fk16 FOREIGN KEY(parent_id) REFERENCES dbo.empty8(id) ON UPDATE SET NULL)`)
 	profile, err := filepath.Abs("../../evidence/dm8/gateway/profile.json")
 	if err != nil {
 		t.Fatal(err)
@@ -209,5 +212,37 @@ func TestOwnershipSQLServerDM8PriorRun(t *testing.T) {
 	m.bin = testkit.BuildTagged(t, "dbark", "dm8")
 	m.cli(t, 0, "status", "--run-dir", "run")
 	m.cli(t, 0, "resume", "--run-dir", "run")
+	m.verify(t, 0)
+
+	// Reproduce a v1 crash after ADD CONSTRAINT committed but before
+	// EXPECTED. The only physical ID recorded by that writer is the table's.
+	var fkID string
+	for _, o := range m.plan.Objects {
+		if o.Name == "fk16" {
+			fkID = o.StableID
+		}
+	}
+	if fkID == "" {
+		t.Fatal("missing legacy foreign key")
+	}
+	dest.AssertSQL(t, `EXISTS (SELECT 1 FROM DBARK_PROBE.DDL_STEPS S JOIN DBA_OBJECTS O
+ ON S.PHYSICAL_ID=O.OBJECT_ID WHERE S.STEP_ID='`+fkID+`' AND O.OWNER='DBARK_PROBE'
+ AND O.OBJECT_TYPE='TABLE' AND O.OBJECT_NAME='child16')`)
+	dest.Admin(t, `UPDATE DBARK_PROBE.MIGRATION_JOBS SET JOB_STATE='LOADING';
+UPDATE DBARK_PROBE.DDL_STEPS SET STEP_STATE='PENDING' WHERE STEP_ID='`+fkID+`';
+COMMIT;`)
+	m.cli(t, 7, "resume", "--run-dir", "run")
+	dest.Admin(t, `UPDATE DBARK_PROBE.DDL_STEPS SET STEP_STATE='INTENT' WHERE STEP_ID='`+fkID+`';
+COMMIT;
+ALTER TABLE DBARK_PROBE."child16" DISABLE CONSTRAINT "fk16";`)
+	m.cli(t, 7, "resume", "--run-dir", "run")
+	dest.AssertSQL(t, `EXISTS (SELECT 1 FROM DBARK_PROBE.DDL_STEPS WHERE STEP_ID='`+fkID+`' AND STEP_STATE='INTENT')`)
+	dest.Admin(t, `ALTER TABLE DBARK_PROBE."child16" ENABLE CONSTRAINT "fk16";`)
+	m.bin = testkit.BuildTagged(t, "dbark", "dm8,dbarkfaults")
+	m.env = append(m.env, "DBARK_TEST_POINT=before_create_CONSTRAINT")
+	m.cli(t, 0, "resume", "--run-dir", "run")
+	dest.AssertSQL(t, `EXISTS (SELECT 1 FROM DBARK_PROBE.DDL_STEPS S JOIN DBA_OBJECTS O
+ ON S.PHYSICAL_ID=O.OBJECT_ID WHERE S.STEP_ID='`+fkID+`' AND S.STEP_STATE='EXPECTED'
+ AND O.OWNER='DBARK_PROBE' AND O.OBJECT_TYPE='CONSTRAINT' AND O.OBJECT_NAME='fk16')`)
 	m.verify(t, 0)
 }
