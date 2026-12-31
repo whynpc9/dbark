@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "profile_id": "615986fa54cc9cec74fcb2fb8f8f833a63ccc5103f704600fd40a5a7110c38ae",
+  "profile_id": "67bdd1100e6cee428d3bd7b4712051fd1e44bfc6b1499ec96c70b7fb164b3254",
   "environment": {
     "adapter": "sqlserver",
     "role": "source",
@@ -24,7 +24,7 @@
   },
   "environment_fingerprint": "328dd26564cb13ef9adfb76cf2fd1da1bf3e342e962b8c647a54b35243064a5a",
   "evidence_file": "evidence.json",
-  "evidence_sha256": "8d746c54588d0a3be9bb13b80d7510fb9c37fea78295b04d3e808bf45977914d",
+  "evidence_sha256": "bde4d6de4fa521f9d5d41fe238998d127acbd27cc9254cccaead27f2ad481f90",
   "capabilities": {
     "authentication": {
       "state": "supported",

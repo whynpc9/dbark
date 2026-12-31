@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "profile_id": "7f7c0fc44703c1a4efa88ab86a62a404421b7ee2b988f11454c29a81edd15f29",
+  "profile_id": "d27ec22014e27e64e23ae6a3745be4481ae8639ba082f463e39ce13c35fa218a",
   "environment": {
     "adapter": "postgresql",
     "role": "source",
@@ -24,7 +24,7 @@
   },
   "environment_fingerprint": "710b38645f655b814abbe3027636382bf3aa1cc10bc1d7d81738fd6e29950fc4",
   "evidence_file": "evidence.json",
-  "evidence_sha256": "2d957dea6463a7e93130b39acee20113d364dbecf3a4c4562c21d67bdd403d4d",
+  "evidence_sha256": "08ebaf85ea7aeae5f7a8ab233932b0b4f9b08e27c0efa726bf4068c51a4bf6f7",
   "capabilities": {
     "authentication": {
       "state": "supported",

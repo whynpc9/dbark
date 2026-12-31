@@ -1,8 +1,8 @@
 {
   "format_version": 1,
-  "observed_at": "2026-12-31T09:39:48.411783741Z",
+  "observed_at": "2026-12-31T09:52:52.274326865Z",
   "environment_fingerprint": "328dd26564cb13ef9adfb76cf2fd1da1bf3e342e962b8c647a54b35243064a5a",
-  "executable_sha256": "df648d7f2e96aac75824b90c2687a76e22c89f4368819914951eade1ae610a62",
+  "executable_sha256": "b4ec8737133aae418116a06e582b279ea00148b781c71e01a323b15a2a5a6816",
   "observations": {
     "authentication": "login and metadata SELECT succeeded",
     "binary": "matched independent golden value",
