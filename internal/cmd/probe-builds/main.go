@@ -18,6 +18,8 @@ import (
 	"github.com/whynpc9/dbark/internal/source"
 )
 
+var targetDrivers []profile.Driver
+
 type build struct {
 	Platform  string   `json:"platform"`
 	Toolchain string   `json:"toolchain"`
@@ -65,6 +67,11 @@ func inspect(platform, arch string) (build, error) {
 		d, _ := source.Driver(kind)
 		if !d.Linked(info) {
 			return b, fmt.Errorf("%s driver missing or modified in %s", kind, path)
+		}
+	}
+	for _, d := range targetDrivers {
+		if !d.Linked(info) {
+			return b, fmt.Errorf("%s driver missing or modified in %s", d.Module, path)
 		}
 	}
 	b.Platform, b.Toolchain, b.CGO = platform+"/"+arch, info.GoVersion, settings["CGO_ENABLED"]

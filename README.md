@@ -1,6 +1,6 @@
 # dbark
 
-dbark 是用 Go 编写的离线全量迁移 CLI。当前处于 P0 可行性验证阶段，可检查配置、查询版本，并用独立的 `adapter-probe` 测试 SQL Server 和 PostgreSQL 源端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
+dbark 是用 Go 编写的离线全量迁移 CLI。当前处于 P0 可行性验证阶段，可检查配置、查询版本，并用独立的 `adapter-probe` 测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
 
 ## 构建与运行
 
@@ -31,6 +31,21 @@ bin/adapter-probe --source postgresql --dsn-file credentials/postgres --out ./po
 - 使用专用账号，无需业务表读取权限。SQL Server 2022 的测试账号具有 `VIEW SERVER PERFORMANCE STATE` 以观察测试会话。PostgreSQL 两条连接使用同一登录角色。请先让 DBA 评估监控权限。无法观察服务端结束时探测会阻断。
 - 探测只读取自身连接的会话、配置和固定合成值。它会触发一次合成除零错误，并分别取消两条 15 秒等待语句，数据库日志中可能出现这些测试事件。默认每个大值 8 MiB，两列合计 16 MiB。`--value-bytes` 接受 1 至 16777216，表示要实际读回的字节数。
 - `--out DIR` 要求父目录存在且 DIR 尚未创建。输出包括能力档案 `profile.json` 和观察记录 `evidence.json`。退出码 0 只说明本次源端契约通过。3 表示阻断，已产出的报告保留失败和未验证项。使用前请查阅[实测范围、档案格式和复现方法](evidence/source/README.md)。
+
+## DM8 目标端能力探测
+
+**仅对一次性测试库运行。** 探测会建表、提交合成数据、制造唯一键冲突和死锁、切断连接，并尝试删除本轮创建的表。请先阅读[环境要求、权限和恢复边界](evidence/dm8/README.md)。默认构建不包含 DM8 驱动。再分发许可仍为 `unverified`，请只在获授权的环境内构建和使用。
+
+```sh
+make build TAGS=dm8
+bin/adapter-probe --target dm8 --disposable-loopback --dsn-env DM8_PROBE_DSN --out ./dm8-direct
+bin/adapter-probe --target dm8 --disposable-loopback --dsn-file credentials/dm8-gateway --ca-file root.pem --out ./dm8-gateway
+```
+
+- 两种连接都要求 `127.0.0.1`、显式端口和专用空 schema。用户名为 `DBARK_PROBE`，也可在其后加下划线和 1 至 16 个大写字母或数字。用户名和密码放在 URL 用户信息中，特殊字符按 URL 编码。禁止路径、查询参数和片段。
+- 第一条命令使用 `dm` URL 直连隔离实例。该版本驱动的原生 TLS 路径无法证明服务端身份，即使事务实验通过，仍会输出档案并以 3 退出。
+- 第二条命令使用 `dm+tls` URL，指向 DBA 已部署的本机 TLS 网关。程序先验证证书链和地址，再经网关连接 DM8。可指定 PEM 信任根，省略时使用系统根。失败时不会转为明文。证书校验范围只到网关，后端连接需单独管理。
+- 退出码 0 只表示当前测试组合通过探测。两种档案都会保留未实测项，`ready_for_cutover` 始终为 `false`。`--out`、`--value-bytes` 和凭据引用沿用源端探测规则。
 
 ## 配置
 
@@ -72,6 +87,9 @@ target:
 make test         # 进程级 CLI 测试和配置测试，无需容器
 make integration  # 同时运行真实源库测试
 make cross        # Linux、Windows、macOS 各 amd64 和 arm64
+make test TAGS=dm8     # 包含 DM8 驱动和档案门禁测试
+make integration-dm8   # 单独运行真实 DM8 测试，要求已有获授权的本地镜像
+make cross TAGS=dm8    # 六个平台的 DM8 探测构建与导入检查
 ```
 
 集成测试需要可用的本机 Docker Engine 和能运行 SQL Server 的 Linux amd64 环境。仅在接受 SQL Server Developer 开发测试许可的环境中运行。默认镜像为 `mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04` 和 `postgres:17.6`。可用 `DBARK_TEST_MSSQL_IMAGE`、`DBARK_TEST_POSTGRES_IMAGE` 指定受控镜像，镜像须自带相应的 sqlcmd 18 和 psql。

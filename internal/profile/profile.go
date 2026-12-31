@@ -50,6 +50,7 @@ type Capability struct {
 	Provenance    string `json:"provenance"`
 	Limitation    string `json:"limitation"`
 	VerifiedBytes int64  `json:"verified_bytes,omitempty"`
+	VerifiedCount int64  `json:"verified_count,omitempty"`
 }
 
 type Profile struct {

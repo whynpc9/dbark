@@ -18,11 +18,16 @@ type Binary string
 
 func Build(t testing.TB, name string) Binary {
 	t.Helper()
+	return BuildTagged(t, name, "")
+}
+
+func BuildTagged(t testing.TB, name, tags string) Binary {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
 	if runtime.GOOS == "windows" {
 		path += ".exe"
 	}
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-mod=readonly", "-o", path, "github.com/whynpc9/dbark/cmd/"+name)
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-mod=readonly", "-tags="+tags, "-o", path, "github.com/whynpc9/dbark/cmd/"+name)
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build %s: %v\n%s", name, err, out)
@@ -43,10 +48,16 @@ func (b Binary) Run(t testing.TB, args ...string) Output {
 
 func (b Binary) RunEnv(t testing.TB, env []string, args ...string) Output {
 	t.Helper()
+	return b.RunIn(t, "", env, args...)
+}
+
+func (b Binary) RunIn(t testing.TB, dir string, env []string, args ...string) Output {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, string(b), args...)
+	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()

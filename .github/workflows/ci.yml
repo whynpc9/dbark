@@ -23,6 +23,7 @@ jobs:
           go-version: '1.27.4'
       - run: go mod download && go mod verify && go mod tidy -diff
       - run: go vet ./...
+      - run: go vet -tags=dm8 ./... && make test TAGS=dm8
       - run: make integration
   cross:
     runs-on: ubuntu-24.04
@@ -35,6 +36,7 @@ jobs:
         with:
           go-version: '1.27.4'
       - run: make cross
+      - run: make cross TAGS=dm8
   windows-credentials:
     runs-on: windows-2025
     timeout-minutes: 10
