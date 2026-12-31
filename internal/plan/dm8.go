@@ -12,7 +12,7 @@ import (
 
 // This route uses prepared inserts and reconciles DDL through the catalog.
 // No native array, transactional DDL or identity capability is assumed.
-func dm8Target(namespace string, r profile.Report) Target {
+func dm8Target(namespace string, r profile.Report, objects []catalog.Object, version int) Target {
 	e := r.Profile.Environment
 	t := Target{Kind: "dm8", Namespace: namespace, ProfileID: r.Profile.ID, EnvironmentFingerprint: r.Profile.EnvironmentFingerprint,
 		Required: []string{
@@ -29,14 +29,33 @@ func dm8Target(namespace string, r profile.Report) Target {
 		e.Settings["case_sensitive"] != "1" || e.Settings["page_bytes"] != "16384" {
 		t.Missing = append(t.Missing, "target_environment")
 	}
+	if version == FormatVersion {
+		t.Required = append(t.Required, "max_inline_row_bytes")
+		if r.Tested("max_inline_row_bytes") {
+			t.InlineBytes = r.Profile.Capabilities["max_inline_row_bytes"].VerifiedBytes
+		}
+		for _, o := range objects {
+			for _, col := range o.Columns {
+				t.Required = append(t.Required, mapping(col).Required...)
+			}
+		}
+		slices.Sort(t.Required)
+		t.Required = slices.Compact(t.Required)
+		if slices.Contains(t.Required, "max_decimal_precision") && r.Tested("max_decimal_precision") {
+			t.DecimalPrecision = r.Profile.Capabilities["max_decimal_precision"].VerifiedCount
+		}
+		if slices.Contains(t.Required, "core_types_v2") && (e.Settings["ifun_datetime_mode"] != "0" || e.Settings["time_mode"] != "1") {
+			t.Missing = append(t.Missing, "temporal_settings")
+		}
+	}
 	for _, name := range t.Required {
 		c := r.Profile.Capabilities[name]
 		switch {
 		case c.State == profile.Unsupported && c.Provenance == "tested" && r.Evidence.Observations[name] != "":
 			t.Unsupported = append(t.Unsupported, name)
 		case !r.Tested(name),
-			name == "max_bind_parameters" && c.VerifiedCount <= 0,
-			(name == "max_statement_bytes" || name == "max_verified_value_bytes" || name == "max_verified_row_bytes") && c.VerifiedBytes <= 0:
+			(name == "max_bind_parameters" || name == "max_decimal_precision") && c.VerifiedCount <= 0,
+			(name == "max_statement_bytes" || name == "max_verified_value_bytes" || name == "max_verified_row_bytes" || name == "max_inline_row_bytes") && c.VerifiedBytes <= 0:
 			t.Missing = append(t.Missing, name)
 		}
 	}
@@ -60,36 +79,7 @@ func reserved(name string) bool {
 	return false
 }
 
-// columnType renders only closed, typed catalog fields. SQL Server lengths
-// are bytes, including two bytes per UTF-16 code unit. Fixed strings require
-// a separate preflight before loading to prevent additional target padding.
-func columnType(c catalog.Column) (typ string, integer bool) {
-	switch c.Type {
-	case "tinyint":
-		return "SMALLINT CHECK (" + quote(c.Name) + " BETWEEN 0 AND 255)", true
-	case "smallint", "int", "bigint":
-		return strings.ToUpper(c.Type), true
-	case "numeric", "decimal":
-		if c.Precision >= 1 && c.Precision <= 38 && c.Scale >= 0 && c.Scale <= c.Precision {
-			return fmt.Sprintf("DECIMAL(%d,%d)", c.Precision, c.Scale), false
-		}
-	case "char", "nchar", "varchar", "nvarchar":
-		n := c.MaxBytes
-		if n <= 0 || n > 8000 {
-			break
-		}
-		if strings.HasPrefix(c.Type, "n") {
-			if n%2 != 0 {
-				break
-			}
-			n /= 2
-		}
-		return fmt.Sprintf("%s(%d CHAR)", strings.ToUpper(strings.TrimPrefix(c.Type, "n")), n), false
-	}
-	return "", false
-}
-
-func tableDDL(namespace string, o catalog.Object) (string, []string) {
+func tableDDL(namespace string, o catalog.Object, version int) (string, []string) {
 	if o.Kind != "table" {
 		return "", []string{"unsupported_object"}
 	}
@@ -100,7 +90,11 @@ func tableDDL(namespace string, o catalog.Object) (string, []string) {
 	var columns []string
 	validKey := false
 	for _, c := range o.Columns {
-		typ, integer := columnType(c)
+		typ := mapping(c).Target
+		if version == 1 && !basicType(c.Type) {
+			typ = ""
+		}
+		integer := c.Type == "int" || c.Type == "smallint" || c.Type == "bigint" || c.Type == "tinyint"
 		if !identifier(c.Name) {
 			reasons = append(reasons, fmt.Sprintf("column_%d_identifier", c.Ordinal))
 		}

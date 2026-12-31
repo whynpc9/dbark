@@ -113,8 +113,17 @@ func insertSQL(o plan.Entry) string {
 	for _, c := range o.Columns {
 		fields = append(fields, quoteColumn(c.Name))
 		bind := "?"
-		if c.Type == "decimal" || c.Type == "numeric" {
+		switch c.Type {
+		case "decimal", "numeric", "money", "smallmoney":
 			bind = fmt.Sprintf("CAST(? AS DECIMAL(%d,%d))", c.Precision, c.Scale)
+		case "date":
+			bind = "CAST(? AS DATE)"
+		case "time":
+			bind = fmt.Sprintf("CAST(? AS TIME(%d))", min(c.Scale, 6))
+		case "datetime", "smalldatetime", "datetime2":
+			bind = "TO_TIMESTAMP(?,'YYYY-MM-DD HH24:MI:SS.FF7')"
+		case "datetimeoffset":
+			bind = "TO_TIMESTAMP_TZ(?,'YYYY-MM-DD HH24:MI:SS.FF7 TZH:TZM')"
 		}
 		params = append(params, bind)
 	}
@@ -130,8 +139,12 @@ func (t *chunkTx) Append(ctx context.Context, rows []capture.Row) (target.WriteS
 		}
 		t.stmt = stmt
 	}
+	args := make([]any, len(t.work.Entry.Columns))
 	for _, row := range rows {
-		if err := exactlyOne(t.stmt.ExecContext(ctx, row...)); err != nil {
+		for i, c := range t.work.Entry.Columns {
+			args[i] = bindValue(c.Type, row[i])
+		}
+		if err := exactlyOne(t.stmt.ExecContext(ctx, args...)); err != nil {
 			return stats, err
 		}
 		stats.Affected++

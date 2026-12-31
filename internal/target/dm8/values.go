@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"strings"
 
 	"github.com/whynpc9/dbark/internal/target"
@@ -18,6 +19,83 @@ var errGolden = errors.New("native SQL result differs from the golden value")
 const maxBindings = 1024
 const maxStatement = 64 << 10
 const maxValue = 16 << 20
+
+// Whole LOB sizes do not establish the inline row limit. The planner
+// reserves row and field overhead inside this measured payload budget.
+const inlineBytes = 7900
+
+func (f *fixture) inlineValues(ctx context.Context) error {
+	c, _, err := f.pin(ctx, f.db)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	buf := make([]byte, inlineBytes)
+	for i := range buf {
+		buf[i] = byte(i*31 + 7)
+	}
+	for id, table := range []string{f.fixed, f.variable} {
+		if err := exactlyOne(c.ExecContext(ctx, "INSERT INTO "+table+" (ID, VAL) VALUES(?,?)", id, buf)); err != nil {
+			return err
+		}
+		var got []byte
+		if err := f.control.QueryRowContext(ctx, "SELECT VAL FROM "+table+" WHERE ID=?", id).Scan(&got); err != nil {
+			return err
+		}
+		if !bytes.Equal(got, buf) {
+			return errGolden
+		}
+	}
+	return nil
+}
+
+// CAST to TIMESTAMP(7) loses the seventh digit on this release. Exercise
+// the actual prepared text conversions and a separate native SQL reader.
+func (f *fixture) coreTypes(ctx context.Context) error {
+	c, _, err := f.pin(ctx, f.db)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	const tiny = "0.00000000000000000000000000000000000001"
+	const whole = "-99999999999999999999999999999999999999"
+	const clock = "23:59:59.123456"
+	buf := []byte{0, 1, 2, 3, 0xfe, 0xff, 0, 0}
+	q := "INSERT INTO " + f.values + ` (ID,FLAG,FP,DAY_VAL,CLOCK_VAL,WALL_VAL,ZONE_VAL,FIXED_BYTES,FRACTION_VAL,WHOLE_VAL)
+		VALUES (?,?,?,CAST(? AS DATE),CAST(? AS TIME(6)),TO_TIMESTAMP(?,'YYYY-MM-DD HH24:MI:SS.FF7'),
+		TO_TIMESTAMP_TZ(?,'YYYY-MM-DD HH24:MI:SS.FF7 TZH:TZM'),?,CAST(? AS DECIMAL(38,38)),CAST(? AS DECIMAL(38,0)))`
+	for i, test := range []struct {
+		number        float64
+		local, offset string
+	}{
+		{math.SmallestNonzeroFloat64, "0001-01-01 00:00:00.0000001", "-00:30"},
+		{math.MaxFloat64, "9999-12-31 23:59:59.9999999", "+14:00"},
+		{math.Copysign(0, -1), "2024-02-29 01:00:00.1234567", "-12:59"},
+		{-math.MaxFloat32, "2000-01-01 00:00:00.0000000", "+00:00"},
+	} {
+		id, flag := 101+i, int64(i%2)
+		zoned := test.local + " " + test.offset
+		if err := exactlyOne(c.ExecContext(ctx, q, id, flag, test.number, test.local[:10], clock, test.local, zoned, buf, tiny, whole)); err != nil {
+			return err
+		}
+		var b int64
+		var fp float64
+		var d, tm, ts, tz, binary, dec, integer string
+		err = f.control.QueryRowContext(ctx, `SELECT CAST(FLAG AS BIGINT),FP,TO_CHAR(DAY_VAL,'YYYY-MM-DD'),
+			TO_CHAR(CLOCK_VAL,'HH24:MI:SS.FF6'),TO_CHAR(WALL_VAL,'YYYY-MM-DD HH24:MI:SS.FF7'),
+			TO_CHAR(ZONE_VAL,'YYYY-MM-DD HH24:MI:SS.FF7 TZH:TZM'),RAWTOHEX(FIXED_BYTES),
+			CAST(FRACTION_VAL AS VARCHAR(64)),CAST(WHOLE_VAL AS VARCHAR(64)) FROM `+f.values+" WHERE ID=?", id).
+			Scan(&b, &fp, &d, &tm, &ts, &tz, &binary, &dec, &integer)
+		if err != nil {
+			return err
+		}
+		if b != flag || math.Float64bits(fp) != math.Float64bits(test.number) || d != test.local[:10] ||
+			tm != clock || ts != test.local || tz != zoned || binary != "00010203FEFF0000" || dec != tiny || integer != whole {
+			return errGolden
+		}
+	}
+	return nil
+}
 
 func (f *fixture) noTruncation(ctx context.Context) error {
 	rows, err := f.control.QueryContext(ctx, "SELECT LEVEL FROM DUAL CONNECT BY LEVEL<=4097 ORDER BY 1")

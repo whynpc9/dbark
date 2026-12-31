@@ -235,10 +235,18 @@ func (m *migration) Scan(ctx context.Context, o plan.Entry, visit func([]any) er
 	for i, col := range o.Columns {
 		q := quoteColumn(col.Name)
 		switch col.Type {
-		case "decimal", "numeric":
+		case "decimal", "numeric", "money", "smallmoney":
 			q = "CAST(" + q + " AS VARCHAR(64))"
-		case "tinyint", "smallint", "int":
+		case "tinyint", "smallint", "int", "bit":
 			q = "CAST(" + q + " AS BIGINT)"
+		case "date":
+			q = "TO_CHAR(" + q + ",'YYYY-MM-DD')"
+		case "time":
+			q = "TO_CHAR(" + q + ",'HH24:MI:SS.FF6')"
+		case "datetime", "smalldatetime", "datetime2":
+			q = "TO_CHAR(" + q + ",'YYYY-MM-DD HH24:MI:SS.FF7')"
+		case "datetimeoffset":
+			q = "TO_CHAR(" + q + ",'YYYY-MM-DD HH24:MI:SS.FF7 TZH:TZM')"
 		}
 		fields[i] = q
 	}
@@ -252,6 +260,12 @@ func (m *migration) Scan(ctx context.Context, o plan.Entry, visit func([]any) er
 		row, err := stream.Row().Own()
 		if err != nil {
 			return err
+		}
+		for i, col := range o.Columns {
+			row[i], err = readValue(col.Type, row[i])
+			if err != nil {
+				return err
+			}
 		}
 		if err := visit(row); err != nil {
 			return err

@@ -39,11 +39,25 @@ func (got columnShape) matches(c catalog.Column) bool {
 	switch c.Type {
 	case "tinyint":
 		want = "SMALLINT"
-	case "numeric", "decimal":
+	case "numeric", "decimal", "money", "smallmoney":
 		want = "DECIMAL"
 		if got.Precision != c.Precision || got.Scale != c.Scale {
 			return false
 		}
+	case "float", "real":
+		want = "DOUBLE PRECISION"
+	case "uniqueidentifier":
+		return got.Type == "BINARY" && got.Width == 16
+	case "timestamp", "rowversion":
+		return got.Type == "BINARY" && got.Width == 8
+	case "binary", "varbinary":
+		return got.Type == want && got.Width == c.MaxBytes
+	case "time":
+		return got.Type == "TIME" && got.Scale == min(c.Scale, 6)
+	case "datetime", "smalldatetime", "datetime2":
+		return got.Type == "TIMESTAMP" && got.Scale == c.Scale
+	case "datetimeoffset":
+		return got.Type == "DATETIME WITH TIME ZONE" && got.Scale == c.Scale
 	case "varchar", "nvarchar", "char", "nchar":
 		want = strings.TrimPrefix(want, "N")
 		length := c.MaxBytes
@@ -72,7 +86,8 @@ func (m *migration) inspectTable(ctx context.Context, o plan.Entry) (verify.Targ
 		return result, err
 	}
 	var live tableShape
-	rows, err := m.control.QueryContext(ctx, `SELECT COLUMN_NAME,DATA_TYPE,NULLABLE,CHAR_LENGTH,
+	rows, err := m.control.QueryContext(ctx, `SELECT COLUMN_NAME,DATA_TYPE,NULLABLE,
+		CASE WHEN DATA_TYPE IN ('BINARY','VARBINARY') THEN DATA_LENGTH ELSE CHAR_LENGTH END,
 		COALESCE(DATA_PRECISION,0),COALESCE(DATA_SCALE,0),CASE WHEN DATA_DEFAULT IS NULL THEN 0 ELSE 1 END
 		FROM USER_TAB_COLUMNS WHERE TABLE_NAME=? ORDER BY COLUMN_ID`, o.Name)
 	if err != nil {

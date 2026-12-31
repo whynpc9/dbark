@@ -28,7 +28,7 @@
 ## 工件与事务
 
 - [封存协议 v1](../../internal/capture/manifest.go)沿用计划的确定性 JSON 和 SHA256。`capture_hash` 覆盖 `plan_hash`、编码版本、冻结记录及其摘要、源身份、驱动摘要和按表 ID 排序的分块清单。创建时间和随机数不参与审批摘要。头部作为附加认证数据，密钥由 `security.encryption_key_env` 引用，载荷使用 [Go 标准库的 AES-256-GCM 随机 nonce](https://pkg.go.dev/crypto/cipher#NewGCMWithRandomNonce) 加密。每次使用新文件，整体限制为 64 MiB。保护密钥和冻结原件，单独保管审批摘要。仅有 capture 无法离线重建源数据。
-- [预扫](../../internal/capture/rows.go)按主键升序完整读取一次，校验整数、精确十进制、字符编码和定长补空格。按当前 16 KiB 页档案对记录作保守的 8192 字节估算，另受单值和整行实测上限约束。装载再读取一次各范围。边界用带符号整数表示，左开右闭，省略端点表示无穷。整倍数没有多余空块，空表有一个两端开放的零行块。
+- [预扫](../../internal/capture/rows.go)按主键升序完整读取一次，校验[所选类型的全部值域](../types/README.md)。v2 根据档案中的行内预算检查固定槽、实际变长字节和行头开销，另受单值和整行实测上限约束。加密清单包含每列的检查覆盖。装载再读取一次各范围。边界用带符号整数表示，左开右闭，省略端点表示无穷。整倍数没有多余空块，空表有一个两端开放的零行块。
 - [传输摘要](../../internal/capture/chunks.go)依次输入 `dbark-transfer-v1`、零字节、表 ID，然后对每行输入八字节大端长度和按列序编码的紧凑 JSON 数组。整数使用十进制数字，decimal 使用定标字符串，文本保留尾部空格，SQL NULL 使用 JSON null。`chunk_id` 对表 ID、从零开始的块序号、空 ID、边界、行数及传输摘要取哈希。调整 `workers`、`batch_rows` 或 `batch_bytes` 不改变分块。当前连接池为控制器保留一个会话，最多并发七块。批次同时受行数、字节和每个 worker 分配的内存预算约束，批次之间不提交。
 - [首次装载](../../internal/target/dm8/migration.go)在持锁的空 schema 创建 `MIGRATION_JOBS`、`DDL_STEPS`、`TABLE_GENERATIONS`、`CHUNK_RECEIPTS`、`TABLE_RECEIPTS`。业务建表先记录意图，再执行审批计划中按类型渲染的单条 DDL，回读目录列属性、主键和物理编号，登记第一代。DM8 DDL 可能隐式提交。失败后保留全部现场，不执行清理或覆盖。
 - [块事务](../../internal/target/dm8/chunks.go)以 run、表、代次和块 ID 为唯一键。先确认归属及物理编号，插入未提交认领，成功后才读取源范围。显式列清单逐行参数绑定，包括 NULL。正常 EOF、写入计数和摘要一致后，在同一事务内完成回执并提交。回执含审批摘要及描述符，描述符还绑定不可变身份、物理表、行数和传输摘要。核齐全部回执后才登记表完成。

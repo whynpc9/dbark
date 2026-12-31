@@ -63,13 +63,14 @@ N'<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="NEVER
 	if err != nil {
 		t.Fatal(err)
 	}
+	var approvals string
 	config := func(schema, profile string) {
 		t.Helper()
 		y := `format_version: 1
 source: {kind: sqlserver, dsn_env: SRC7, schemas: [` + schema + `], ca_file: ca.pem}
 target: {kind: dm8, dsn_env: DEST7, namespace: DBARK_PROBE, profile_file: '` + profile + `'}
 `
-		writeFile(t, path, []byte(y))
+		writeFile(t, path, []byte(y+approvals))
 	}
 	safe := func(data string) {
 		t.Helper()
@@ -155,6 +156,9 @@ target: {kind: dm8, dsn_env: DEST7, namespace: DBARK_PROBE, profile_file: '` + p
 		}
 	}
 	run(7, "inspect", "--config", path, "--out", filepath.Join(dir, "inv"))
+	review, _ := makePlan("review", "inv", 3)
+	approvals = approveFixtureTypes(t, review)
+	config("dbo", gateway)
 	p, ddl := makePlan("first", "inv", 0)
 	if len(p.Objects) != 2 || len(p.Target.ProfileID) != 64 || p.InventoryHash != inv.InventoryHash ||
 		p.Objects[0].Decision != "auto" || p.Objects[1].Decision != "auto" || p.Objects[0].StableID >= p.Objects[1].StableID ||

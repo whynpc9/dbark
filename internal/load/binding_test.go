@@ -12,6 +12,7 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
+	"github.com/whynpc9/dbark/internal/plan"
 )
 
 func boundRun(t *testing.T) (string, Run, Binding) {
@@ -20,7 +21,7 @@ func boundRun(t *testing.T) (string, Run, Binding) {
 	hash := artifact.SHA256([]byte("fixture"))
 	r := Run{FormatVersion: FormatVersion, AttemptID: rand.Text(), Identity: Identity{
 		RunID: rand.Text(), PlanHash: hash, CaptureHash: hash, EpochHash: hash, ProfileID: hash,
-		SourceIdentity: hash, Encoding: capture.Encoding, Rules: "rules", Strategy: "prepared_row",
+		SourceIdentity: hash, Encoding: capture.Encoding, Rules: plan.Rules, Strategy: "prepared_row",
 		DestinationID: DestinationID{"target", hash, hash},
 	}, Tables: []Generation{{hash, 1, 24}}}
 	r.IdentityHash, _ = artifact.Hash(r.Identity)

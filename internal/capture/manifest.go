@@ -19,9 +19,10 @@ import (
 )
 
 const (
-	FormatVersion = 1
-	Encoding      = "sqlserver_basic_v1"
-	maxFile       = 64 << 20
+	FormatVersion  = 1
+	LegacyEncoding = "sqlserver_basic_v1"
+	Encoding       = "sqlserver_core_v2"
+	maxFile        = 64 << 20
 )
 
 var (
@@ -59,9 +60,44 @@ type Manifest struct {
 }
 
 type Table struct {
-	ID     string  `json:"table_id"`
-	Rows   int64   `json:"rows"`
-	Chunks []Chunk `json:"chunks"`
+	ID        string   `json:"table_id"`
+	Rows      int64    `json:"rows"`
+	Chunks    []Chunk  `json:"chunks"`
+	Preflight []Domain `json:"value_preflight,omitempty"`
+}
+
+// Domain records the exhaustive value check in the sealed manifest. It
+// deliberately contains no sample, minimum or maximum business value.
+type Domain struct {
+	Column    int    `json:"column_ordinal"`
+	Checked   int64  `json:"checked"`
+	NonNull   int64  `json:"non_null"`
+	Decision  string `json:"decision"`
+	Narrowing bool   `json:"structural_narrowing,omitempty"`
+}
+
+func EncodingFor(rules string) string {
+	switch rules {
+	case plan.LegacyRules:
+		return LegacyEncoding
+	case plan.Rules:
+		return Encoding
+	}
+	return ""
+}
+
+func (t Table) checked(o plan.Entry) bool {
+	if len(t.Preflight) != len(o.Mappings) {
+		return false
+	}
+	for i, d := range t.Preflight {
+		m := o.Mappings[i]
+		if d.Column != m.Column || d.Checked != t.Rows || d.NonNull < 0 || d.NonNull > d.Checked ||
+			!m.Canonical.Nullable && d.NonNull != d.Checked || d.Decision != "exact" || d.Narrowing != m.Narrowing {
+			return false
+		}
+	}
+	return true
 }
 
 // Nil endpoints represent -infinity and +infinity. The lower endpoint is
@@ -93,12 +129,12 @@ func (m Manifest) Hash() (string, error) {
 // the approved plan. The reader separately compares the live source epoch.
 func (m Manifest) Validate(p plan.Plan) error {
 	if !p.Executable || p.Chunking.Strategy != "integer_key_ranges" || p.Chunking.TargetRows < 1 ||
-		m.FormatVersion != FormatVersion || m.Encoding != Encoding || m.PlanHash != p.PlanHash ||
+		m.FormatVersion != FormatVersion || m.Encoding == "" || m.Encoding != EncodingFor(p.Rules) || m.PlanHash != p.PlanHash ||
 		len(m.Tables) == 0 || len(m.Tables) != len(p.Objects) {
 		return artifact.ErrInvalid
 	}
 	for i, t := range m.Tables {
-		if t.ID != p.Objects[i].StableID || len(t.Chunks) == 0 || t.Rows < 0 {
+		if t.ID != p.Objects[i].StableID || len(t.Chunks) == 0 || t.Rows < 0 || !t.checked(p.Objects[i]) {
 			return artifact.ErrInvalid
 		}
 		remaining := t.Rows

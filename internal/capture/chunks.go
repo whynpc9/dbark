@@ -81,14 +81,23 @@ func (b *partition) visit(key int64, row Row, _ int64) error {
 		}
 	}
 	b.previous = key
+	for i := range b.table.Preflight {
+		b.table.Preflight[i].Checked++
+		if row[i] != nil {
+			b.table.Preflight[i].NonNull++
+		}
+	}
 	return b.digest.add(row)
 }
 
 func (r *Reader) Capture(ctx context.Context) (Manifest, error) {
-	m := Manifest{FormatVersion: FormatVersion, Encoding: Encoding, PlanHash: r.Plan.PlanHash, Epoch: r.Epoch}
+	m := Manifest{FormatVersion: FormatVersion, Encoding: EncodingFor(r.Plan.Rules), PlanHash: r.Plan.PlanHash, Epoch: r.Epoch}
 	budget := maxFile / 256
 	for _, o := range r.Plan.Objects {
 		b := partition{table: Table{ID: o.StableID}, target: int64(r.Plan.Chunking.TargetRows), digest: newDigest(o.StableID), budget: &budget}
+		for _, col := range o.Mappings {
+			b.table.Preflight = append(b.table.Preflight, Domain{Column: col.Column, Decision: "exact", Narrowing: col.Narrowing})
+		}
 		if err := r.Scan(ctx, o, Chunk{}, b.visit); err != nil {
 			return Manifest{}, err
 		}

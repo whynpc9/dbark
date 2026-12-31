@@ -29,7 +29,8 @@ bin/dbark plan --config migration.yaml --inventory work/inventory.json --out wor
 
 - `inspect` 使用 SQL Server 2022 系统目录。需要数据库级 `VIEW DEFINITION` 和范围内的 `SELECT`。省略 `source.schemas` 时检查所有用户 schema，指定时按目录原名匹配。缺少权限时保留清单及缺口，返回 3。
 - `plan` 离线读取清单和目标能力证据，不连接源库或目标库。它在新目录生成 `plan.json` 和 `ddl.sql`。审批时请单独保存 `plan_hash`，检查每个对象的裁决、目标映射和数据前提。工件和目录均拒绝覆盖，stdout 输出阶段摘要。
-- 当前自动规划仅覆盖单 schema、单列整数主键、基础整数、有限长字符串和 decimal／numeric 普通表。缺少关键实测证据或存在范围外对象时，报告保留原因并返回 3。工件格式、摘要或配置范围不符时返回 7。详见[规划规则、黄金向量与实测边界](evidence/planning/README.md)。
+- 当前支持单 schema、单列整数主键的普通表，覆盖整数、布尔、精确十进制、金额、浮点、有限长文本和二进制、日期时间、UUID 及 rowversion 历史值。缺少关键实测证据或存在范围外对象时，报告保留原因并返回 3。工件格式、摘要或配置范围不符时返回 7。详见[规划规则](evidence/planning/README.md)。
+- v2 计划会标明未来行为变化，包括字符长度单位、时间范围和历史版本机制。若返回 `type_behavior_approval_required`，逐表审阅 `type_mappings`，把同意的 `type_approval_hash` 加入 `policy.type_approvals`，再用新目录生成最终计划。审批不能放行现有值的精度损失。见[类型规则、审批示例和 v1 兼容性](evidence/types/README.md)。
 
 ## SQL Server → DM8 封存与装载
 

@@ -92,6 +92,7 @@ type settings struct {
 	magic, permanent                                                int64
 	version, mode, zone                                             string
 	schema, compat, unicode, caseSensitive, page, ddlCommit, nowait int
+	dateMode, timeMode                                              int
 }
 
 func inspect(ctx context.Context, c *sql.Conn, user string) (session, error) {
@@ -101,10 +102,12 @@ func inspect(ctx context.Context, c *sql.Conn, user string) (session, error) {
 		SYS_CONTEXT('USERENV','CURRENT_SCHEMAID'), BUILD_VERSION, STATUS$, MODE$, SESSIONTIMEZONE,
 		SF_GET_UNICODE_FLAG(), SF_GET_CASE_SENSITIVE_FLAG(), PAGE(), SF_GET_PARA_VALUE(2,'COMPATIBLE_MODE'),
 		SF_GET_PARA_VALUE(2,'DDL_AUTO_COMMIT'), SF_GET_PARA_VALUE(2,'NOWAIT_WHEN_UNIQUE_CONFLICT'),
+		SF_GET_PARA_VALUE(2,'IFUN_DATETIME_MODE'), SF_GET_PARA_VALUE(2,'TIME_MODE'),
 		S.AUTO_CMT, S.RDONLY, SYS_CONTEXT('USERENV','DB_NAME'), DB_MAGIC, PERMANENT_MAGIC
         FROM V$INSTANCE,V$SESSIONS S WHERE S.SESS_ID=SESSID() AND DSC_ROLE IS NULL`).
 		Scan(&s.id, &login, &schema, &s.schema, &s.version, &status, &s.mode, &s.zone, &s.unicode,
-			&s.caseSensitive, &s.page, &s.compat, &s.ddlCommit, &s.nowait, &auto, &readOnly, &s.database, &s.magic, &s.permanent)
+			&s.caseSensitive, &s.page, &s.compat, &s.ddlCommit, &s.nowait, &s.dateMode, &s.timeMode,
+			&auto, &readOnly, &s.database, &s.magic, &s.permanent)
 	if err != nil {
 		return s, err
 	}
@@ -136,7 +139,7 @@ type sessions struct {
 
 type fixture struct {
 	*sessions
-	ledger, data, locks, values string
+	ledger, data, locks, values, fixed, variable string
 }
 
 func (f *sessions) pin(ctx context.Context, db *sql.DB) (*sql.Conn, int64, error) {
@@ -167,10 +170,11 @@ func (s session) record(r *profile.Report) {
 		"encoding": "UTF-8", "session_timezone": s.zone, "case_sensitive": fmt.Sprint(s.caseSensitive),
 		"page_bytes": fmt.Sprint(s.page), "ddl_auto_commit": fmt.Sprint(s.ddlCommit),
 		"nowait_when_unique_conflict": fmt.Sprint(s.nowait),
-		"connection":                  "single loopback endpoint, autoCommit=true outside BeginTx, read committed, UTC",
-		"driver":                      "8.1.4.200, rwSeparate=0, doSwitch=0, driverReconnect=false, switchTimes=1, enRsCache=false",
-		"batch":                       "batchType=1, continueBatchOnError=false, batchAllowMaxErrors=0, maxRows=0, rowPrefetch=8",
-		"logging":                     "logLevel=off, statEnable=false",
+		"ifun_datetime_mode":          fmt.Sprint(s.dateMode), "time_mode": fmt.Sprint(s.timeMode),
+		"connection": "single loopback endpoint, autoCommit=true outside BeginTx, read committed, UTC",
+		"driver":     "8.1.4.200, rwSeparate=0, doSwitch=0, driverReconnect=false, switchTimes=1, enRsCache=false",
+		"batch":      "batchType=1, continueBatchOnError=false, batchAllowMaxErrors=0, maxRows=0, rowPrefetch=8",
+		"logging":    "logLevel=off, statEnable=false",
 	}
 }
 

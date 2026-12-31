@@ -114,12 +114,13 @@ func (r *Report) check(ctx context.Context, root *os.Root, run load.Run, c confi
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		enc, err := value.New(o.StableID, src.Plan.Rules, o.Columns)
+		enc, err := value.NewVersion(r.Encoding, o.StableID, src.Plan.Rules, o.Columns)
 		if err != nil {
 			return err
 		}
 		g, shape := run.Tables[i], before.Tables[i]
 		t := Table{ID: o.StableID, Generation: g.Number, SchemaHash: hex.EncodeToString(enc.Schema[:]),
+			TypeApprovalHash: o.TypeApprovalHash, BehaviorChanged: o.BehaviorChanged,
 			SourceFingerprint: o.Fingerprint, TargetShape: shape, Differences: []Difference{}, Problems: []string{}}
 		if !shape.Constraints {
 			r.Constraints = "failed"

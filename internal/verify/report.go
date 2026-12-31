@@ -41,6 +41,8 @@ type Table struct {
 	Generation        int          `json:"generation"`
 	SchemaHash        string       `json:"schema_contract_hash"`
 	SourceFingerprint string       `json:"source_structure_fingerprint"`
+	TypeApprovalHash  string       `json:"type_approval_hash,omitempty"`
+	BehaviorChanged   bool         `json:"behavior_changed,omitempty"`
 	TargetShape       TargetShape  `json:"target_structure"`
 	CaptureMatched    bool         `json:"source_matches_capture"`
 	Source            *Evidence    `json:"source,omitempty"`
@@ -96,11 +98,15 @@ type Report struct {
 }
 
 func newReport(r load.Run, p plan.Plan, m capture.Manifest) Report {
+	encoding := value.Version
+	if p.Rules == plan.LegacyRules {
+		encoding = value.LegacyVersion
+	}
 	return Report{FormatVersion: FormatVersion, Status: "VERIFYING", CreatedAt: time.Now().UTC(),
 		RunID: r.RunID, AttemptID: r.AttemptID, IdentityHash: r.IdentityHash, PlanHash: r.PlanHash, CaptureHash: r.CaptureHash,
 		SourceIdentity: r.SourceIdentity, TargetIdentity: r.TargetIdentity, EpochHash: r.EpochHash, EvidenceLevel: m.Epoch.Evidence.Level,
 		Level: p.Verification.Level, Mode: p.Verification.ContentMode, SourceProof: p.Verification.SourceProof,
-		Encoding: value.Version, Mapping: p.Rules, BucketBits: p.Verification.BucketBits, Coverage: Coverage{Approved: len(p.Objects)},
+		Encoding: encoding, Mapping: p.Rules, BucketBits: p.Verification.BucketBits, Coverage: Coverage{Approved: len(p.Objects)},
 		Tables: []Table{}, Constraints: "unverified", Sequences: "not_applicable", Identities: "not_applicable",
 		Views: ViewStatus{"not_applicable", "not_applicable"}, ApprovedLosses: []string{}, Excluded: []string{},
 		Unverified: []string{"full_verification_pending"},

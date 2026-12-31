@@ -99,6 +99,10 @@ func (m *migration) identify(ctx context.Context, env profile.Environment, guard
 		return artifact.ErrInvalid
 	}
 	for k, v := range live.Profile.Environment.Settings {
+		// Basic v1 profiles predate temporal mappings.
+		if (k == "ifun_datetime_mode" || k == "time_mode") && env.Settings[k] == "" {
+			continue
+		}
 		if env.Settings[k] != v {
 			return artifact.ErrInvalid
 		}

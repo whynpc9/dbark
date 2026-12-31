@@ -56,7 +56,7 @@ func digest(s string) bool {
 func (b Binding) valid() bool {
 	id, err := artifact.Hash(b.Identity)
 	if err != nil || id != b.IdentityHash || b.FormatVersion != RecoveryVersion || b.RunVersion != FormatVersion ||
-		b.RunID == "" || b.Encoding != capture.Encoding || b.Strategy != "prepared_row" ||
+		b.RunID == "" || b.Encoding == "" || b.Encoding != capture.EncodingFor(b.Rules) || b.Strategy != "prepared_row" ||
 		!digest(b.ControlHash) || len(b.Tables) == 0 {
 		return false
 	}

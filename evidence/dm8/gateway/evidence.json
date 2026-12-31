@@ -1,8 +1,8 @@
 {
   "format_version": 1,
-  "observed_at": "2026-12-31T10:33:35.311276465Z",
-  "environment_fingerprint": "f1098183621ad25b491e283ca4fd6ca9ec4c0454aa5aed59130c70563c5735ac",
-  "executable_sha256": "6a02b9ebdc616971d750335989bfd6d4a899a17ca5746f09c4e22ad5e91f7529",
+  "observed_at": "2026-12-31T15:10:03.096939297Z",
+  "environment_fingerprint": "964c1b8279b72a3835792f3542636fa09e0de9fafc22b403ae63b44241595d6b",
+  "executable_sha256": "1a8e620a50153c20b6282642557de71aceb2f5e06408f3a5a841b9e8bdb383bc",
   "observations": {
     "authentication": "password login succeeded",
     "auto_commit": "claim, writes and receipt shared session and transaction stamps; rollback removed both",
@@ -18,6 +18,7 @@
     "client_platform_matrix": "not tested",
     "commit_reconciliation": "unknown then already_done; no replay, one complete set of rows",
     "controller_mutex": "competing sessions timed out, release and reacquisition succeeded",
+    "core_types_v2": "independent BIT, float bits, BINARY, decimal, calendar, clock, local and offset FF7 readback matched",
     "datetime_offset": "independent native SQL formatting, byte and NULL checks matched all golden values",
     "ddl_reconciliation": "observed expected shape, absence after drop and expected shape after recreate",
     "deadlock_rollback": "observed wait, one DM -6403 victim, both updates rolled back",
@@ -33,6 +34,8 @@
     "lob_write_mode": "native lengths and every byte of both committed values matched",
     "local_timestamp": "independent native SQL formatting, byte and NULL checks matched all golden values",
     "max_bind_parameters": "last of 1024 parameters changed the result",
+    "max_decimal_precision": "negative DECIMAL(38,0) and least positive DECIMAL(38,38) exact via text",
+    "max_inline_row_bytes": "7900 bytes matched for both BINARY and VARBINARY on separate rows",
     "max_rows_unlimited": "4097 ordered rows, no gaps and clean EOF",
     "max_statement_bytes": "64 KiB statement with final bound operand executed",
     "max_verified_row_bytes": "native lengths and every byte of both committed values matched",

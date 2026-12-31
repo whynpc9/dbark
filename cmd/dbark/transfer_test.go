@@ -82,6 +82,8 @@ security: {encryption_key_env: KEY8}
 
 func (m *migration) approve(t *testing.T) {
 	t.Helper()
+	// Replanning against a different schema or target needs fresh approvals.
+	m.yaml, _, _ = strings.Cut(m.yaml, "policy: {type_approvals:")
 	writeFile(t, m.file("migration.yaml"), []byte(m.yaml))
 	m.cli(t, 0, "inspect", "--config", "migration.yaml", "--out", "inv.json")
 	inv, err := catalog.Read(m.file("inv.json"))
@@ -92,6 +94,13 @@ func (m *migration) approve(t *testing.T) {
 "database":"dbark8","server_fingerprint":"` + inv.Source.ServerFingerprint + `",
 "frozen_at":"2025-01-01T00:00:00Z","writes_stopped":true,"transactions_drained":true,"schema_frozen":true}`
 	writeFile(t, m.file("freeze.json"), []byte(m.proof))
+	m.cli(t, 3, "plan", "--config", "migration.yaml", "--inventory", "inv.json", "--out", "review")
+	var review plan.Plan
+	if json.Unmarshal([]byte(readFile(t, m.file("review/plan.json"))), &review) != nil {
+		t.Fatal("invalid review")
+	}
+	m.yaml += approveFixtureTypes(t, review)
+	writeFile(t, m.file("migration.yaml"), []byte(m.yaml))
 	result := m.cli(t, 0, "plan", "--config", "migration.yaml", "--inventory", "inv.json", "--out", "approved")
 	var summary struct {
 		Hash string `json:"plan_hash"`
@@ -103,6 +112,25 @@ func (m *migration) approve(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Only the synthetic fixture approves known structural differences.
+func approveFixtureTypes(t *testing.T, p plan.Plan) string {
+	t.Helper()
+	var hashes []string
+	for _, o := range p.Objects {
+		if o.Decision == plan.Auto {
+			continue
+		}
+		if o.Decision != plan.OverrideRequired || !o.BehaviorChanged || len(o.TypeApprovalHash) != 64 || len(o.Reasons) != 1 || o.Reasons[0] != "type_behavior_approval_required" {
+			t.Fatalf("unexpected planning refusal for %s: %v", o.Name, o.Reasons)
+		}
+		hashes = append(hashes, o.TypeApprovalHash)
+	}
+	if len(hashes) == 0 {
+		t.Fatal("fixture semantics were not disclosed")
+	}
+	return "policy: {type_approvals: [" + strings.Join(hashes, ", ") + "]}\n"
 }
 
 func (m *migration) capture(t *testing.T, name string, code int) capture.Manifest {
