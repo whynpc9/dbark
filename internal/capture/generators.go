@@ -75,10 +75,13 @@ func (r *Reader) positions(ctx context.Context) ([]Position, error) {
 				FROM sys.sequences WHERE object_id=OBJECT_ID(@name,'SO') AND HAS_PERMS_BY_NAME(@name,'OBJECT','VIEW DEFINITION')=1`,
 				sql.Named("name", o.Qualified())).Scan(&p.Current, &p.LastUsed, &p.Exhausted)
 		} else {
-			err = c.QueryRowContext(query, `SELECT CONVERT(bigint,last_value) FROM sys.identity_columns
+			// A never-used or truncated identity can have a pending DBCC
+			// reseed. Its last_value is NULL, even when the first value has
+			// changed. Read both fields in the same statement without allocating.
+			err = c.QueryRowContext(query, `SELECT CONVERT(bigint,IDENT_CURRENT(@name)),CONVERT(bigint,last_value)
+				FROM sys.identity_columns
 				WHERE object_id=OBJECT_ID(@name,'U') AND column_id=@ordinal`,
-				sql.Named("name", o.Qualified()), sql.Named("ordinal", o.Counter.Column)).Scan(&p.Current)
-			p.LastUsed = p.Current
+				sql.Named("name", o.Qualified()), sql.Named("ordinal", o.Counter.Column)).Scan(&p.Current, &p.LastUsed)
 		}
 		if err != nil {
 			return nil, err
@@ -107,28 +110,38 @@ func (r *Reader) CheckGenerators(ctx context.Context) error {
 // Validate before adding one, including at the signed BIGINT boundary.
 func continuation(c plan.Counter, p Position, high *int64) (int64, bool) {
 	if c.Cycle || c.Cached || c.Increment != 1 || c.Minimum > c.Start || c.Start > c.Maximum ||
-		p.Exhausted || p.Called != (p.LastUsed != nil) {
+		p.Current == nil || p.Exhausted || p.Called != (p.LastUsed != nil) {
 		return 0, false
 	}
+	next := *p.Current
+	advance := p.Called
 	switch c.Kind {
 	case "identity":
-		if !reflect.DeepEqual(p.Current, p.LastUsed) {
+		// IDENT_CURRENT is the first value when last_value is NULL and
+		// the previous value after a call (including DELETE then RESEED).
+		if p.LastUsed != nil && *p.LastUsed != next {
 			return 0, false
 		}
 	case "sequence":
-		if p.Current == nil || *p.Current < c.Minimum || *p.Current > c.Maximum ||
-			p.LastUsed != nil && (*p.LastUsed < c.Minimum || *p.LastUsed > *p.Current) {
+		if next < c.Minimum || next > c.Maximum ||
+			p.LastUsed != nil && (*p.LastUsed < c.Minimum || *p.LastUsed > next) {
 			return 0, false
 		}
+		advance = advance || next != c.Start
 	default:
 		return 0, false
 	}
-	next := c.Start
-	if p.Current != nil && (p.Called || *p.Current != c.Start) {
-		if *p.Current >= c.Maximum {
+	if advance {
+		if next >= c.Maximum {
 			return 0, false
 		}
-		next = max(next, *p.Current+1)
+		next++
+	}
+	if c.Kind == "sequence" {
+		next = max(c.Start, next)
+	}
+	if next < c.Minimum || next > c.Maximum {
+		return 0, false
 	}
 	if high != nil {
 		if *high >= c.Maximum {

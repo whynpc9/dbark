@@ -371,7 +371,7 @@ func (c Contract) CreateTable(o Entry) (string, error) {
 // CreateSeededTable materializes the approved identity placeholder only
 // after the seed has been computed and sealed against this table.
 func (c Contract) CreateSeededTable(o Entry, seed int64) (string, error) {
-	if o.Counter == nil || o.Kind != "table" || seed < o.Counter.Start || seed > o.Counter.Maximum {
+	if o.Counter == nil || o.Kind != "table" || seed < o.Counter.Minimum || seed > o.Counter.Maximum {
 		return "", artifact.ErrInvalid
 	}
 	return c.table(o, &seed)

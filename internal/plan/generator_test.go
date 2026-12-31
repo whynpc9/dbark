@@ -84,7 +84,11 @@ func TestIdentityApprovalAndTemplate(t *testing.T) {
 	if err != nil || !strings.Contains(ddl, "IDENTITY(2147483647,1)") {
 		t.Fatal("approved seed missing")
 	}
-	for _, bad := range []int64{0, math.MaxInt32 + 1} {
+	ddl, err = p.CreateSeededTable(p.Objects[0], -5)
+	if err != nil || !strings.Contains(ddl, "IDENTITY(-5,1)") {
+		t.Fatal("reseed below declared start was lost")
+	}
+	for _, bad := range []int64{math.MinInt32 - 1, math.MaxInt32 + 1} {
 		if _, err := p.CreateSeededTable(p.Objects[0], bad); err == nil {
 			t.Fatal("outside domain")
 		}

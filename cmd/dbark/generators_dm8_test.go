@@ -79,6 +79,12 @@ CREATE TABLE gen15.consumed (id INT IDENTITY(1000,1) PRIMARY KEY, n INT DEFAULT 
 INSERT gen15.consumed DEFAULT VALUES
 INSERT gen15.consumed DEFAULT VALUES
 DELETE gen15.consumed
+DBCC CHECKIDENT('gen15.consumed', RESEED, 2000) WITH NO_INFOMSGS
+CREATE TABLE gen15.unused (id BIGINT IDENTITY(30,1) PRIMARY KEY)
+CREATE TABLE gen15.emptied (id INT IDENTITY(30,1) PRIMARY KEY)
+INSERT gen15.emptied DEFAULT VALUES
+TRUNCATE TABLE gen15.emptied
+DBCC CHECKIDENT('gen15.emptied', RESEED, -5) WITH NO_INFOMSGS
 CREATE TABLE gen15.fresh (n INT PRIMARY KEY DEFAULT NEXT VALUE FOR gen15.fresh_seq, id INT IDENTITY(35,1))`)
 	m.dir = t.TempDir()
 	base, _, _ := strings.Cut(m.yaml, "policy: {type_approvals:")
@@ -100,7 +106,8 @@ CREATE TABLE gen15.fresh (n INT PRIMARY KEY DEFAULT NEXT VALUE FOR gen15.fresh_s
 	configure()
 	m.cli(t, 0, "inspect", "--config", "migration.yaml", "--out", "inv.json")
 	review := m.generatorPlan(t, "review", 3)
-	want := map[string]string{"hist": "reseed_identity", "consumed": "reseed_identity", "fresh": "reseed_identity", "by_state": "disable_cache"}
+	want := map[string]string{"hist": "reseed_identity", "consumed": "reseed_identity", "fresh": "reseed_identity",
+		"unused": "reseed_identity", "emptied": "reseed_identity", "by_state": "disable_cache"}
 	for _, o := range review.Objects {
 		if o.Decision == plan.Blocked || o.Decision == plan.Unverified {
 			t.Fatalf("unexpected refusal %s %s %v", o.Name, o.Decision, o.Reasons)
@@ -129,13 +136,22 @@ CREATE TABLE gen15.fresh (n INT PRIMARY KEY DEFAULT NEXT VALUE FOR gen15.fresh_s
 	configure()
 	m.plan = m.generatorPlan(t, "approved", 0)
 	ddl := readFile(t, m.file("approved/ddl.sql"))
-	if len(m.plan.Tables()) != 3 || len(m.plan.Generators()) != 7 || !strings.Contains(ddl, `"DBARK_PROBE"."by_data".NEXTVAL`) ||
+	if len(m.plan.Tables()) != 5 || len(m.plan.Generators()) != 9 || !strings.Contains(ddl, `"DBARK_PROBE"."by_data".NEXTVAL`) ||
 		strings.LastIndex(ddl, "CREATE SEQUENCE") > strings.Index(ddl, "CREATE TABLE") || !strings.Contains(ddl, "IDENTITY(:dbark_capture_seed,1)") {
 		t.Fatal("unexpected DDL order or generator mapping")
 	}
 	writeFile(t, m.file("freeze.json"), []byte(m.proof))
 	m.capture(t, "no-freeze", 3)
 	m.freezeGenerators(t)
+	m.capture(t, "capture.json", 0)
+	// No rows or last_value change on this never-used identity. The
+	// pending reseed alone must invalidate the old capture.
+	m.db.SQL(t, `USE dbark8
+DBCC CHECKIDENT('gen15.unused', RESEED, 9007199254740995) WITH NO_INFOMSGS`)
+	m.cli(t, 7, m.applyArgs("reseeded")...)
+	if err := os.Rename(m.file("capture.json"), m.file("before-reseed")); err != nil {
+		t.Fatal(err)
+	}
 	m.capture(t, "capture.json", 0)
 	// Allocate a range without changing any table. The old epoch must now
 	// fail preflight before creating the target namespace's control objects.
@@ -147,7 +163,8 @@ EXEC sys.sp_sequence_get_range @sequence_name='gen15.standalone', @range_size=4,
 		t.Fatal(err)
 	}
 	sealed := m.capture(t, "capture.json", 0)
-	next := map[string]int64{"hist": 9007199254740994, "consumed": 1002, "fresh": 35, "by_data": 1115, "by_state": 43, "fresh_seq": 8, "standalone": 81}
+	next := map[string]int64{"hist": 9007199254740994, "consumed": 2001, "fresh": 35, "unused": 9007199254740995, "emptied": -5,
+		"by_data": 1115, "by_state": 43, "fresh_seq": 8, "standalone": 81}
 	var seq string
 	for i, o := range m.plan.Generators() {
 		if o.Name == "by_data" {
@@ -155,6 +172,9 @@ EXEC sys.sp_sequence_get_range @sequence_name='gen15.standalone', @range_size=4,
 		}
 		if sealed.Generators[i].Next != next[o.Name] {
 			t.Fatalf("unsafe continuation for %s", o.Name)
+		}
+		if o.Kind == "table" && sealed.Epoch.Positions[i].Called != (o.Name == "hist" || o.Name == "consumed") {
+			t.Fatalf("incorrect source allocation flag for %s", o.Name)
 		}
 	}
 	if got := m.db.SQL(t, `SELECT COUNT(*) FROM dbark8.sys.sequences WHERE name IN ('fresh_seq','by_data') AND last_used_value IS NULL`); got != "2" {
@@ -173,7 +193,7 @@ EXEC sys.sp_sequence_get_range @sequence_name='gen15.standalone', @range_size=4,
 			t.Fatalf("did not interrupt %s (exit %d)", point, got.Code)
 		}
 		dest.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE.DDL_STEPS WHERE STEP_STATE='INTENT')=1
- AND (SELECT COUNT(*) FROM DBARK_PROBE.TABLE_RECEIPTS)=3`)
+ AND (SELECT COUNT(*) FROM DBARK_PROBE.TABLE_RECEIPTS)=5`)
 	}
 	interrupt("before_sequence_alter", m.applyArgs("run")...)
 	if err := os.Rename(m.file("approved"), m.file("plan")); err != nil {
@@ -181,7 +201,7 @@ EXEC sys.sp_sequence_get_range @sequence_name='gen15.standalone', @range_size=4,
 	}
 	interrupt("after_sequence_alter", "resume", "--run-dir", "run")
 	m.cli(t, 0, "resume", "--run-dir", "run")
-	dest.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE.DDL_STEPS WHERE STEP_STATE='EXPECTED')=10
+	dest.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE.DDL_STEPS WHERE STEP_STATE='EXPECTED')=14
  AND (SELECT COUNT(*) FROM DBARK_PROBE."hist")=4 AND EXISTS(SELECT 1 FROM DBARK_PROBE."hist" WHERE "id"=0 AND "n" IS NULL)`)
 	resume := func(change string, code int) {
 		t.Helper()
@@ -196,7 +216,7 @@ COMMIT;`)
 	dest.AssertSQL(t, `(SELECT LAST_NUMBER FROM DBA_SEQUENCES WHERE SEQUENCE_OWNER='DBARK_PROBE' AND SEQUENCE_NAME='by_data')=1116`)
 	resume(`ALTER SEQUENCE DBARK_PROBE."by_data" CURRENT VALUE 11;`, 0)
 	r := m.verify(t, 0)
-	if r.Identities != "validated" || r.Sequences != "validated" || r.Coverage.Matched != 3 || len(r.Generators) != 7 || r.Conclusion != "passed_with_approved_changes" {
+	if r.Identities != "validated" || r.Sequences != "validated" || r.Coverage.Matched != 5 || len(r.Generators) != 9 || r.Conclusion != "passed_with_approved_changes" {
 		t.Fatal("missing generator evidence")
 	}
 	for _, g := range r.Generators {
@@ -206,7 +226,7 @@ COMMIT;`)
 	}
 	for _, file := range []string{"inv.json", "plan/plan.json", "plan/ddl.sql", "capture.json", "run/verify.json", "run/run.json"} {
 		doc := readFile(t, m.file(file))
-		if strings.Contains(doc, "9007199254740993") || strings.Contains(doc, "9007199254740994") {
+		if strings.Contains(doc, "9007199254740993") || strings.Contains(doc, "9007199254740994") || strings.Contains(doc, "9007199254740995") {
 			t.Fatalf("cleartext boundary in %s", file)
 		}
 	}
@@ -219,21 +239,35 @@ COMMIT;`)
 	// These trial writes happen only on this disposable database after
 	// verification. Never rewind or clean the migrated generator on failure.
 	dest.Admin(t, `SELECT DBARK_PROBE."standalone".NEXTVAL FROM DUAL;`)
-	if bad := m.verify(t, 6); bad.Sequences != "failed" || bad.Identities != "validated" || bad.Coverage.Matched != 3 {
+	if bad := m.verify(t, 6); bad.Sequences != "failed" || bad.Identities != "validated" || bad.Coverage.Matched != 5 {
 		t.Fatal("failed to distinguish sequence use from table drift")
 	}
 	dest.Admin(t, `INSERT INTO DBARK_PROBE."hist" DEFAULT VALUES;
 INSERT INTO DBARK_PROBE."consumed" DEFAULT VALUES;
 INSERT INTO DBARK_PROBE."fresh" DEFAULT VALUES;
+INSERT INTO DBARK_PROBE."unused" DEFAULT VALUES;
+INSERT INTO DBARK_PROBE."emptied" DEFAULT VALUES;
 COMMIT;`)
 	dest.AssertSQL(t, `EXISTS (SELECT 1 FROM DBARK_PROBE."hist" WHERE "id"=9007199254740994 AND "n"=1115)
- AND EXISTS (SELECT 1 FROM DBARK_PROBE."consumed" WHERE "id"=1002 AND "n"=43)
+ AND EXISTS (SELECT 1 FROM DBARK_PROBE."consumed" WHERE "id"=2001 AND "n"=43)
+ AND EXISTS (SELECT 1 FROM DBARK_PROBE."unused" WHERE "id"=9007199254740995)
+ AND EXISTS (SELECT 1 FROM DBARK_PROBE."emptied" WHERE "id"=-5)
  AND EXISTS (SELECT 1 FROM DBARK_PROBE."fresh" WHERE "id"=35 AND "n"=8)`)
 	dest.Admin(t, `INSERT INTO DBARK_PROBE."hist" DEFAULT VALUES;
 COMMIT;`)
 	if bad := m.verify(t, 6); bad.Sequences != "failed" || bad.Identities != "failed" {
 		t.Fatal("accepted post-cutover writes")
 	}
+	// End the freeze on this disposable source and confirm the actual first
+	// values independently. Supply n explicitly to avoid using the sequence.
+	m.db.SQL(t, `USE dbark8
+INSERT gen15.unused DEFAULT VALUES
+INSERT gen15.emptied DEFAULT VALUES
+INSERT gen15.consumed(n) VALUES (NULL);
+IF NOT EXISTS(SELECT 1 FROM gen15.unused WHERE id=9007199254740995)
+ OR NOT EXISTS(SELECT 1 FROM gen15.emptied WHERE id=-5)
+ OR NOT EXISTS(SELECT 1 FROM gen15.consumed WHERE id=2001)
+ THROW 50000, 'unexpected source identity after reseed', 1;`)
 }
 
 func TestGeneratorsSQLServerDM8SequenceOnly(t *testing.T) {

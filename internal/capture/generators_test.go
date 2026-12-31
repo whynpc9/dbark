@@ -30,8 +30,17 @@ func TestContinuation(t *testing.T) {
 		{"range", seq, Position{Current: v(201), LastUsed: v(20), Called: true}, v(8), 202, true},
 		{"reserved only", seq, Position{Current: v(12)}, nil, 13, true},
 		{"manual value", seq, used(11), v(91), 92, true},
-		{"not generated", id, Position{}, nil, 7, true},
-		{"negative history", id, used(-5), v(-4), 7, true},
+		{"not generated", id, Position{Current: v(7)}, nil, 7, true},
+		{"unused reseed", id, Position{Current: v(9007199254740993)}, nil, 9007199254740993, true},
+		{"truncated and reseeded below original seed", id, Position{Current: v(-3)}, nil, -3, true},
+		{"deleted and reseeded", id, used(99), nil, 100, true},
+		{"negative history", id, used(-5), v(-4), -3, true},
+		{"unused identity at limit", id, Position{Current: v(id.Maximum)}, nil, id.Maximum, true},
+		{"unused identity above limit", id, Position{Current: v(math.MaxInt64)}, nil, 0, false},
+		{"unused identity below limit", id, Position{Current: v(math.MinInt64)}, nil, 0, false},
+		{"missing identity position", id, Position{}, nil, 0, false},
+		{"mismatched identity state", id, Position{Current: v(6), LastUsed: v(5), Called: true}, nil, 0, false},
+		{"bound higher than reseed", id, used(3), v(101), 102, true},
 		{"near limit", seq, used(math.MaxInt64 - 1), nil, math.MaxInt64, true},
 		{"limit", seq, used(math.MaxInt64), nil, 0, false},
 		{"bound at limit", seq, used(9), v(math.MaxInt64), 0, false},
@@ -40,7 +49,6 @@ func TestContinuation(t *testing.T) {
 		{"missing sequence position", seq, Position{}, nil, 0, false},
 		{"invalid call flag", seq, Position{Current: v(7), Called: true}, nil, 0, false},
 		{"inconsistent history", seq, Position{Current: v(12), LastUsed: v(15), Called: true}, nil, 0, false},
-		{"inconsistent identity", id, Position{Current: v(7)}, nil, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ok := continuation(tc.c, tc.p, tc.high)

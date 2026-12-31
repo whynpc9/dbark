@@ -11,7 +11,7 @@
 | 绑定的默认值 | 整个表达式为 `NEXT VALUE FOR schema.sequence`，列类型一致，目录中能双向核对序列、默认约束、表和列。使用目标映射生成限定名。另需 `integer_structure`。 |
 | 无法验证的形态 | 非单位步长、降序、循环、共享、类型别名、额外运算、不可解析的调用、范围外或被排除的消费者均阻断。排除依赖对象不能把共享序列变成独立序列。 |
 
-源端沿用[目录授权](../scope/README.md)。含序列时还要能读 `sys.sequences` 和 `sys.sql_expression_dependencies` 并查看序列定义。工具不需要取号用的 `UPDATE` 权限。源端只查询 [sys.identity_columns](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-identity-columns-transact-sql?view=sql-server-ver16) 和 [sys.sequences](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-sequences-transact-sql?view=sql-server-ver16) 等目录来确定状态。检查与封存均不试取源端号码。目标端含序列时在建控制表前预检 `CREATE SEQUENCE`，自增列需要能读本用户的 `DBMS_METADATA.GET_DDL` 表定义。
+源端沿用[目录授权](../scope/README.md)。含序列时还要能读 `sys.sequences` 和 `sys.sql_expression_dependencies` 并查看序列定义。工具不需要取号用的 `UPDATE` 权限。源端通过 [sys.identity_columns](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-identity-columns-transact-sql?view=sql-server-ver16)、[IDENT_CURRENT](https://learn.microsoft.com/en-us/sql/t-sql/functions/ident-current-transact-sql?view=sql-server-ver16) 和 [sys.sequences](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-sequences-transact-sql?view=sql-server-ver16) 等只读查询确定状态。检查与封存均不试取源端号码。目标端含序列时在建控制表前预检 `CREATE SEQUENCE`，自增列需要能读本用户的 `DBMS_METADATA.GET_DDL` 表定义。
 
 在 `plan.json` 核对 `generator`、`target_generator`、`structure_changes` 与目标映射。按[结构审批流程](../structure/README.md)先填写对象的 `stable_id`、动作、审批记录号及所需列序号，在新目录重做计划。复核后填入每项返回的 `approval_hash`，再生成最终计划并独立保存 `plan_hash`。示例中尖括号内容需全部替换。
 
@@ -48,13 +48,12 @@ policy:
 
 每个纳入计划的序列都需要一项用途声明。只有自增列时可省略 `sequence_usage`。没有已绑定默认值的独立序列须使用第二种声明。有其他绑定或用途不明时停止迁移。
 
-[封存算法](../../internal/capture/generators.go)在计划审批后读取动态状态，并扫描全部绑定列。自增列读取 `last_value`，序列分别保存 `current_value`、`last_used_value`、已调用和耗尽标记。对于步长 1 的已验证形态，续接值取以下候选的最大值。
+[封存算法](../../internal/capture/generators.go)在计划审批后读取动态状态，并扫描全部绑定列。对于步长 1 的已验证形态，先按生成器类型求出源端的安全续接位置。
 
-1. 源声明的起点。
-2. 已消耗或已预留的源位置加 1。尚未调用且位置仍等于起点的序列保留起点。已清空表仍使用源位置。
-3. 绑定列的最大非 NULL 值加 1。所有行均为空值或没有绑定列时省略此项。
+- 自增列同时读取 `IDENT_CURRENT` 和 `last_value`。新表或 `TRUNCATE` 后的表可能经过 [DBCC CHECKIDENT 重设](https://learn.microsoft.com/en-us/sql/t-sql/database-console-commands/dbcc-checkident-transact-sql?view=sql-server-ver16)。此时 `last_value` 仍为空，直接用 `IDENT_CURRENT` 作为首次取值，允许低于建表种子。已有分配记录时，包括 `DELETE` 清空后再重设的情况，要求两项相等并加 1。无法读取当前位置时阻断。
+- 序列保存 `current_value`、`last_used_value`、已调用和耗尽标记。已消耗或已预留的源位置加 1，且不低于声明起点。尚未调用且位置仍等于起点的序列保留起点。
 
-加法前先核对上限，耗尽、状态矛盾或无法安全续接时封存返回 3。动态位置、列最大值和最终续接值只进入加密载荷。封存前后复读位置，装载、恢复和验收重新核对源状态。单独预留号段也会使旧封存失效。
+若绑定列有非 NULL 值，再与列最大值加 1 比较，取较大者。加法前先核对上限，耗尽、状态矛盾或无法安全续接时封存返回 3。动态位置、列最大值和最终续接值只进入加密载荷。封存前后复读位置，装载、恢复和验收重新核对源状态。单独预留号段或改变待用的自增值也会使旧封存失效。
 
 ## 目标执行与中断处理
 
@@ -79,8 +78,10 @@ policy:
 | 样例 | 首次自动取值 |
 | --- | --- |
 | 大于 2⁵³ 的显式历史主键，默认列有手工高值 1114 | 自增 9007199254740994，序列 1115 |
-| 两次插入后删除全部行 | 自增 1002，序列 43 |
+| 两次插入后 `DELETE` 清空并重设为 2000 | 自增 2001，序列 43 |
 | 从未插入的表 | 自增 35，序列 8 |
+| 新表的自增值重设为 9007199254740995 | 自增 9007199254740995 |
+| `TRUNCATE` 后将自增值从 30 重设为 −5 | 自增 −5 |
 
 还覆盖仅序列计划、在起点预留一个值、耗尽、缺少授权、序列调整前后进程退出、同名对象替换、篡改步长和单独取号。连接池测试强制复用同一会话，分别检查提交和回滚后的显式写入被拒绝。
 

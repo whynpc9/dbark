@@ -74,7 +74,7 @@ func counter(o *Entry) *Counter {
 		o.refuse("shared_sequence_unverified")
 	}
 	start, ok := number(g.Start)
-	c := &Counter{Start: start, Increment: 1, Rule: "frozen_high_water_unit_v1", Minimum: math.MinInt32, Maximum: math.MaxInt32}
+	c := &Counter{Start: start, Increment: 1, Minimum: math.MinInt32, Maximum: math.MaxInt32}
 	switch g.Type {
 	case "int":
 	case "bigint":
@@ -85,6 +85,7 @@ func counter(o *Entry) *Counter {
 	switch o.Kind {
 	case "table":
 		c.Kind, c.TableID, c.Column = "identity", o.StableID, g.Column
+		c.Rule = "frozen_identity_current_unit_v1"
 		// On this DM8 build BIGINT identity reserves the two endpoints.
 		// The column itself can still hold historical signed integer values.
 		if g.Type == "bigint" {
@@ -99,6 +100,7 @@ func counter(o *Entry) *Counter {
 		}
 	case "sequence":
 		c.Kind = "sequence"
+		c.Rule = "frozen_high_water_unit_v1"
 		lo, validLo := number(g.Minimum)
 		hi, validHi := number(g.Maximum)
 		if !validLo || !validHi || lo >= hi || lo < c.Minimum || hi > c.Maximum || g.Column != 0 ||
