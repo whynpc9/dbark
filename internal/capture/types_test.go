@@ -89,7 +89,7 @@ func TestPreflightDiagnosticsAndLimits(t *testing.T) {
 		t.Fatal("unsafe or missing diagnostic")
 	}
 	o.Columns = []catalog.Column{{Type: "binary", MaxBytes: 4100, Nullable: true}, {Type: "varbinary", MaxBytes: 4000}}
-	if _, err := r.decode(o, Row{nil, make([]byte, 4000)}, nil); !errors.Is(err, ErrLimit) {
+	if _, err := r.decode(o, Row{nil, make([]byte, 4000)}, nil); !errors.Is(err, ErrLimit) || !errors.Is(err, ErrValue) {
 		t.Fatal("nullable fixed column lost its slot")
 	}
 	if _, err := r.decode(o, Row{nil, make([]byte, 3000)}, nil); err != nil {
@@ -111,8 +111,12 @@ func TestPreflightDiagnosticsAndLimits(t *testing.T) {
 		}
 	}
 	r.Limits.MaxValueBytes = 2048
-	if _, err := r.decode(o, Row{nil, make([]byte, 3000)}, nil); !errors.Is(err, ErrLimit) {
-		t.Fatal("value exceeded configured limit")
+	if _, err := r.decode(o, Row{nil, make([]byte, 3000)}, nil); !errors.Is(err, ErrLimit) || errors.Is(err, ErrValue) {
+		t.Fatal("local budget reported as a value contract violation")
+	}
+	r.Profile.Profile.Capabilities["max_verified_value_bytes"] = profile.Capability{VerifiedBytes: 2000}
+	if _, err := r.decode(o, Row{nil, make([]byte, 3000)}, nil); !errors.Is(err, ErrLimit) || !errors.Is(err, ErrValue) {
+		t.Fatal("local budget hid an approved target limit violation")
 	}
 }
 

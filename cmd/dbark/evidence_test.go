@@ -105,8 +105,8 @@ func prepareEvidenceExport(t *testing.T) (*migration, string) {
 	m.db.SQL(t, `USE dbark8
 CREATE TABLE dbo.key19 (id int NOT NULL PRIMARY KEY, n int)
 INSERT dbo.key19 VALUES(1,1),(2,2),(3,3),(4,4),(5,5)
-CREATE TABLE dbo.heap19 (n int)
-INSERT dbo.heap19 VALUES(1),(1),(2),(2),(3)`)
+CREATE TABLE dbo.heap19 (n int, fixed nchar(4), payload varbinary(8000))
+INSERT dbo.heap19(n) VALUES(1),(1),(2),(2),(3)`)
 	m.dir = t.TempDir()
 	m.yaml = strings.Replace(m.yaml, "security: {", "security: {spool_dir: scratch, ", 1)
 	m.approve(t)
@@ -246,6 +246,77 @@ func TestCaptureSQLServerEvidenceExportStartup(t *testing.T) {
 	}
 }
 
+// SQL Server accepts this supplementary character in NCHAR(4). Its padded
+// value no longer satisfies the approved target's fixed-width contract.
+func (m migration) invalidFixedValue(t *testing.T, heap bool, check func()) {
+	t.Helper()
+	if heap {
+		m.db.SQL(t, "UPDATE dbark8.dbo.heap19 SET fixed=N'🧪' WHERE n=3")
+		defer m.db.SQL(t, "UPDATE dbark8.dbo.heap19 SET fixed=NULL WHERE n=3")
+	} else {
+		m.db.SQL(t, `UPDATE dbark8.dbo.[order"line]]s] SET nfixed=N'🧪' WHERE [a]]b]=0`)
+		defer m.db.SQL(t, `UPDATE dbark8.dbo.[order"line]]s] SET nfixed=NULL WHERE [a]]b]=0`)
+	}
+	check()
+}
+
+func TestCaptureSQLServerEvidenceDecode(t *testing.T) {
+	m, _ := prepareEvidenceExport(t)
+	for _, name := range []string{"keyed", "heap", "spool"} {
+		t.Run(name, func(t *testing.T) {
+			args, dir := m.exportArgs(name), m.file(name)
+			point := "after_heap_block"
+			if name == "keyed" {
+				point = "after_keyed_block"
+			} else if name == "spool" {
+				args, dir = m.tableSpoolArgs("capture.json")
+			}
+			m.interruptExport(t, dir, point, args...)
+			m.invalidFixedValue(t, name != "keyed", func() { m.cli(t, 3, args...) })
+			failed := exportFiles(t, dir)
+			if failed["source-interrupted"] == "" || failed["manifest.dbk"] != "" {
+				t.Fatal("unrepresentable source change did not invalidate the export")
+			}
+			if m.cli(t, 3, args...) != "" || !maps.Equal(failed, exportFiles(t, dir)) {
+				t.Fatal("restoring the source allowed a rejected export to advance")
+			}
+		})
+	}
+	t.Run("initial_preflight", func(t *testing.T) {
+		args := m.exportArgs("initial")
+		m.invalidFixedValue(t, false, func() { m.cli(t, 3, args...) })
+		m.cli(t, 0, args...)
+	})
+	t.Run("target_limit", func(t *testing.T) {
+		args, dir := m.exportArgs("wide"), m.file("wide")
+		m.interruptExport(t, dir, "after_heap_block", args...)
+		func() {
+			m.db.SQL(t, "UPDATE dbark8.dbo.heap19 SET payload=CONVERT(varbinary(8000),REPLICATE('Z',7900)) WHERE n=3")
+			defer m.db.SQL(t, "UPDATE dbark8.dbo.heap19 SET payload=NULL WHERE n=3")
+			m.cli(t, 3, args...)
+		}()
+		if exportFiles(t, dir)["source-interrupted"] == "" {
+			t.Fatal("source value exceeded the approved inline size without invalidating the export")
+		}
+		m.cli(t, 3, args...)
+	})
+	t.Run("local_limit", func(t *testing.T) {
+		args, dir := m.exportArgs("limit"), m.file("limit")
+		m.interruptExport(t, dir, "after_keyed_block", args...)
+		tight := strings.Replace(m.yaml, "limits: {", "limits: {max_value_bytes: 1, ", 1)
+		writeFile(t, m.file("tight.yaml"), []byte(tight))
+		out := m.bin.RunIn(t, m.dir, m.env, append(args, "--config", "tight.yaml")...)
+		m.safe(t, out.Stdout+out.Stderr)
+		if out.Code != 3 || !strings.Contains(out.Stderr, "check=value_bytes") {
+			t.Fatal("expected the local value budget to reject a row", out)
+		}
+		if exportFiles(t, dir)["source-interrupted"] != "" {
+			t.Fatal("a local value budget was mistaken for a source change")
+		}
+		m.cli(t, 0, args...)
+	})
+}
+
 func TestCaptureSQLServerEvidenceExportBlocks(t *testing.T) {
 	m, _ := prepareEvidenceExport(t)
 	// The audit remains valid. Change the last, still unwritten range or
@@ -254,10 +325,10 @@ func TestCaptureSQLServerEvidenceExportBlocks(t *testing.T) {
 		{"key_value", "after_keyed_block", "UPDATE dbo.key19 SET n=99 WHERE id=5", "UPDATE dbo.key19 SET n=5 WHERE id=5"},
 		{"key_short", "after_keyed_block", "DELETE dbo.key19 WHERE id=5", "INSERT dbo.key19 VALUES(5,5)"},
 		{"key_extra", "after_keyed_block", "INSERT dbo.key19 VALUES(6,6)", "DELETE dbo.key19 WHERE id=6"},
-		{"heap_short", "after_heap_block", "DELETE dbo.heap19 WHERE n=3", "INSERT dbo.heap19 VALUES(3)"},
-		{"heap_extra", "after_heap_block", "INSERT dbo.heap19 VALUES(4)", "DELETE dbo.heap19 WHERE n=4"},
+		{"heap_short", "after_heap_block", "DELETE dbo.heap19 WHERE n=3", "INSERT dbo.heap19(n) VALUES(3)"},
+		{"heap_extra", "after_heap_block", "INSERT dbo.heap19(n) VALUES(4)", "DELETE dbo.heap19 WHERE n=4"},
 		{"heap_value", "after_heap_block", "UPDATE dbo.heap19 SET n=9 WHERE n=3", "UPDATE dbo.heap19 SET n=3 WHERE n=9"},
-		{"spool_extra", "after_heap_block", "INSERT dbo.heap19 VALUES(4)", "DELETE dbo.heap19 WHERE n=4"},
+		{"spool_extra", "after_heap_block", "INSERT dbo.heap19(n) VALUES(4)", "DELETE dbo.heap19 WHERE n=4"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args, dir := m.exportArgs(tc.name), m.file(tc.name)

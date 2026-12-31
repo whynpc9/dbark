@@ -41,7 +41,7 @@ func (r *Reader) FullScan(ctx context.Context, o plan.Entry, sealed Table, visit
 	d := newDigest(o.StableID)
 	same := true
 	observed := domains(o)
-	err := r.scan(ctx, o, Chunk{}, observed, func(key int64, row decoded) error {
+	err := r.scan(ctx, compareRows, o, Chunk{}, observed, func(key int64, row decoded) error {
 		if err := visit(row.projected); err != nil {
 			return err
 		}

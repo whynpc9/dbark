@@ -14,7 +14,7 @@ import (
 
 // whole scans the original values in an arbitrary order. Only encrypted
 // pages of fixed-size hashes spill to disk. No row data is spooled.
-func (r *Reader) whole(ctx context.Context, o plan.Entry, observed []Domain, visit func(decoded) error) (multiset.Summary, error) {
+func (r *Reader) whole(ctx context.Context, purpose scanPurpose, o plan.Entry, observed []Domain, visit func(decoded) error) (multiset.Summary, error) {
 	root, err := multiset.OpenSpool(r.SpoolDir)
 	if err != nil {
 		return multiset.Summary{}, err
@@ -29,7 +29,7 @@ func (r *Reader) whole(ctx context.Context, o plan.Entry, observed []Domain, vis
 		return multiset.Summary{}, err
 	}
 	return multiset.Measure(ctx, root, r.Limits, r.Plan.Verification.BucketBits, enc, count, func(add func([]any) error) error {
-		return r.scan(ctx, o, Chunk{}, observed, func(_ int64, row decoded) error {
+		return r.scan(ctx, purpose, o, Chunk{}, observed, func(_ int64, row decoded) error {
 			if err := add(row.original); err != nil {
 				return err
 			}
@@ -78,7 +78,7 @@ func (r Reader) TransferWhole(ctx context.Context, o plan.Entry, t Table, commit
 		return nil
 	}
 	observed := domains(o)
-	full, err := r.whole(ctx, o, observed, func(row decoded) error {
+	full, err := r.whole(ctx, transferRows, o, observed, func(row decoded) error {
 		read()
 		if seen >= t.Rows {
 			return r.invalidate(artifact.ErrInvalid)
@@ -120,7 +120,7 @@ func (r *Reader) MeasureSource(ctx context.Context, root *os.Root, enc value.Enc
 	transformed := slices.ContainsFunc(o.Mappings, func(m plan.Mapping) bool { return m.Transform != nil })
 	if unordered && transformed {
 		observed := domains(o)
-		raw, err := r.whole(ctx, o, observed, nil)
+		raw, err := r.whole(ctx, compareRows, o, observed, nil)
 		if err != nil {
 			return raw, false, err
 		}
@@ -140,7 +140,7 @@ func (r *Reader) MeasureSource(ctx context.Context, root *os.Root, enc value.Enc
 	observed := domains(o)
 	left, err := multiset.Measure(ctx, root, r.Limits, r.Plan.Verification.BucketBits, enc, count, func(visit func([]any) error) error {
 		if unordered {
-			return r.scan(ctx, o, Chunk{}, observed, func(_ int64, d decoded) error { return visit(d.projected) })
+			return r.scan(ctx, compareRows, o, Chunk{}, observed, func(_ int64, d decoded) error { return visit(d.projected) })
 		}
 		var err error
 		same, err = r.FullScan(ctx, o, t, visit)

@@ -171,7 +171,7 @@ func (r *Reader) transferScan(ctx context.Context, o plan.Entry, c Chunk, visit 
 		}
 		return r.archive.scan(ctx, r, o, c, nil, visit)
 	}
-	return r.scan(ctx, o, c, nil, visit)
+	return r.scan(ctx, transferRows, o, c, nil, visit)
 }
 
 // scan consumes the approved files only. Rechecking the encrypted byte

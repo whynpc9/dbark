@@ -275,6 +275,42 @@ func TestEvidenceSQLServerDM8(t *testing.T) {
 			})
 		}
 	})
+	t.Run("decode", func(t *testing.T) {
+		for _, phase := range []string{"apply", "verify"} {
+			t.Run(phase, func(t *testing.T) {
+				c := isolated(t, db, source, "DBARK_DECODE_"+strings.ToUpper(phase))
+				c.captureAudited(t)
+				retry := "resume"
+				if phase == "verify" {
+					c.cli(t, 0, c.applyArgs("run")...)
+					c.approveResume(t)
+					retry = "verify"
+				}
+				c.invalidFixedValue(t, false, func() {
+					if phase == "apply" {
+						c.cli(t, 3, c.applyArgs("run")...)
+						c.approveResume(t)
+						c.visible(t, false)
+						return
+					}
+					c.cli(t, 6, "verify", "--run-dir", "run")
+					var report verify.Report
+					if json.Unmarshal([]byte(readFile(t, c.file("run/verify.json"))), &report) != nil ||
+						report.Status != "BLOCKED" || report.ReadyForCutover || !slices.Contains(report.Unverified, "invalid_comparison_value") {
+						t.Fatal("lost the failed comparison report")
+					}
+				})
+				if _, err := os.Stat(c.file("run/source-interrupted")); err != nil {
+					t.Fatal("missing durable interruption record", err)
+				}
+				before := c.status(t).Target
+				c.cli(t, 3, retry, "--run-dir", "run")
+				if !reflect.DeepEqual(before, c.status(t).Target) {
+					t.Fatal("repaired source let the rejected run advance")
+				}
+			})
+		}
+	})
 	t.Run("immutable_source", func(t *testing.T) {
 		c := isolated(t, db, source, "DBARK_FIXED")
 		c.dir = t.TempDir()

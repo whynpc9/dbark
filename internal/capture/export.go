@@ -271,7 +271,7 @@ func (r *Reader) exportTable(ctx context.Context, s *spool.Store, first spool.Re
 // suspends it to finish one file, never to persist a source position.
 func (r *Reader) heapRows(ctx context.Context, o plan.Entry) iter.Seq2[Row, error] {
 	return func(yield func(Row, error) bool) {
-		err := r.scan(ctx, o, Chunk{}, nil, func(_ int64, d decoded) error {
+		err := r.scan(ctx, transferRows, o, Chunk{}, nil, func(_ int64, d decoded) error {
 			if !yield(d.original, nil) {
 				return context.Canceled
 			}
@@ -329,7 +329,7 @@ func (r *Reader) exportBlocks(ctx context.Context, s *spool.Store, o plan.Entry,
 				}
 				if !heap {
 					c := t.Table.Chunks[n]
-					if err := r.scan(ctx, o, c, nil, func(_ int64, row decoded) error {
+					if err := r.scan(ctx, transferRows, o, c, nil, func(_ int64, row decoded) error {
 						// Record excess source rows before the block encoder
 						// can reject them as an ordinary format error.
 						if d.rows >= c.Rows {

@@ -20,6 +20,26 @@ type continuity struct {
 	lost atomic.Bool
 }
 
+type scanPurpose uint8
+
+const (
+	preflightRows scanPurpose = iota
+	transferRows
+	compareRows
+)
+
+// Only a live re-read can contradict a successful preflight. Stop all
+// writers, but let a read-only comparison finish its failed report.
+func (r *Reader) rowFailure(purpose scanPurpose, err error) error {
+	if purpose == preflightRows || !errors.Is(err, ErrValue) {
+		return err
+	}
+	if purpose == compareRows {
+		return errors.Join(err, r.recordBreak())
+	}
+	return r.invalidate(err)
+}
+
 func checkContinuity(dir string) error {
 	root, err := artifact.PrivateRoot(dir, false)
 	if err != nil {

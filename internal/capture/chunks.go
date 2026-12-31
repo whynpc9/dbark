@@ -115,7 +115,7 @@ func (r *Reader) initial(ctx context.Context) (Manifest, error) {
 			return nil
 		}
 		if o.Direct != nil || o.Spool {
-			full, err := r.whole(ctx, o, b.table.Preflight, observe)
+			full, err := r.whole(ctx, preflightRows, o, b.table.Preflight, observe)
 			if err != nil {
 				return Manifest{}, err
 			}
@@ -131,7 +131,7 @@ func (r *Reader) initial(ctx context.Context) (Manifest, error) {
 			m.Tables = append(m.Tables, b.table)
 			continue
 		}
-		if err := r.scan(ctx, o, Chunk{}, b.table.Preflight, func(key int64, row decoded) error {
+		if err := r.scan(ctx, preflightRows, o, Chunk{}, b.table.Preflight, func(key int64, row decoded) error {
 			if err := observe(row); err != nil {
 				return err
 			}
