@@ -15,11 +15,23 @@ import (
 var errGuard = load.ErrGuard
 
 func lock(ctx context.Context, c *sql.Conn, id, expect int) error {
+	return requestLock(ctx, c, id, 6, expect)
+}
+
+func requestLock(ctx context.Context, c *sql.Conn, id, mode, expect int) error {
 	var result int
-	if err := c.QueryRowContext(ctx, "SELECT DBMS_LOCK.REQUEST(?,6,0,FALSE) FROM DUAL", id).Scan(&result); err != nil {
+	if err := c.QueryRowContext(ctx, "SELECT DBMS_LOCK.REQUEST(?,?,0,FALSE) FROM DUAL", id, mode).Scan(&result); err != nil {
 		return err
 	}
 	if result != expect {
+		return errGuard
+	}
+	return nil
+}
+
+func convertLock(ctx context.Context, c *sql.Conn, id, mode, expect int) error {
+	var rc int
+	if err := c.QueryRowContext(ctx, "SELECT DBMS_LOCK.CONVERT2(?,?,0) FROM DUAL", id, mode).Scan(&rc); err != nil || rc != expect {
 		return errGuard
 	}
 	return nil
@@ -69,28 +81,46 @@ func (f *sessions) guard(ctx context.Context) error {
 			return err
 		}
 	}
+	// A worker can survive the controller's disconnect. Prove that it
+	// prevents an exclusive conversion until its session lock is released.
+	barrier := 2*f.base.schema + 1
+	if convertLock(ctx, f.control, barrier, 4, 0) != nil ||
+		requestLock(ctx, peer, barrier, 4, 0) != nil ||
+		convertLock(ctx, f.control, barrier, 6, 1) != nil ||
+		unlock(ctx, peer, barrier) != nil {
+		return errGuard
+	}
 	f.guarded = true
-	return f.checkGuard(ctx)
+	return f.Quiescent(ctx)
 }
 
 func (f *sessions) checkGuard(ctx context.Context) error {
+	return f.checkLocks(ctx, false)
+}
+
+// Quiescent is required before taking over scheduling or executing DDL.
+// A new controller may reconcile claims under the shared lock, but must
+// prove that no old writer remains before it can start any work.
+func (f *sessions) Quiescent(ctx context.Context) error {
+	return f.checkLocks(ctx, true)
+}
+
+func (f *sessions) checkLocks(ctx context.Context, drain bool) error {
 	f.guardMu.Lock()
 	defer f.guardMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if f.lostGuard.Load() {
+	if !f.guarded || f.lostGuard.Load() {
 		return errGuard
 	}
-	for _, id := range []int{2 * f.base.schema, 2*f.base.schema + 1} {
-		// A same-mode conversion requires ownership. REQUEST could
-		// accidentally reacquire a lost lock.
-		var rc int
-		err := f.control.QueryRowContext(ctx, "SELECT DBMS_LOCK.CONVERT2(?,6,0) FROM DUAL", id).Scan(&rc)
-		if err != nil || rc != 0 {
-			f.lostGuard.Store(true)
-			return errGuard
-		}
+	// Conversion requires ownership. REQUEST could reacquire a lost lock.
+	id := 2 * f.base.schema
+	if convertLock(ctx, f.control, id, 6, 0) != nil ||
+		drain && convertLock(ctx, f.control, id+1, 6, 0) != nil ||
+		convertLock(ctx, f.control, id+1, 4, 0) != nil {
+		f.lostGuard.Store(true)
+		return errGuard
 	}
 	return nil
 }
@@ -267,6 +297,17 @@ func (f *fixture) ddl(ctx context.Context) (implicit, distinct bool, err error) 
 	if err != nil {
 		return false, false, err
 	}
+	// Exercise the same publication primitive used by preparation. The
+	// private and final names must refer to one continuous physical table.
+	final := name + "_PUBLIC"
+	if _, err = f.control.ExecContext(ctx, "ALTER TABLE "+name+" RENAME TO "+final); err != nil {
+		return implicit, false, err
+	}
+	name = final
+	if published, e := f.tableID(ctx, name); e != nil || published != first {
+		return implicit, false, errors.Join(errSession, e)
+	}
+	create = "CREATE TABLE " + name + " (ID INT PRIMARY KEY)"
 	if _, err = f.control.ExecContext(ctx, "DROP TABLE "+name); err != nil {
 		return implicit, false, err
 	}

@@ -146,19 +146,31 @@ ALTER TABLE shapes.line14 NOCHECK CONSTRAINT disabled14`)
 	m.cli(t, 3, m.applyArgs("missing-privilege")...)
 	dest.AssertSQL(t, `NOT EXISTS(SELECT 1 FROM DBA_OBJECTS WHERE OWNER='DBARK_PROBE' AND OBJECT_TYPE='TABLE')`)
 	dest.Admin(t, "GRANT CREATE INDEX TO DBARK_PROBE;")
-	m.cli(t, 0, m.applyArgs("run")...)
+	fault := testkit.BuildTagged(t, "dbark", "dm8,dbarkfaults")
+	m.stopDDL(t, fault, "after_create_INDEX", m.applyArgs("run")...)
 	if err := os.Rename(m.file("approved"), m.file("plan")); err != nil {
 		t.Fatal(err)
+	}
+	alter := `ALTER TABLE DBARK_PROBE."line14" `
+	fk := alter + `ADD CONSTRAINT "fk14" FOREIGN KEY ("tenant","code") REFERENCES DBARK_PROBE."parent14" ("tenant","code") ON DELETE CASCADE`
+	dropFK := alter + `DROP CONSTRAINT "fk14";`
+	for _, point := range []string{"after_rename_INDEX", "before_create_CONSTRAINT", "after_create_CONSTRAINT", "after_rename_CONSTRAINT"} {
+		m.stopDDL(t, fault, point, "resume", "--run-dir", "run")
+		if point == "before_create_CONSTRAINT" {
+			// A v2 INTENT cannot own an approved-name key before anchoring its ID.
+			dest.Admin(t, fk+" ON UPDATE SET NULL;")
+			m.cli(t, 7, "resume", "--run-dir", "run")
+			dest.Admin(t, dropFK)
+		}
 	}
 	m.cli(t, 0, "resume", "--run-dir", "run")
 	dest.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE.DDL_STEPS WHERE STEP_STATE='EXPECTED')=5
  AND EXISTS (SELECT 1 FROM DBARK_PROBE."line14" WHERE "id"=1 AND "price"=10 AND "units"=3 AND "total"=30 AND "stored"=13 AND "tail"=200)
  AND EXISTS (SELECT 1 FROM DBARK_PROBE."line14" WHERE "id"=2 AND "units" IS NULL AND "total" IS NULL AND "stored" IS NULL)`)
-	// A lost DDL acknowledgement may leave the exact approved key present.
-	// A missing key after INTENT needs creation. Neither path reloads rows.
-	alter := `ALTER TABLE DBARK_PROBE."line14" `
-	fk := alter + `ADD CONSTRAINT "fk14" FOREIGN KEY ("tenant","code") REFERENCES DBARK_PROBE."parent14" ("tenant","code") ON DELETE CASCADE`
-	dropFK := alter + `DROP CONSTRAINT "fk14";`
+	// A lost acknowledgement may leave the exact approved key present.
+	// After its physical ID is anchored, even an absent key must stop.
+	hideFK := alter + `RENAME CONSTRAINT "fk14" TO "saved_fk";`
+	restoreFK := alter + `RENAME CONSTRAINT "saved_fk" TO "fk14";`
 	resumeIntent := func(drop string, code int) {
 		t.Helper()
 		dest.Admin(t, drop+`
@@ -168,9 +180,9 @@ COMMIT;`)
 		m.cli(t, code, "resume", "--run-dir", "run")
 	}
 	resumeIntent("", 0)
-	resumeIntent(dropFK+"\n"+fk+";", 7)
+	resumeIntent(hideFK, 7)
 	dest.AssertSQL(t, `EXISTS (SELECT 1 FROM DBARK_PROBE.DDL_STEPS WHERE STEP_ID='`+fkID+`' AND STEP_STATE='INTENT')`)
-	resumeIntent(dropFK, 0)
+	resumeIntent(restoreFK, 0)
 	r := m.verify(t, 0)
 	if !r.ScopeComplete || len(r.StructureChanges) != 6 || r.Conclusion != "passed_with_approved_changes" ||
 		r.Constraints != "validated" || len(r.Scope.Approved) != 11 || r.Coverage.Matched != 2 {
@@ -188,12 +200,13 @@ COMMIT;`)
 	if n != 13 {
 		t.Fatal("wrong structural member count", n)
 	}
+	dest.Admin(t, `ALTER INDEX DBARK_PROBE."by_price" RENAME TO "saved_index";
+ALTER INDEX DBARK_PROBE."saved_index" RENAME TO "by_price";`)
+	m.verify(t, 0)
 	replaceGeneration := `ALTER TABLE DBARK_PROBE."parent14" DROP COLUMN "twice";
 ALTER TABLE DBARK_PROBE."parent14" ADD "twice" INT GENERATED ALWAYS AS (("code"*`
 	for _, tc := range []struct{ name, kind, change, restore string }{
-		{"update_action", structure.Foreign, alter + `DROP CONSTRAINT "fk14";
-` + fk + ";", alter + `DROP CONSTRAINT "fk14";
-` + fk + " ON UPDATE SET NULL;"},
+		{"update_action", structure.Foreign, dropFK + "\n" + fk + ";", dropFK + "\n" + fk + " ON UPDATE SET NULL;"},
 		{"check_predicate", structure.Check, alter + `DROP CONSTRAINT "ck14";
 ` + alter + `ADD CONSTRAINT "ck14" CHECK ("price">0);`, alter + `DROP CONSTRAINT "ck14";
 ` + alter + `ADD CONSTRAINT "ck14" CHECK ("price">0 AND ("units" IS NULL OR "units">=0));`},
@@ -218,7 +231,15 @@ CREATE UNIQUE INDEX DBARK_PROBE."by_tail" ON DBARK_PROBE."line14" ("tail" DESC,"
 			}
 		})
 	}
-	m.verify(t, 0)
+	// The index definitions are restored, but DROP/CREATE produced new
+	// physical IDs. The original ledger cannot attest to those objects.
+	replaced := m.verify(t, 6)
+	if !slices.ContainsFunc(replaced.Tables, func(table verify.Table) bool {
+		s := table.TargetShape
+		return s.Matches && s.Constraints && !s.Receipts
+	}) {
+		t.Fatal("missing physical replacement evidence")
+	}
 }
 
 func TestStructureSQLServerDM8PriorRun(t *testing.T) {

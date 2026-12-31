@@ -187,18 +187,16 @@ EXEC sys.sp_sequence_get_range @sequence_name='gen15.standalone', @range_size=4,
 	fault := testkit.BuildTagged(t, "dbark", "dm8,dbarkfaults")
 	interrupt := func(point string, args ...string) {
 		t.Helper()
-		got := fault.RunIn(t, m.dir, append(m.env, "DBARK_TEST_POINT="+point), args...)
-		m.safe(t, got.Stdout+got.Stderr)
-		if got.Code != 99 || !strings.Contains(got.Stderr, "DBARK_PAUSED "+point) {
-			t.Fatalf("did not interrupt %s (exit %d)", point, got.Code)
-		}
+		m.stopDDL(t, fault, point, args...)
 		dest.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE.DDL_STEPS WHERE STEP_STATE='INTENT')=1
  AND (SELECT COUNT(*) FROM DBARK_PROBE.TABLE_RECEIPTS)=5`)
 	}
-	interrupt("before_sequence_alter", m.applyArgs("run")...)
+	m.stopDDL(t, fault, "after_create_SEQUENCE", m.applyArgs("run")...)
 	if err := os.Rename(m.file("approved"), m.file("plan")); err != nil {
 		t.Fatal(err)
 	}
+	m.stopDDL(t, fault, "after_rename_SEQUENCE", "resume", "--run-dir", "run")
+	interrupt("before_sequence_alter", "resume", "--run-dir", "run")
 	interrupt("after_sequence_alter", "resume", "--run-dir", "run")
 	m.cli(t, 0, "resume", "--run-dir", "run")
 	dest.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE.DDL_STEPS WHERE STEP_STATE='EXPECTED')=14

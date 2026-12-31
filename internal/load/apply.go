@@ -21,7 +21,7 @@ func Apply(ctx context.Context, dir string, src *capture.Reader, m capture.Manif
 	if err := src.CheckEpoch(m.Epoch); err != nil {
 		return Run{}, err
 	}
-	if err := dst.Check(ctx); err != nil {
+	if err := dst.Quiescent(ctx); err != nil {
 		return Run{}, err
 	}
 	// A busy worker holds a target transaction while streaming from the
@@ -36,45 +36,45 @@ func Apply(ctx context.Context, dir string, src *capture.Reader, m capture.Manif
 		return Run{}, err
 	}
 	defer func() { err = run.recordFailure(dir, err) }()
-	if err = dst.Bootstrap(ctx, run.Identity); err != nil {
-		return run, err
-	}
-	for _, entry := range src.Plan.Generators() {
-		if entry.Kind == "sequence" {
-			if err = src.CheckFreeze(); err != nil {
-				return run, err
-			}
-			if err = dst.CreateSequence(ctx, entry); err != nil {
-				return run, err
-			}
-		}
-	}
-	for _, entry := range src.Plan.Tables() {
-		if err = src.CheckFreeze(); err != nil {
-			return run, err
-		}
-		ddl, e := m.CreateTable(src.Plan, entry)
-		if e != nil {
-			return run, e
-		}
-		physical, e := dst.Create(ctx, entry, ddl)
-		if e != nil {
-			return run, e
-		}
-		run.Tables = append(run.Tables, Generation{TableID: entry.StableID, Number: 1, PhysicalID: physical})
-	}
-	controls, err := dst.ControlHash(ctx)
+	b, err := run.prepare(ctx, dir, &reader, m, dst)
 	if err != nil {
 		return run, err
 	}
-	if err := run.save(dir, "LOADING"); err != nil {
+	ledger, err := dst.InspectLoad(ctx, b, reader.Plan, m)
+	if err != nil {
 		return run, err
 	}
-	if err := run.bind(dir, controls); err != nil {
-		return run, err
-	}
-	err = run.continueLoad(ctx, dir, &reader, m, dst, Ledger{})
+	err = run.continueLoad(ctx, dir, &reader, m, dst, ledger)
 	return run, err
+}
+
+// A PREPARING job cannot own any row claims. Seal the physical binding
+// before InspectLoad can promote it to LOADING, including on resume.
+func (r *Run) prepare(ctx context.Context, dir string, src *capture.Reader, m capture.Manifest, dst Destination) (Binding, error) {
+	if err := dst.Quiescent(ctx); err != nil {
+		return Binding{}, err
+	}
+	gens, controls, err := dst.Prepare(ctx, dir, r.Identity, src.Plan, m, src.CheckFreeze)
+	if err != nil {
+		return Binding{}, err
+	}
+	prepared := *r
+	prepared.Tables = gens
+	if err := prepared.ValidateInputs(src.Plan, m); err != nil {
+		return Binding{}, err
+	}
+	// A repeated preparation can follow a failed attempt with an empty
+	// generation list. Leave a recognizable cache across the seal boundary.
+	if r.Status != "PREPARING" {
+		if err := r.save(dir, "PREPARING"); err != nil {
+			return Binding{}, err
+		}
+	}
+	if err := prepared.bind(dir, controls); err != nil {
+		return Binding{}, err
+	}
+	r.Tables = gens
+	return ReadBinding(dir)
 }
 
 func (r *Run) recordFailure(dir string, err error) error {
@@ -110,7 +110,7 @@ func (r *Run) continueLoad(ctx context.Context, dir string, src *capture.Reader,
 		if err := src.CheckFreeze(); err != nil {
 			return err
 		}
-		if err := dst.Finalize(ctx, entry, r.Tables[i]); err != nil {
+		if err := dst.Finalize(ctx, entry, r.Tables[i], src.CheckFreeze); err != nil {
 			return err
 		}
 	}
@@ -139,7 +139,7 @@ func (r *Run) continueLoad(ctx context.Context, dir string, src *capture.Reader,
 	return nil
 }
 
-func (r *Run) loadTable(parent context.Context, src *capture.Reader, dst Loader, entry plan.Entry, g Generation, table capture.Table, ledger Ledger) error {
+func watchWrites(parent context.Context, src *capture.Reader, dst Loader, work func(context.Context) error) error {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	// Watch the lock and operator evidence even during a long read. Never
@@ -168,29 +168,35 @@ func (r *Run) loadTable(parent context.Context, src *capture.Reader, dst Loader,
 			}
 		}
 	}()
-	var progress sync.Mutex
-	err := dispatch(ctx, r.Workers, table.Chunks, func(ctx context.Context, c capture.Chunk) error {
-		if ledger.Completed[c.ID] {
-			return nil
-		}
-		err := r.Identity.write(ctx, src, dst, entry, g, c)
-		progress.Lock()
-		defer progress.Unlock()
-		if err == nil {
-			r.CompletedChunks++
-			r.LoadedRows += c.Rows
-		} else if errors.Is(err, ErrUnknown) {
-			r.UnknownChunks = append(r.UnknownChunks, c.ID)
-		}
-		return err
-	})
+	err := work(ctx)
 	close(stopWatch)
 	<-stopped
+	// Preserve guard loss even if a cancelled operation surfaced a less
+	// specific driver error first.
+	return errors.Join(err, context.Cause(ctx))
+}
+
+func (r *Run) loadTable(parent context.Context, src *capture.Reader, dst Loader, entry plan.Entry, g Generation, table capture.Table, ledger Ledger) error {
+	err := watchWrites(parent, src, dst, func(ctx context.Context) error {
+		var progress sync.Mutex
+		return dispatch(ctx, r.Workers, table.Chunks, func(ctx context.Context, c capture.Chunk) error {
+			if ledger.Completed[c.ID] {
+				return nil
+			}
+			err := r.Identity.write(ctx, src, dst, entry, g, c)
+			progress.Lock()
+			defer progress.Unlock()
+			if err == nil {
+				r.CompletedChunks++
+				r.LoadedRows += c.Rows
+			} else if errors.Is(err, ErrUnknown) {
+				r.UnknownChunks = append(r.UnknownChunks, c.ID)
+			}
+			return err
+		})
+	})
 	if err != nil {
 		return err
-	}
-	if cause := context.Cause(ctx); cause != nil {
-		return cause
 	}
 	if err := src.CheckFreeze(); err != nil {
 		return err

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
@@ -21,7 +22,7 @@ import (
 // Target keeps the namespace lock through publication. The only target
 // changes allowed through this interface are verification state transitions.
 type Target interface {
-	BeginVerification(context.Context, load.Run) error
+	BeginVerification(context.Context, load.Binding) error
 	Inventory(context.Context, load.Run, plan.Plan, capture.Manifest) (Inventory, error)
 	Count(context.Context, plan.Entry) (int64, error)
 	Scan(context.Context, plan.Entry, func([]any) error) error
@@ -32,6 +33,10 @@ type Target interface {
 func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *capture.Reader, m capture.Manifest, dst Target) (Report, error) {
 	if err := validate(run, src.Plan, m); err != nil {
 		return Report{}, err
+	}
+	binding, err := load.ReadBinding(dir)
+	if err != nil || binding.Identity != run.Identity || !slices.Equal(binding.Tables, run.Tables) {
+		return Report{}, artifact.ErrInvalid
 	}
 	if err := src.CheckEpoch(m.Epoch); err != nil {
 		return Report{}, err
@@ -51,7 +56,7 @@ func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *c
 			return Report{}, artifact.ErrInvalid
 		}
 	}
-	if err := dst.BeginVerification(ctx, run); err != nil {
+	if err := dst.BeginVerification(ctx, binding); err != nil {
 		return Report{}, err
 	}
 	report := newReport(run, src.Plan, m)

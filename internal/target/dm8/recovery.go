@@ -16,7 +16,7 @@ import (
 	"github.com/whynpc9/dbark/internal/target"
 )
 
-func OpenRecovery(ctx context.Context, c config.Target, report profile.Report) (load.RecoveryTarget, error) {
+func OpenRecovery(ctx context.Context, c config.Target, report profile.Report) (load.Destination, error) {
 	return openGuarded(ctx, c, report)
 }
 
@@ -24,74 +24,44 @@ func OpenObserver(ctx context.Context, c config.Target, report profile.Report) (
 	return openMigration(ctx, c, report, false)
 }
 
-// Bind the actual control objects, including their physical identities and
-// immediate, enabled primary keys. A replacement with copied rows, or a
-// dropped unique claim constraint, must fail before a recovery transaction.
-func (m *migration) ControlHash(ctx context.Context) (string, error) {
-	rows, err := m.control.QueryContext(ctx, `SELECT O.OBJECT_NAME,O.OBJECT_ID,T.COLUMN_ID,T.COLUMN_NAME,
-		T.DATA_TYPE,T.DATA_LENGTH,COALESCE(T.DATA_PRECISION,0),COALESCE(T.DATA_SCALE,0),
-		T.NULLABLE,T.DATA_DEFAULT,COALESCE(K.POSITION,0)
-		FROM USER_OBJECTS O JOIN USER_TAB_COLUMNS T ON T.TABLE_NAME=O.OBJECT_NAME
-		LEFT JOIN (SELECT C.TABLE_NAME,CC.COLUMN_NAME,CC.POSITION FROM USER_CONSTRAINTS C
-			JOIN USER_CONS_COLUMNS CC ON C.TABLE_NAME=CC.TABLE_NAME AND C.CONSTRAINT_NAME=CC.CONSTRAINT_NAME
-			WHERE C.CONSTRAINT_TYPE='P' AND C.STATUS='ENABLED' AND C.VALIDATED='VALIDATED'
-				AND C.DEFERRABLE='NOT DEFERRABLE' AND C.DEFERRED='IMMEDIATE') K
-			ON T.TABLE_NAME=K.TABLE_NAME AND T.COLUMN_NAME=K.COLUMN_NAME
-		WHERE O.OBJECT_TYPE='TABLE' AND O.STATUS='VALID' AND O.OBJECT_NAME IN
-			('MIGRATION_JOBS','DDL_STEPS','TABLE_GENERATIONS','CHUNK_RECEIPTS','TABLE_RECEIPTS')
-		ORDER BY O.OBJECT_NAME,T.COLUMN_ID`)
-	if err != nil {
-		return "", err
-	}
-	defer rows.Close()
-	type column struct {
-		Table, Name, Type, Nullable            string
-		Default                                sql.NullString
-		PhysicalID                             int64
-		Ordinal, Length, Precision, Scale, Key int
-	}
-	var columns []column
-	keys := make(map[string]int)
-	for rows.Next() {
-		var c column
-		if err := rows.Scan(&c.Table, &c.PhysicalID, &c.Ordinal, &c.Name, &c.Type, &c.Length,
-			&c.Precision, &c.Scale, &c.Nullable, &c.Default, &c.Key); err != nil {
-			return "", err
-		}
-		if c.Key > 0 {
-			keys[c.Table]++
-		}
-		columns = append(columns, c)
-	}
-	if err := rows.Err(); err != nil {
-		return "", err
-	}
-	if keys["MIGRATION_JOBS"] != 1 || keys["DDL_STEPS"] != 2 || keys["TABLE_GENERATIONS"] != 3 ||
-		keys["CHUNK_RECEIPTS"] != 4 || keys["TABLE_RECEIPTS"] != 3 {
-		return "", artifact.ErrInvalid
-	}
-	return artifact.Hash(columns)
-}
-
 func (m *migration) checkBinding(ctx context.Context, b load.Binding) (string, error) {
-	if m.id != b.DestinationID {
+	if m.id != b.DestinationID || b.Preparing {
 		return "", artifact.ErrInvalid
 	}
-	sum, err := m.ControlHash(ctx)
+	sum, err := m.controlHash(ctx, nil)
 	if err != nil {
 		return "", err
 	}
 	if sum != b.ControlHash {
 		return "", artifact.ErrInvalid
 	}
+	m.legacySteps = b.FormatVersion == 1
 	return m.job(ctx, b.Identity)
 }
 
 // Progress uses a single statement for the job state and committed counts.
 // It takes no controller locks and does not require a live source or key.
 // Only resume/verify match individual descriptors to the sealed capture.
-func (m *migration) Progress(ctx context.Context, b load.Binding) (load.Progress, error) {
+func (m *migration) Progress(ctx context.Context, dir string, b load.Binding) (load.Progress, error) {
 	var p load.Progress
+	if b.Preparing {
+		// The ledger may not yet exist. The anchored ownership table
+		// can attest only to PREPARING, never to loaded data.
+		j, err := readBootstrap(dir, b.Identity)
+		if err != nil || j.Confirmed == 0 || m.id != b.DestinationID {
+			return p, artifact.ErrInvalid
+		}
+		for i, step := range j.Steps[:j.Confirmed] {
+			if _, err := m.controlColumns(ctx, step.Name, controls[i], step.PhysicalID); err != nil {
+				return p, err
+			}
+		}
+		state, err := m.job(ctx, b.Identity)
+		if err != nil || state != "PREPARING" {
+			return p, errors.Join(artifact.ErrInvalid, err)
+		}
+		return load.Progress{Status: state}, nil
+	}
 	if _, err := m.checkBinding(ctx, b); err != nil {
 		return p, err
 	}
@@ -114,7 +84,11 @@ func (m *migration) Progress(ctx context.Context, b load.Binding) (load.Progress
 	if err != nil {
 		return p, err
 	}
-	if jobs != 1 || gens != len(b.Tables) || live != gens || total != p.CompletedChunks {
+	wantGens := len(b.Tables)
+	if p.Status == "PREPARING" && !m.legacySteps {
+		wantGens = 0
+	}
+	if jobs != 1 || gens != wantGens || live != gens || total != p.CompletedChunks {
 		return p, target.ErrReceipt
 	}
 	return p, nil
@@ -129,10 +103,19 @@ func (m *migration) InspectLoad(ctx context.Context, b load.Binding, p plan.Plan
 	if err != nil {
 		return l, err
 	}
+	m.owner = b.Identity
+	if state == "PREPARING" {
+		if m.legacySteps {
+			return l, artifact.ErrInvalid
+		}
+		if err := m.activate(ctx, b, p, sealed); err != nil {
+			return l, err
+		}
+		state = "LOADING"
+	}
 	if state != "LOADING" && state != "DATA_LOADED" {
 		return l, artifact.ErrInvalid
 	}
-	m.owner = b.Identity
 	scope, err := m.scope(ctx, p)
 	if err != nil {
 		return l, err

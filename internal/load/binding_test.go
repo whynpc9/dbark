@@ -73,8 +73,8 @@ func TestBindingChecksProtocolsAndPhysicalTables(t *testing.T) {
 
 type observer struct{ p Progress }
 
-func (o observer) Progress(context.Context, Binding) (Progress, error) { return o.p, nil }
-func (observer) Close() error                                          { return nil }
+func (o observer) Progress(context.Context, string, Binding) (Progress, error) { return o.p, nil }
+func (observer) Close() error                                                  { return nil }
 
 func TestStatusNeverPromotesCache(t *testing.T) {
 	dir, r, b := boundRun(t)
@@ -123,5 +123,65 @@ func TestStatusNeverPromotesCache(t *testing.T) {
 		if _, _, err := b.cache(dir); !errors.Is(err, artifact.ErrInvalid) {
 			t.Fatal("followed a cache symlink")
 		}
+	}
+}
+
+func TestPreparationCannotReplaceARecoveryBinding(t *testing.T) {
+	_, r, _ := boundRun(t)
+	dir := t.TempDir()
+	preparing := r
+	preparing.Tables = []Generation{}
+	if err := preparing.save(dir, "PREPARING"); err != nil {
+		t.Fatal(err)
+	}
+	if err := preparing.seal(dir, "preparation.json", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := ReadResumeBinding(dir); err != nil || !b.Preparing || b.Identity != r.Identity {
+		t.Fatal("no preparation proof", err)
+	}
+	if _, err := ReadBinding(dir); err == nil {
+		t.Fatal("accepted preparation for verification")
+	}
+	if err := r.bind(dir, r.PlanHash); err != nil {
+		t.Fatal(err)
+	}
+	b, err := ReadResumeBinding(dir)
+	if err != nil || b.Preparing || !slices.Equal(b.Tables, r.Tables) {
+		t.Fatal("ignored final binding", err)
+	}
+	if _, state, err := b.cache(dir); err != nil || state != "stale" {
+		t.Fatal("cache stranded at the seal boundary", state, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "recovery.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadResumeBinding(dir); err == nil {
+		t.Fatal("fell back from a torn final binding")
+	}
+}
+
+func TestPreparationIsVersionedAndHasNoGenerations(t *testing.T) {
+	_, _, b := boundRun(t)
+	b.FormatVersion = 1
+	b.Hash, _ = b.hash()
+	if !b.valid() {
+		t.Fatal("rejected v1 recovery binding")
+	}
+	b.Preparing = true
+	b.Hash, _ = b.hash()
+	if b.valid() {
+		t.Fatal("accepted unversioned preparation")
+	}
+	b.FormatVersion = RecoveryVersion
+	b.ControlHash = ""
+	b.Hash, _ = b.hash()
+	if b.valid() {
+		t.Fatal("accepted pre-bound generations")
+	}
+	b.Tables = []Generation{}
+	b.Hash, _ = b.hash()
+	if !b.valid() {
+		t.Fatal("valid preparation rejected")
 	}
 }

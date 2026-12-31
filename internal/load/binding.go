@@ -14,11 +14,11 @@ import (
 	"github.com/whynpc9/dbark/internal/plan"
 )
 
-const RecoveryVersion = 1
+const RecoveryVersion = 2
 
-// Binding is written once, after DDL and before the first claim. It contains
-// no progress and grants no authority to skip a chunk. A missing run.json
-// must never let a caller adopt an arbitrary job from the configured schema.
+// A preparation binding authorizes only the initial DDL of this run. The
+// immutable recovery binding seals physical IDs before the first claim.
+// Neither contains progress or grants authority to skip a chunk.
 type Binding struct {
 	FormatVersion int `json:"format_version"`
 	RunVersion    int `json:"run_version"`
@@ -26,6 +26,7 @@ type Binding struct {
 	IdentityHash string       `json:"identity_hash"`
 	ControlHash  string       `json:"control_hash"`
 	Tables       []Generation `json:"tables"`
+	Preparing    bool         `json:"preparing,omitempty"`
 	Hash         string       `json:"binding_hash,omitempty"`
 }
 
@@ -35,14 +36,19 @@ func (b Binding) hash() (string, error) {
 }
 
 func (r Run) bind(dir, controls string) error {
-	b := Binding{RecoveryVersion, r.FormatVersion, r.Identity, r.IdentityHash, controls, r.Tables, ""}
+	return r.seal(dir, "recovery.json", controls, false)
+}
+
+func (r Run) seal(dir, name, controls string, preparing bool) error {
+	b := Binding{FormatVersion: RecoveryVersion, RunVersion: r.FormatVersion, Identity: r.Identity,
+		IdentityHash: r.IdentityHash, ControlHash: controls, Tables: r.Tables, Preparing: preparing}
 	var err error
 	b.Hash, err = b.hash()
 	if err != nil || !b.valid() {
 		return artifact.ErrInvalid
 	}
 	data, err := json.MarshalIndent(b, "", "  ")
-	if err != nil || artifact.WriteNew(filepath.Join(dir, "recovery.json"), append(data, '\n')) != nil {
+	if err != nil || artifact.WriteNew(filepath.Join(dir, name), append(data, '\n')) != nil {
 		return artifact.ErrInvalid
 	}
 	return nil
@@ -55,9 +61,9 @@ func digest(s string) bool {
 
 func (b Binding) valid() bool {
 	id, err := artifact.Hash(b.Identity)
-	if err != nil || id != b.IdentityHash || b.FormatVersion != RecoveryVersion || b.RunVersion != FormatVersion ||
+	if err != nil || id != b.IdentityHash || b.FormatVersion != RecoveryVersion && (b.FormatVersion != 1 || b.Preparing) || b.RunVersion != FormatVersion ||
 		b.RunID == "" || b.Encoding == "" || b.Encoding != capture.EncodingFor(b.Rules) || b.Strategy != "prepared_row" ||
-		!digest(b.ControlHash) || b.Tables == nil {
+		b.Tables == nil || b.Preparing && (b.ControlHash != "" || len(b.Tables) != 0) || !b.Preparing && !digest(b.ControlHash) {
 		return false
 	}
 	for _, g := range b.Tables {
@@ -70,13 +76,26 @@ func (b Binding) valid() bool {
 }
 
 func ReadBinding(dir string) (Binding, error) {
+	return readBinding(dir, "recovery.json", false)
+}
+
+// Never fall back on an invalid or torn binding. The target independently
+// rejects a preparation binding once the job has left PREPARING.
+func ReadResumeBinding(dir string) (Binding, error) {
+	if _, err := os.Lstat(filepath.Join(dir, "recovery.json")); errors.Is(err, os.ErrNotExist) {
+		return readBinding(dir, "preparation.json", true)
+	}
+	return ReadBinding(dir)
+}
+
+func readBinding(dir, name string, preparing bool) (Binding, error) {
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() {
 		return Binding{}, artifact.ErrInvalid
 	}
-	data, err := artifact.ReadFile(filepath.Join(dir, "recovery.json"), 64<<20)
+	data, err := artifact.ReadFile(filepath.Join(dir, name), 64<<20)
 	var b Binding
-	if err != nil || artifact.Decode(data, &b) != nil || !b.valid() {
+	if err != nil || artifact.Decode(data, &b) != nil || b.Preparing != preparing || !b.valid() {
 		return Binding{}, artifact.ErrInvalid
 	}
 	return b, nil
@@ -86,7 +105,20 @@ func ReadBinding(dir string) (Binding, error) {
 // capture have already been opened using the externally bound approvals.
 // An explicit empty table list is only valid for a sequence-only manifest.
 func (r Run) ValidateInputs(p plan.Plan, m capture.Manifest) error {
-	if p.Policy.Consistency != "frozen_writes" || m.Validate(p) != nil || len(r.Tables) != len(m.Tables) ||
+	if err := r.validateApproval(p, m); err != nil || len(r.Tables) != len(m.Tables) {
+		return artifact.ErrInvalid
+	}
+	for i, t := range m.Tables {
+		g := r.Tables[i]
+		if g.TableID != t.ID || g.PhysicalID <= 0 || g.Number != 1 {
+			return artifact.ErrInvalid
+		}
+	}
+	return nil
+}
+
+func (r Run) validateApproval(p plan.Plan, m capture.Manifest) error {
+	if p.Policy.Consistency != "frozen_writes" || m.Validate(p) != nil ||
 		r.PlanHash != p.PlanHash || r.ProfileID != p.Target.ProfileID || r.Namespace != p.Target.Namespace ||
 		r.Rules != p.Rules || r.Encoding != m.Encoding || r.SourceIdentity != m.Epoch.SourceIdentity || r.Strategy != "prepared_row" {
 		return artifact.ErrInvalid
@@ -98,12 +130,6 @@ func (r Run) ValidateInputs(p plan.Plan, m capture.Manifest) error {
 	sum, err := m.Hash()
 	if err != nil || sum != r.CaptureHash {
 		return artifact.ErrInvalid
-	}
-	for i, t := range m.Tables {
-		g := r.Tables[i]
-		if g.TableID != t.ID || g.PhysicalID <= 0 || g.Number != 1 {
-			return artifact.ErrInvalid
-		}
 	}
 	return nil
 }
@@ -136,7 +162,14 @@ func (b Binding) cache(dir string) (Run, string, error) {
 		}
 		return Run{}, "corrupt", nil
 	}
-	if r.FormatVersion != b.RunVersion || r.Identity != b.Identity || r.IdentityHash != b.IdentityHash || !slices.Equal(r.Tables, b.Tables) {
+	if r.FormatVersion != b.RunVersion || r.Identity != b.Identity || r.IdentityHash != b.IdentityHash {
+		return Run{}, "identity_mismatch", nil
+	}
+	if !slices.Equal(r.Tables, b.Tables) {
+		// The new binding can reach disk before the first LOADING cache.
+		if r.Status == "PREPARING" && len(r.Tables) == 0 && !b.Preparing {
+			return Run{}, "stale", nil
+		}
 		return Run{}, "identity_mismatch", nil
 	}
 	if !validStatus(r.Status) || r.ReadyForCutover != (r.Status == "READY_FOR_CUTOVER") ||

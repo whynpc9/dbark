@@ -18,7 +18,7 @@ import (
 )
 
 var (
-	openRecovery func(context.Context, config.Target, profile.Report) (load.RecoveryTarget, error)
+	openRecovery func(context.Context, config.Target, profile.Report) (load.Destination, error)
 	openObserver func(context.Context, config.Target, profile.Report) (load.Observer, error)
 )
 
@@ -92,7 +92,7 @@ func recovery(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return Usage
 	}
-	b, err := load.ReadBinding(paths.dir)
+	b, err := load.ReadResumeBinding(paths.dir)
 	if err != nil || c.Target.Kind != "dm8" || c.Target.Namespace != b.Namespace {
 		fmt.Fprintln(stderr, "invalid recovery binding or target")
 		return Unsafe

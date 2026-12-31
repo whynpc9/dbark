@@ -138,6 +138,17 @@ func (c recoveryCase) disrupt(t *testing.T, instrumented testkit.Binary, point, 
 	}
 	var held <-chan struct{}
 	switch action {
+	case "compete":
+		c.cli(t, 3, "resume", "--run-dir", "run", "--plan", "approved/plan.json")
+		c.cli(t, 3, c.applyArgs("other")...)
+		if current, err := load.Read(c.file("run")); err != nil || current.AttemptID != before.AttemptID {
+			t.Fatal("competing controller replaced the cache")
+		}
+		action = "kill"
+		err = cmd.Process.Kill()
+	case "control_loss":
+		// The child closes just the control connection, then waits for
+		// cancellation of the in-flight source/target transfer.
 	case "kill":
 		err = cmd.Process.Kill()
 	case "cancel":
@@ -192,7 +203,7 @@ func (c recoveryCase) disrupt(t *testing.T, instrumented testkit.Binary, point, 
 			Chunks  []string `json:"unknown_chunks"`
 		}
 		if json.Unmarshal(out.Bytes(), &result) != nil || result.Status != "RECOVERY_REQUIRED" ||
-			result.Outcome != "UNKNOWN" || !slices.Equal(result.Chunks, []string{c.chunk}) {
+			action != "control_loss" && (result.Outcome != "UNKNOWN" || !slices.Equal(result.Chunks, []string{c.chunk})) {
 			t.Fatal("missing UNKNOWN outcome", out.String())
 		}
 	}

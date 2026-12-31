@@ -4,7 +4,6 @@ package dm8
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"runtime"
@@ -23,8 +22,9 @@ import (
 
 type migration struct {
 	*sessions
-	id    load.DestinationID
-	owner load.Identity
+	id          load.DestinationID
+	owner       load.Identity
+	legacySteps bool
 }
 
 // OpenDestination accepts only the verified gateway route. The destructive
@@ -86,7 +86,9 @@ func openMigration(ctx context.Context, c config.Target, report profile.Report, 
 	info, ok := debug.ReadBuildInfo()
 	if !ok || !Driver.Linked(info) || dm.GetDriverVersion() != "8.1.4.200" ||
 		env.Driver != Driver || env.OS != runtime.GOOS || env.Arch != runtime.GOARCH || env.Toolchain != runtime.Version() ||
-		!report.Tested("tls_verify") || env.Settings["transport"] != "verified TLS gateway on loopback" {
+		!report.Tested("tls_verify") || !report.Tested("strong_read_route") ||
+		!report.Tested("namespace_guard") || !report.Tested("controller_mutex") ||
+		env.Settings["transport"] != "verified TLS gateway on loopback" {
 		return nil, artifact.ErrInvalid
 	}
 	disabled := false
@@ -144,10 +146,11 @@ func (m *migration) identify(ctx context.Context, env profile.Environment, guard
 	}
 	// Session locks survive implicit commits by DDL. Never release them
 	// between checking for conflicts and creating the ownership row.
-	for _, id := range []int{2 * s.schema, 2*s.schema + 1} {
-		if lock(ctx, m.control, id, 0) != nil {
-			return load.ErrConflict
-		}
+	if lock(ctx, m.control, 2*s.schema, 0) != nil {
+		return load.ErrConflict
+	}
+	if requestLock(ctx, m.control, 2*s.schema+1, 4, 0) != nil {
+		return load.ErrGuard
 	}
 	m.guarded = true
 	return m.Check(ctx)
@@ -174,12 +177,12 @@ func (m *migration) Check(ctx context.Context) error {
 // All five control tables share the session's verified, empty schema.
 var controls = []string{
 	`CREATE TABLE MIGRATION_JOBS (
-        NAMESPACE_KEY VARCHAR(64) PRIMARY KEY, OWNER_RUN_ID VARCHAR(64) NOT NULL,
+        NAMESPACE_KEY VARCHAR(64) NOT NULL, OWNER_RUN_ID VARCHAR(64) NOT NULL,
         PLAN_HASH VARCHAR(64) NOT NULL, CAPTURE_HASH VARCHAR(64) NOT NULL,
         TARGET_IDENTITY VARCHAR(64) NOT NULL, SOURCE_IDENTITY VARCHAR(64) NOT NULL,
         EPOCH_HASH VARCHAR(64) NOT NULL, PROFILE_ID VARCHAR(64) NOT NULL,
         MAPPING_VERSION VARCHAR(64) NOT NULL, ENCODING_VERSION VARCHAR(64) NOT NULL,
-        WRITE_STRATEGY VARCHAR(32) NOT NULL, JOB_STATE VARCHAR(32) NOT NULL)`,
+        WRITE_STRATEGY VARCHAR(32) NOT NULL, JOB_STATE VARCHAR(32) NOT NULL, PRIMARY KEY (NAMESPACE_KEY))`,
 	`CREATE TABLE DDL_STEPS (
         RUN_ID VARCHAR(64) NOT NULL, STEP_ID VARCHAR(64) NOT NULL,
         EXPECTED_HASH VARCHAR(64) NOT NULL, STEP_STATE VARCHAR(16) NOT NULL,
@@ -199,116 +202,6 @@ var controls = []string{
         RUN_ID VARCHAR(64) NOT NULL, TABLE_ID VARCHAR(64) NOT NULL, GENERATION_NO INT NOT NULL,
         PHYSICAL_ID BIGINT NOT NULL, CHUNK_QTY INT NOT NULL, ROW_QTY BIGINT NOT NULL,
         MANIFEST_HASH VARCHAR(64) NOT NULL, PRIMARY KEY (RUN_ID,TABLE_ID,GENERATION_NO))`,
-}
-
-func (m *migration) Bootstrap(ctx context.Context, id load.Identity) error {
-	if id.DestinationID != m.id || m.owner.RunID != "" {
-		return artifact.ErrInvalid
-	}
-	if err := m.Check(ctx); err != nil {
-		return err
-	}
-	if m.empty(ctx) != nil {
-		return load.ErrConflict
-	}
-	m.owner = id
-	for i, ddl := range controls {
-		if err := m.Check(ctx); err != nil {
-			return err
-		}
-		if _, err := m.control.ExecContext(ctx, ddl); err != nil {
-			return errors.Join(load.ErrUnknown, err)
-		}
-		if i == 0 {
-			err := exactlyOne(m.control.ExecContext(ctx, `INSERT INTO MIGRATION_JOBS
-                (NAMESPACE_KEY,OWNER_RUN_ID,PLAN_HASH,CAPTURE_HASH,TARGET_IDENTITY,SOURCE_IDENTITY,EPOCH_HASH,
-                 PROFILE_ID,MAPPING_VERSION,ENCODING_VERSION,WRITE_STRATEGY,JOB_STATE)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,'PREPARING')`, id.NamespaceKey, id.RunID, id.PlanHash, id.CaptureHash,
-				id.TargetIdentity, id.SourceIdentity, id.EpochHash, id.ProfileID, id.Rules, id.Encoding, id.Strategy))
-			if err != nil {
-				return errors.Join(load.ErrUnknown, err)
-			}
-		}
-	}
-	if err := exactlyOne(m.control.ExecContext(ctx, `UPDATE MIGRATION_JOBS SET JOB_STATE='LOADING'
-        WHERE NAMESPACE_KEY=? AND OWNER_RUN_ID=? AND JOB_STATE='PREPARING'`, id.NamespaceKey, id.RunID)); err != nil {
-		return errors.Join(load.ErrUnknown, err)
-	}
-	return nil
-}
-
-func (m *migration) Create(ctx context.Context, entry plan.Entry, ddl string) (int64, error) {
-	if err := m.Check(ctx); err != nil {
-		return 0, err
-	}
-	run := m.owner.RunID
-	if err := exactlyOne(m.control.ExecContext(ctx, `INSERT INTO DDL_STEPS
-        (RUN_ID,STEP_ID,EXPECTED_HASH,STEP_STATE) VALUES (?,?,?,'INTENT')`, run, entry.StableID, artifact.SHA256([]byte(ddl)))); err != nil {
-		return 0, errors.Join(load.ErrUnknown, err)
-	}
-	if _, err := m.control.ExecContext(ctx, strings.TrimSuffix(ddl, ";\n")); err != nil {
-		return 0, errors.Join(load.ErrUnknown, err)
-	}
-	steps, err := entry.StructureSteps()
-	if err != nil {
-		return 0, err
-	}
-	for _, s := range steps {
-		if s.Deferred {
-			continue
-		}
-		if err := m.Check(ctx); err != nil {
-			return 0, err
-		}
-		if err := exactlyOne(m.control.ExecContext(ctx, `INSERT INTO DDL_STEPS
-			(RUN_ID,STEP_ID,EXPECTED_HASH,STEP_STATE) VALUES (?,?,?,'INTENT')`, run, s.ID, artifact.SHA256([]byte(s.SQL)))); err != nil {
-			return 0, errors.Join(load.ErrUnknown, err)
-		}
-		if _, err := m.control.ExecContext(ctx, strings.TrimSuffix(s.SQL, ";\n")); err != nil {
-			return 0, errors.Join(load.ErrUnknown, err)
-		}
-	}
-	physical, err := m.confirmTable(ctx, withoutPendingKeys(entry, nil))
-	if err != nil {
-		return 0, errors.Join(load.ErrUnknown, err)
-	}
-	tx, err := m.control.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		return 0, errors.Join(load.ErrUnknown, err)
-	}
-	defer tx.Rollback()
-	if err := exactlyOne(tx.ExecContext(ctx, `INSERT INTO TABLE_GENERATIONS
-        (RUN_ID,TABLE_ID,GENERATION_NO,PHYSICAL_ID,SHAPE_HASH,LOAD_STATE) VALUES (?,?,1,?,?,'LOADING')`,
-		run, entry.StableID, physical, entry.Fingerprint)); err != nil {
-		return 0, errors.Join(load.ErrUnknown, err)
-	}
-	if err := exactlyOne(tx.ExecContext(ctx, `UPDATE DDL_STEPS SET STEP_STATE='EXPECTED',PHYSICAL_ID=?
-        WHERE RUN_ID=? AND STEP_ID=? AND STEP_STATE='INTENT'`, physical, run, entry.StableID)); err != nil {
-		return 0, errors.Join(load.ErrUnknown, err)
-	}
-	if entry.Counter != nil {
-		if err := exactlyOne(tx.ExecContext(ctx, `INSERT INTO DDL_STEPS (RUN_ID,STEP_ID,EXPECTED_HASH,STEP_STATE,PHYSICAL_ID)
-			VALUES (?,?,?,'PENDING',?)`, run, entry.GeneratorStep(), m.generatorHash(entry, physical), physical)); err != nil {
-			return 0, errors.Join(load.ErrUnknown, err)
-		}
-	}
-	for _, s := range steps {
-		hash := artifact.SHA256([]byte(s.SQL))
-		if s.Deferred {
-			err = exactlyOne(tx.ExecContext(ctx, `INSERT INTO DDL_STEPS
-				(RUN_ID,STEP_ID,EXPECTED_HASH,STEP_STATE,PHYSICAL_ID) VALUES (?,?,?,'PENDING',?)`, run, s.ID, hash, physical))
-		} else {
-			err = exactlyOne(tx.ExecContext(ctx, `UPDATE DDL_STEPS SET STEP_STATE='EXPECTED',PHYSICAL_ID=?
-				WHERE RUN_ID=? AND STEP_ID=? AND STEP_STATE='INTENT' AND EXPECTED_HASH=?`, physical, run, s.ID, hash))
-		}
-		if err != nil {
-			return 0, errors.Join(load.ErrUnknown, err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, errors.Join(load.ErrUnknown, err)
-	}
-	return physical, nil
 }
 
 func (m *migration) confirmTable(ctx context.Context, o plan.Entry) (int64, error) {

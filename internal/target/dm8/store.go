@@ -12,4 +12,6 @@ func (m *migration) Store(w load.Work) target.Store[capture.Row] {
 	return &chunkStore{migration: m, work: w}
 }
 
-func sequenceCheckpoint(after bool) {}
+func sequenceCheckpoint(after bool)                {}
+func activationCheckpoint()                        {}
+func ddlCheckpoint(d creation, rename, after bool) {}

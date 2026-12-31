@@ -34,7 +34,7 @@ func validStatus(s string) bool {
 // Observe never takes the controller lock, modifies the cache or gives a
 // missing receipt the meaning "rolled back". Counts are committed facts.
 func Observe(ctx context.Context, dir string, b Binding, dst Observer) (Status, error) {
-	p, err := dst.Progress(ctx, b)
+	p, err := dst.Progress(ctx, dir, b)
 	if err != nil {
 		return Status{}, err
 	}

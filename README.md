@@ -1,6 +1,6 @@
 # dbark
 
-dbark 是用 Go 编写的离线全量迁移 CLI。当前可以检查 SQL Server 目录，为 DM8 普通表生成计划，在业务停写后封存源数据版本，向空目标装载数据，中断后按块恢复，并独立校验源表和目标表的全部内容。此流程仍在验证中，尚未达到生产切换条件。独立的 `adapter-probe` 可测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
+dbark 是用 Go 编写的离线全量迁移 CLI。当前可以检查 SQL Server 目录，为 DM8 普通表生成计划，在业务停写后封存源数据版本，向空目标装载数据，中断后按目标目录和块回执恢复，并独立校验源表和目标表的全部内容。此流程仍在验证中，尚未达到生产切换条件。独立的 `adapter-probe` 可测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
 
 ## 构建与运行
 
@@ -58,16 +58,16 @@ bin/dbark apply --config migration.yaml --plan work/plan/plan.json \
 
 ## SQL Server → DM8 装载中断与恢复
 
-`apply` 在首次认领前生成只写一次的 `work/run/recovery.json`。随审批工件保护它，另行备份。`run.json` 是本地进度缓存。使用装载时的配置和原运行目录执行以下命令。
+`apply` 在建表前写入 `preparation.json`，用 `bootstrap.json` 记录控制表身份，在首次认领前写入 `recovery.json`。连同审批工件一起保护和备份整个运行目录。`run.json` 是本地进度缓存。使用装载时的配置和原运行目录执行以下命令。
 
 ```sh
 bin/dbark status --run-dir work/run --format json
 bin/dbark resume --run-dir work/run
 ```
 
-- `status` 可在装载时读取目标账本，不连接源库、不修改缓存。查看 `target` 中的已提交块数和行数、`cache_state`、`cache` 以及 `differences`。进行中的块可能还没有可见回执。
+- `status` 在目标归属确认后可查看 `PREPARING` 和后续进度，不连接源库、不修改缓存。查看 `target` 中的已提交块数和行数、`cache_state`、`cache` 以及 `differences`。进行中的块可能还没有可见回执。
 - 若提交响应丢失，进程返回 5，报告 `RECOVERY_REQUIRED` 和 `chunk_outcome=UNKNOWN`。确认旧控制器已停止、源持续停写且目标仍独占后运行 `resume`。它核对版本、审批、冻结证据与目标归属，先协调未决块，再用新的 `attempt_id` 继续原 `run_id`。若协调仍未完成，保留现场核查旧事务。
-- `resume` 使用与下方 `verify` 相同的工件路径参数和默认值。缺失或损坏的进度缓存可重建。旧版运行缺少 `recovery.json`、建表中断、目标对象被替换或证据不符时拒绝续跑。只允许完成本次运行预先登记的外键步骤。已确认的约束缺失、同名约束定义不符或代次不符时停止，不自动修复。见[恢复协议和故障实测](evidence/recovery/README.md)。
+- `resume` 使用与下方 `verify` 相同的工件路径参数和默认值。建表中断时按已记录意图、目标目录和物理编号协调。同名对象归属不明、编号或结构变化时停止。缺失或损坏的进度缓存可重建。进入装载后必须保留正式恢复凭据。旧版缺少建表阶段凭据的运行不能接续建表。详见[目标归属与 DDL 恢复](evidence/ownership/README.md)和[块级恢复](evidence/recovery/README.md)。
 
 ## SQL Server → DM8 独立全量校验
 
