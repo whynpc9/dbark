@@ -139,7 +139,8 @@ func openLive(ctx context.Context, c config.Config, p plan.Plan, path, dir strin
 		return nil, artifact.ErrInvalid
 	}
 	driver, _ := source.Driver(source.SQLServer)
-	if build, ok := debug.ReadBuildInfo(); !ok || !driver.Linked(build) {
+	if build, ok := debug.ReadBuildInfo(); !ok || !driver.Linked(build) ||
+		approved != nil && approved.DriverSHA256 != driver.SHA256 {
 		return nil, artifact.ErrInvalid
 	}
 	dsn, err := c.Source.Resolve()
@@ -175,6 +176,9 @@ func openLive(ctx context.Context, c config.Config, p plan.Plan, path, dir strin
 }
 
 func (r *Reader) initialize(ctx context.Context, c config.Config) error {
+	if !r.Plan.MatchesSourceScope(c.Source) {
+		return artifact.ErrInvalid
+	}
 	conn, err := r.db.Conn(ctx)
 	if err != nil {
 		return err
@@ -200,6 +204,12 @@ func (r *Reader) initialize(ctx context.Context, c config.Config) error {
 	}
 	if err != nil {
 		return err
+	}
+	// With the approved discovery inputs, the live inventory is evidence
+	// about the source. Rebuilding also checks local policy and settings,
+	// whose rejection alone must not invalidate an interrupted export or run.
+	if inv.InventoryHash != r.Plan.InventoryHash {
+		return r.invalidate(artifact.ErrInvalid)
 	}
 	rebuilt, err := r.Plan.Rebuild(inv, c, r.Profile)
 	if err != nil || !rebuilt.Executable || rebuilt.PlanHash != r.Plan.PlanHash {

@@ -130,8 +130,55 @@ func (m migration) tableSpoolArgs(out string) ([]string, string) {
 	return append(args[:len(args)-2], "--out", out), dir
 }
 
+// Restore the exact approved catalog before trying the same command again.
+func (m migration) rejectSchemaDrift(t *testing.T, args ...string) {
+	t.Helper()
+	m.db.SQL(t, "USE dbark8\nALTER TABLE dbo.empty8 ADD drift19 int")
+	defer m.db.SQL(t, "USE dbark8\nALTER TABLE dbo.empty8 DROP COLUMN drift19")
+	m.cli(t, 7, args...)
+}
+
 func TestCaptureSQLServerEvidenceExportStartup(t *testing.T) {
 	m, audit := prepareEvidenceExport(t)
+	for _, name := range []string{"schema", "spool_schema"} {
+		t.Run(name, func(t *testing.T) {
+			args, dir := m.exportArgs(name), m.file(name)
+			point := "after_keyed_block"
+			if name == "spool_schema" {
+				args, dir = m.tableSpoolArgs("schema.json")
+				point = "after_heap_block"
+			}
+			before := m.interruptExport(t, dir, point, args...)
+			m.rejectSchemaDrift(t, args...)
+			m.cli(t, 3, args...)
+			after := exportFiles(t, dir)
+			if after["source-interrupted"] == "" {
+				t.Fatal("missing durable schema interruption record")
+			}
+			delete(after, "source-interrupted")
+			if !maps.Equal(before, after) {
+				t.Fatal("schema rejection advanced the interrupted export")
+			}
+		})
+	}
+	t.Run("local_settings", func(t *testing.T) {
+		args, dir := m.exportArgs("local"), m.file("local")
+		before := m.interruptExport(t, dir, "after_keyed_block", args...)
+		for _, change := range [][2]string{
+			{"schemas: [dbo]", "schemas: [other]"},
+			{"schemas: [dbo]", "schemas: [dbo], expected_objects: []"},
+			{"chunk_target_rows: 2", "chunk_target_rows: 3"},
+			{"profile_file: '", "profile_file: 'missing"},
+		} {
+			other := strings.Replace(m.yaml, change[0], change[1], 1)
+			writeFile(t, m.file("other.yaml"), []byte(other))
+			m.cli(t, 7, append(args, "--config", "other.yaml")...)
+			if !maps.Equal(before, exportFiles(t, dir)) {
+				t.Fatalf("local change to %q modified the export", change[0])
+			}
+		}
+		m.cli(t, 0, args...)
+	})
 	for _, scenario := range []string{"audit", "withdrawn_freeze", "source_database", "table_spool", "unauthenticated"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := m.file(scenario)

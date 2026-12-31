@@ -212,7 +212,7 @@ func TestEvidenceSQLServerDM8(t *testing.T) {
 		})
 	}
 	t.Run("startup", func(t *testing.T) {
-		for i, why := range []string{"audit", "epoch", "withdrawn_freeze", "source_database", "verify"} {
+		for i, why := range []string{"audit", "epoch", "withdrawn_freeze", "source_database", "verify", "schema", "verify_schema"} {
 			t.Run(why, func(t *testing.T) {
 				c := isolated(t, db, source, fmt.Sprintf("DBARK_START%02d", i+1))
 				var audit string
@@ -220,7 +220,7 @@ func TestEvidenceSQLServerDM8(t *testing.T) {
 					audit = c.captureAudited(t)
 				}
 				cmd := "resume"
-				if why == "verify" {
+				if why == "verify" || why == "verify_schema" {
 					cmd = "verify"
 					c.cli(t, 0, c.applyArgs("run")...)
 					c.approveResume(t)
@@ -253,7 +253,14 @@ func TestEvidenceSQLServerDM8(t *testing.T) {
 					code = 7
 					bad.env = []string{strings.Replace(c.env[0], "database=dbark8", "database=master", 1), c.env[1]}
 				}
-				bad.cli(t, code, cmd, "--run-dir", "run")
+				if why == "schema" || why == "verify_schema" {
+					bad.rejectSchemaDrift(t, cmd, "--run-dir", "run")
+				} else {
+					bad.cli(t, code, cmd, "--run-dir", "run")
+				}
+				if _, err := os.Stat(c.file("run/source-interrupted")); err != nil {
+					t.Fatal("missing durable interruption record", err)
+				}
 				writeFile(t, c.file("freeze.json"), []byte(c.proof))
 				if audit != "" {
 					writeFile(t, c.file("audit.json"), []byte(audit))
@@ -262,7 +269,7 @@ func TestEvidenceSQLServerDM8(t *testing.T) {
 				if cache != readFile(t, c.file("run/run.json")) || !reflect.DeepEqual(before, c.status(t).Target) {
 					t.Fatal("startup rejection advanced the local cache or target")
 				}
-				if why != "verify" {
+				if cmd != "verify" {
 					c.visible(t, true)
 				}
 			})

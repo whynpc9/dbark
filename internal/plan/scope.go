@@ -282,21 +282,18 @@ func (c Contract) ScopeCoverage() Coverage {
 	return v
 }
 
-// MatchesConfig checks the semantic settings that live capture normally
-// rechecks by rebuilding the plan. Credentials and batch sizes are local.
-func (p Plan) MatchesConfig(c config.Config) bool {
-	if p.Scope == nil || p.Source.Kind != "sqlserver" || c.Source.Kind != p.Source.Kind ||
-		p.Target.Kind != "dm8" || c.Target.Kind != p.Target.Kind || c.Target.Namespace != p.Target.Namespace ||
-		c.Verification != p.Verification || c.Limits.ChunkTargetRows != p.Chunking.TargetRows ||
-		!slices.Equal(c.Target.SchemaMappings, p.Scope.Schemas) {
-		return false
-	}
-	schemas := slices.Clone(c.Source.Schemas)
+// MatchesSourceScope checks the local inputs to inventory discovery. A
+// different selection or checklist can change the hash of an unchanged DB.
+func (p Plan) MatchesSourceScope(src config.Source) bool {
+	schemas := slices.Clone(src.Schemas)
 	slices.Sort(schemas)
-	if !slices.Equal(schemas, p.Source.Schemas) {
+	if src.Kind != p.Source.Kind || !slices.Equal(schemas, p.Source.Schemas) {
 		return false
 	}
-	checklist := c.Source.ExpectedObjects
+	checklist := src.ExpectedObjects
+	if p.Scope == nil {
+		return p.FormatVersion < ScopeVersion && checklist == nil
+	}
 	if (checklist != nil) != (p.Scope.Coverage.Basis == "operator_checklist") {
 		return false
 	}
@@ -309,6 +306,18 @@ func (p Plan) MatchesConfig(c config.Config) bool {
 		if !slices.Equal(ids, p.Scope.Coverage.Expected) {
 			return false
 		}
+	}
+	return true
+}
+
+// MatchesConfig checks the semantic settings that live capture normally
+// rechecks by rebuilding the plan. Credentials and batch sizes are local.
+func (p Plan) MatchesConfig(c config.Config) bool {
+	if p.Scope == nil || p.Source.Kind != "sqlserver" || !p.MatchesSourceScope(c.Source) ||
+		p.Target.Kind != "dm8" || c.Target.Kind != p.Target.Kind || c.Target.Namespace != p.Target.Namespace ||
+		c.Verification != p.Verification || c.Limits.ChunkTargetRows != p.Chunking.TargetRows ||
+		!slices.Equal(c.Target.SchemaMappings, p.Scope.Schemas) {
+		return false
 	}
 	a, err := artifact.Hash(c.Policy)
 	b, e := artifact.Hash(p.Policy)
