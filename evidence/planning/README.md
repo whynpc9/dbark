@@ -2,6 +2,8 @@
 
 对应 #7 和 PRD T101、T102、T103 的普通表子集。2026-12-31 在 Linux amd64、Go 1.27.4、CGO 关闭的环境验证。两端版本、构建和驱动归档见[源端实测](../source/README.md)和 [DM8 实测](../dm8/README.md)。
 
+下文记录 #7 的 v1 基线。新建计划使用 v2，列映射、实测容量、结构收窄和行为审批见[核心类型规则](../types/README.md)。源端 inventory 仍为 v1。
+
 ## 范围和判定
 
 - `inspect` 用 SQL Server 2022 目录，连接固定在同一会话。读取 `sys.objects`、`sys.tables`、`sys.columns`、`sys.types`、`sys.xml_schema_collections`、主键索引、策略与权限，排除系统对象。主键记入表结构，独立列出其他用户对象和辅助索引。只读元数据，不查询业务行、键边界、表达式正文或默认字面量。检查期间应避免并发 DDL，冻结后仍须核对源身份和结构。

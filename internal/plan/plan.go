@@ -17,8 +17,9 @@ import (
 	"github.com/whynpc9/dbark/internal/profile"
 )
 
-const FormatVersion = 1
-const rules = "sqlserver_dm8_basic_v1"
+const FormatVersion = 2
+const Rules = "sqlserver_dm8_core_v2"
+const LegacyRules = "sqlserver_dm8_basic_v1"
 
 type Decision string
 
@@ -38,13 +39,18 @@ type Target struct {
 	Required               []string `json:"required_capabilities"`
 	Missing                []string `json:"unverified,omitempty"`
 	Unsupported            []string `json:"unsupported,omitempty"`
+	InlineBytes            int64    `json:"inline_row_budget_bytes,omitempty"`
+	DecimalPrecision       int64    `json:"decimal_precision,omitempty"`
 }
 
 type Entry struct {
 	catalog.Object
-	TargetName string   `json:"target_name,omitempty"`
-	Decision   Decision `json:"decision"`
-	Reasons    []string `json:"reasons,omitempty"`
+	TargetName       string    `json:"target_name,omitempty"`
+	Decision         Decision  `json:"decision"`
+	Reasons          []string  `json:"reasons,omitempty"`
+	Mappings         []Mapping `json:"type_mappings,omitempty"`
+	BehaviorChanged  bool      `json:"behavior_changed,omitempty"`
+	TypeApprovalHash string    `json:"type_approval_hash,omitempty"`
 }
 
 type Chunking struct {
@@ -83,15 +89,41 @@ type Plan struct {
 }
 
 func Build(inv catalog.Inventory, c config.Config, r profile.Report) (Plan, error) {
+	return build(inv, c, r, FormatVersion)
+}
+
+// Rebuild never upgrades a previously approved plan during capture,
+// recovery or verification.
+func (p Plan) Rebuild(inv catalog.Inventory, c config.Config, r profile.Report) (Plan, error) {
+	if !p.knownVersion() {
+		return Plan{}, artifact.ErrInvalid
+	}
+	return build(inv, c, r, p.FormatVersion)
+}
+
+func (p Plan) knownVersion() bool {
+	return p.FormatVersion == FormatVersion && p.Rules == Rules || p.FormatVersion == 1 && p.Rules == LegacyRules
+}
+
+func build(inv catalog.Inventory, c config.Config, r profile.Report, version int) (Plan, error) {
+	rules := Rules
+	if version == 1 {
+		rules = LegacyRules
+	}
+	if c.Policy.AllowLossy || version == 1 && len(c.Policy.TypeApprovals) != 0 {
+		return Plan{}, artifact.ErrInvalid
+	}
+	c.Policy.TypeApprovals = slices.Clone(c.Policy.TypeApprovals)
+	slices.Sort(c.Policy.TypeApprovals)
 	schemas := slices.Clone(c.Source.Schemas)
 	slices.Sort(schemas)
 	if c.Source.Kind != "sqlserver" || c.Target.Kind != "dm8" || c.Source.Kind != inv.Source.Kind ||
 		!slices.Equal(inv.Source.Schemas, schemas) {
 		return Plan{}, artifact.ErrInvalid
 	}
-	target := dm8Target(c.Target.Namespace, r)
+	target := dm8Target(c.Target.Namespace, r, inv.Objects, version)
 	p := Plan{Status: "planned", CreatedAt: time.Now().UTC(), Contract: Contract{
-		FormatVersion: FormatVersion, Rules: rules, Executable: len(inv.Objects) > 0,
+		FormatVersion: version, Rules: rules, Executable: len(inv.Objects) > 0,
 		InventoryHash: inv.InventoryHash, Source: inv.Source, InventoryComplete: inv.Complete, Gaps: inv.Gaps,
 		Target: target, Policy: c.Policy, Verification: c.Verification, Chunking: Chunking{"integer_key_ranges", c.Limits.ChunkTargetRows},
 		DAG: []string{"approve", "capture", "namespace_guard", "control_tables", "create_tables", "load", "verify"},
@@ -102,6 +134,10 @@ func Build(inv catalog.Inventory, c config.Config, r profile.Report) (Plan, erro
 	if len(inv.Objects) == 0 {
 		p.Blockers = []string{"empty_scope"}
 	}
+	if version == FormatVersion {
+		p.Preconditions = append(p.Preconditions, "capture_all_column_domains")
+	}
+	usedApprovals := 0
 	byName := map[string]int{}
 	from := map[string]bool{}
 	for _, o := range inv.Objects {
@@ -115,7 +151,25 @@ func Build(inv catalog.Inventory, c config.Config, r profile.Report) (Plan, erro
 		if o.Kind == "table" {
 			entry.TargetName = quote(target.Namespace) + "." + quote(o.Name)
 		}
-		ddl, reasons := tableDDL(target.Namespace, o)
+		ddl, reasons := tableDDL(target.Namespace, o, version)
+		var pending bool
+		if version == FormatVersion && o.Kind == "table" {
+			var err error
+			pending, err = entry.mapTypes(target, c.Policy.TypeApprovals)
+			if err != nil {
+				return Plan{}, err
+			}
+			entry.BehaviorChanged = entry.TypeApprovalHash != ""
+			for _, m := range entry.Mappings {
+				if m.Decision == Blocked && m.Target != "" {
+					reasons = append(reasons, "target_type_range")
+					break
+				}
+			}
+			if entry.BehaviorChanged && !pending {
+				usedApprovals++
+			}
+		}
 		caps := r.Profile.Capabilities
 		if n := caps["max_bind_parameters"].VerifiedCount; n > 0 && int64(len(o.Columns)) > n {
 			reasons = append(reasons, "bind_limit")
@@ -142,11 +196,17 @@ func Build(inv catalog.Inventory, c config.Config, r profile.Report) (Plan, erro
 			if len(target.Missing) > 0 {
 				entry.Reasons = append(entry.Reasons, "target_evidence_required")
 			}
+		case pending:
+			entry.Decision, entry.Reasons = OverrideRequired, []string{"type_behavior_approval_required"}
 		}
 		if entry.Decision != Auto {
 			p.Executable = false
 		}
 		p.Objects = append(p.Objects, entry)
+	}
+	if usedApprovals != len(c.Policy.TypeApprovals) {
+		p.Executable = false
+		p.Blockers = append(p.Blockers, "unmatched_type_approval")
 	}
 	if !p.Executable {
 		p.Status = "blocked"
@@ -181,7 +241,7 @@ func (c Contract) CreateTable(o Entry) (string, error) {
 	if o.TargetName != quote(c.Target.Namespace)+"."+quote(o.Name) || (o.Decision != Auto && o.Decision != Unverified) {
 		return "", artifact.ErrInvalid
 	}
-	sql, reasons := tableDDL(c.Target.Namespace, o.Object)
+	sql, reasons := tableDDL(c.Target.Namespace, o.Object, c.FormatVersion)
 	if len(reasons) > 0 {
 		return "", artifact.ErrInvalid
 	}
@@ -211,19 +271,41 @@ func (c Contract) DDL() ([]byte, error) {
 
 func (p Plan) verify(expected string, ddl []byte) error {
 	hash, err := p.Hash()
-	if err != nil || hash != expected || hash != p.PlanHash || p.FormatVersion != FormatVersion || p.Rules != rules ||
+	if err != nil || hash != expected || hash != p.PlanHash || !p.knownVersion() || p.Policy.AllowLossy ||
 		p.ReadyForCutover || (p.Executable && p.Status != "planned") || (!p.Executable && p.Status != "blocked") ||
 		p.DDLSHA256 != artifact.SHA256(ddl) {
 		return artifact.ErrInvalid
 	}
+	if p.FormatVersion == 1 {
+		if len(p.Policy.TypeApprovals) != 0 || p.Target.InlineBytes != 0 || p.Target.DecimalPrecision != 0 {
+			return artifact.ErrInvalid
+		}
+		for _, o := range p.Objects {
+			if len(o.Mappings) != 0 || o.BehaviorChanged || o.TypeApprovalHash != "" {
+				return artifact.ErrInvalid
+			}
+		}
+	}
 	if p.Executable {
 		if len(p.Blockers) > 0 || !p.InventoryComplete || len(p.Gaps) != 0 || len(p.Objects) == 0 ||
+			p.FormatVersion == FormatVersion && p.Target.InlineBytes <= 0 ||
 			p.Target.ProfileID == "" || len(p.Target.Missing) > 0 || len(p.Target.Unsupported) > 0 {
 			return artifact.ErrInvalid
 		}
 		for _, o := range p.Objects {
 			if o.Decision != Auto || len(o.Reasons) > 0 {
 				return artifact.ErrInvalid
+			}
+			if p.FormatVersion == FormatVersion {
+				if len(o.Mappings) != len(o.Columns) || o.BehaviorChanged != (o.TypeApprovalHash != "") ||
+					o.BehaviorChanged && !slices.Contains(p.Policy.TypeApprovals, o.TypeApprovalHash) {
+					return artifact.ErrInvalid
+				}
+				for _, m := range o.Mappings {
+					if m.Decision != Auto || m.Rules != p.Rules {
+						return artifact.ErrInvalid
+					}
+				}
 			}
 		}
 	}

@@ -31,7 +31,7 @@ func TestCanonicalVector(t *testing.T) {
 	}
 	row := []any{int64(math.MinInt64), int64(255), int64(-32768), int64(math.MaxInt32),
 		"-123456789012345678901234567890.12345678", "中 ", "🧪e\u0301  ", nil, ""}
-	e, err := value.New("orders", "basic", columns)
+	e, err := value.NewVersion(value.LegacyVersion, "orders", "basic", columns)
 	if err != nil || hex.EncodeToString(e.Schema[:]) != schema {
 		t.Fatal("unexpected schema", err)
 	}
@@ -45,7 +45,7 @@ func TestCanonicalVector(t *testing.T) {
 	}
 	columns[4].Type = "decimal"
 	columns[6].Collation = "different"
-	other, err := value.New("orders", "basic", columns)
+	other, err := value.NewVersion(value.LegacyVersion, "orders", "basic", columns)
 	if err != nil || e.Schema != other.Schema {
 		t.Fatal("physical spelling entered comparison")
 	}

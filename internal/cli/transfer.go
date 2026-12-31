@@ -145,6 +145,7 @@ func loadResult(stdout, stderr io.Writer, run load.Run, err error) int {
 // Never pass driver, filesystem or decoder messages through to the operator.
 func transferError(log io.Writer, err error, fallback int) int {
 	code, msg := fallback, "unable to complete database operation"
+	var preflight *capture.PreflightError
 	switch {
 	case errors.Is(err, load.ErrUnknown), errors.Is(err, load.ErrGuard):
 		code, msg = Unknown, "target outcome or controller ownership requires reconciliation"
@@ -152,6 +153,8 @@ func transferError(log io.Writer, err error, fallback int) int {
 		code, msg = Unsafe, "artifact, identity, receipt, source content or approval mismatch"
 	case errors.Is(err, context.Canceled):
 		code, msg = Interrupted, "interrupted"
+	case errors.As(err, &preflight):
+		code, msg = Blocked, preflight.Error()
 	case errors.Is(err, capture.ErrFreeze), errors.Is(err, capture.ErrLimit), errors.Is(err, capture.ErrValue), errors.Is(err, load.ErrConflict):
 		code = Blocked
 		for _, reason := range []error{capture.ErrFreeze, capture.ErrLimit, capture.ErrValue, load.ErrConflict} {

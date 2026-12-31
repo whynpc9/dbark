@@ -25,7 +25,7 @@ func sample(t *testing.T, keys []int64, width int) (plan.Plan, Manifest) {
 	if err := b.finish(nil); err != nil {
 		t.Fatal(err)
 	}
-	p := plan.Plan{PlanHash: "plan", Contract: plan.Contract{Executable: true, Objects: []plan.Entry{{Object: catalog.Object{StableID: "a"}}},
+	p := plan.Plan{PlanHash: "plan", Contract: plan.Contract{Rules: plan.Rules, Executable: true, Objects: []plan.Entry{{Object: catalog.Object{StableID: "a"}}},
 		Chunking: plan.Chunking{Strategy: "integer_key_ranges", TargetRows: width}}}
 	f := Freeze{FormatVersion: 1, Level: "frozen_writes", ServerFingerprint: "server", Database: "db", Description: "freeze-2026",
 		FrozenAt: time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), WritesStopped: true, Drained: true, SchemaFrozen: true}
@@ -72,6 +72,7 @@ func TestCaptureGoldenAndEnvelope(t *testing.T) {
 	// lengths using Python's json and hashlib on the two signed extremes.
 	const expected = "654606ce8a5c526100f7b9c1b46e8ef4c90549d4c10693147045c7939b13367b"
 	p, m := sample(t, []int64{math.MinInt64, math.MaxInt64}, 1)
+	p.Rules, m.Encoding = plan.LegacyRules, LegacyEncoding
 	if got, err := m.Hash(); err != nil || got != expected {
 		t.Fatalf("capture vector: %s %v", got, err)
 	}

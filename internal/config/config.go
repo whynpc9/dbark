@@ -3,10 +3,12 @@ package config
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -40,14 +42,15 @@ type Target struct {
 }
 
 type Policy struct {
-	Consistency     string `yaml:"consistency" json:"consistency"`
-	ExistingObjects string `yaml:"existing_objects" json:"existing_objects"`
-	Unsupported     string `yaml:"unsupported" json:"unsupported"`
-	AllowLossy      bool   `yaml:"allow_lossy" json:"allow_lossy"`
-	Views           string `yaml:"views" json:"views"`
-	NoStableKey     string `yaml:"no_stable_key" json:"no_stable_key"`
-	FailFast        bool   `yaml:"fail_fast" json:"fail_fast"`
-	AutoTakeover    bool   `yaml:"auto_takeover" json:"auto_takeover"`
+	Consistency     string   `yaml:"consistency" json:"consistency"`
+	ExistingObjects string   `yaml:"existing_objects" json:"existing_objects"`
+	Unsupported     string   `yaml:"unsupported" json:"unsupported"`
+	AllowLossy      bool     `yaml:"allow_lossy" json:"allow_lossy"`
+	Views           string   `yaml:"views" json:"views"`
+	NoStableKey     string   `yaml:"no_stable_key" json:"no_stable_key"`
+	FailFast        bool     `yaml:"fail_fast" json:"fail_fast"`
+	AutoTakeover    bool     `yaml:"auto_takeover" json:"auto_takeover"`
+	TypeApprovals   []string `yaml:"type_approvals" json:"type_approvals,omitempty"`
 }
 
 type Verification struct {
@@ -186,6 +189,12 @@ func (c *Config) validate(dir string) error {
 	p := c.Policy
 	if p.AllowLossy {
 		return errors.New("policy.allow_lossy must be false: lossy changes require individual approvals")
+	}
+	slices.Sort(p.TypeApprovals)
+	for i, hash := range p.TypeApprovals {
+		if _, err := hex.DecodeString(hash); err != nil || len(hash) != 64 || hash != strings.ToLower(hash) || i > 0 && hash == p.TypeApprovals[i-1] {
+			return errors.New("policy.type_approvals requires distinct lowercase SHA-256 digests")
+		}
 	}
 	if (p.Consistency != "frozen_writes" && p.Consistency != "immutable_source") ||
 		p.ExistingObjects != "fail" || p.Unsupported != "fail" || p.AutoTakeover ||

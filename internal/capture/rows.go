@@ -4,24 +4,49 @@ import (
 	"context"
 	"database/sql"
 	"encoding/binary"
+	"encoding/hex"
+	"fmt"
+	"math"
 	"strings"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/source"
+	"github.com/whynpc9/dbark/internal/value"
 )
 
-// Row owns all of its values. The basic contract uses only int64, exact
-// decimal text, Unicode strings and explicit nil database parameters.
+// Row owns all of its values. A nil interface denotes SQL NULL. Bytes are
+// owned, decimals are text, and time.Time carries the declared civil fields.
 type Row []any
+
+// PreflightError identifies a rule in the approved plan without exposing
+// source names, values, keys or driver messages.
+type PreflightError struct {
+	table  string
+	column int
+	check  string
+	cause  error
+}
+
+func (e *PreflightError) Error() string {
+	return fmt.Sprintf("%s (table_id=%s column_ordinal=%d check=%s)", e.cause, e.table, e.column, e.check)
+}
+
+func (e *PreflightError) Unwrap() error { return e.cause }
 
 func projection(c catalog.Column) string {
 	name := catalog.QuoteSQLServer(c.Name)
 	switch c.Type {
 	case "numeric", "decimal":
 		return "CONVERT(varchar(42)," + name + ")"
+	case "money", "smallmoney":
+		return "CONVERT(varchar(42)," + name + ",2)"
+	case "uniqueidentifier":
+		// Use SQL Server's textual field order, independent of driver GUID layout.
+		return "CONVERT(char(36)," + name + ")"
 	case "nchar", "nvarchar":
 		// Decode UTF-16 ourselves to catch unpaired surrogate code units.
 		return "CONVERT(varbinary(max)," + name + ")"
@@ -31,7 +56,7 @@ func projection(c catalog.Column) string {
 		wide := "CONVERT(nvarchar(max)," + name + ")"
 		original := "CONVERT(varbinary(max)," + name + ")"
 		back := "CONVERT(varbinary(max),CONVERT(varchar(max)," + wide + "))"
-		return "CASE WHEN " + original + "<>" + back + " THEN 0x01 ELSE CONVERT(varbinary(max)," + wide + ") END"
+		return "CASE WHEN DATALENGTH(" + original + ")<>DATALENGTH(" + back + ") OR " + original + "<>" + back + " THEN 0x01 ELSE CONVERT(varbinary(max)," + wide + ") END"
 	}
 	return name
 }
@@ -63,7 +88,7 @@ func readSQL(o plan.Entry, bounds Chunk) (string, []any, int) {
 	return q + " ORDER BY " + key + " ASC", args, pk
 }
 
-func textValue(b []byte, c catalog.Column) (string, error) {
+func textValue(b []byte) (string, error) {
 	if len(b)%2 != 0 {
 		return "", ErrValue
 	}
@@ -83,30 +108,95 @@ func textValue(b []byte, c catalog.Column) (string, error) {
 		}
 		out.WriteRune(r)
 	}
-	value := out.String()
-	width := c.MaxBytes
-	if c.Type == "nchar" || c.Type == "nvarchar" {
-		width /= 2
-	}
-	n := utf8.RuneCountInString(value)
-	if n > width || (c.Type == "char" || c.Type == "nchar") && n != width {
-		return "", ErrValue
-	}
-	return value, nil
+	return out.String(), nil
 }
 
-func decimalValue(s string, c catalog.Column) bool {
-	whole, fraction, dot := strings.Cut(strings.TrimPrefix(s, "-"), ".")
-	if whole == "" || dot != (c.Scale > 0) || len(fraction) != c.Scale ||
-		len(strings.TrimLeft(whole, "0")) > c.Precision-c.Scale {
+func uuid(s string) ([]byte, error) {
+	if len(s) != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' {
+		return nil, ErrValue
+	}
+	buf, err := hex.DecodeString(s[:8] + s[9:13] + s[14:18] + s[19:23] + s[24:])
+	if err != nil {
+		return nil, ErrValue
+	}
+	return buf, nil
+}
+
+// DM8 TIME has six fractional digits. Its civil calendar skips ten dates,
+// and its offset domain has a higher lower bound than SQL Server's.
+// All three must be checked before creating any target object.
+func fitsDM8(t time.Time, kind string) bool {
+	if kind == "time" {
+		return t.Nanosecond()%1000 == 0
+	}
+	if t.Year() == 1582 && t.Month() == time.October && t.Day() >= 5 && t.Day() <= 14 {
 		return false
 	}
-	for _, ch := range whole + fraction {
-		if ch < '0' || ch > '9' {
+	if kind == "datetimeoffset" {
+		_, offset := t.Zone()
+		if offset < -(12*60+59)*60 {
 			return false
 		}
 	}
 	return true
+}
+
+func decodeField(c catalog.Column, raw any) (any, int64, int64, error) {
+	t, err := value.Describe(c)
+	if err != nil {
+		return nil, 0, 0, ErrValue
+	}
+	v := raw
+	var size int64
+	storage := plan.FixedInline(c)
+	switch x := raw.(type) {
+	case int64:
+		size = 8
+	case bool:
+		size = 1
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return nil, 0, 0, ErrValue
+		}
+		size = 8
+	case time.Time:
+		if !fitsDM8(x, c.Type) {
+			return nil, 0, 0, ErrValue
+		}
+		size = 32
+	case string:
+		switch c.Type {
+		case "uniqueidentifier":
+			v, err = uuid(x)
+			size = 16
+		case "decimal", "numeric", "money", "smallmoney":
+			size = int64(len(x))
+		default:
+			return nil, 0, 0, ErrValue
+		}
+	case []byte:
+		switch c.Type {
+		case "char", "nchar", "varchar", "nvarchar":
+			var s string
+			s, err = textValue(x)
+			v = s
+			size = int64(len(s))
+		case "binary", "varbinary", "rowversion", "timestamp":
+			if len(x) == 0 {
+				v = []byte{}
+			}
+			size = int64(len(x))
+		default:
+			return nil, 0, 0, ErrValue
+		}
+		storage = size
+	default:
+		return nil, 0, 0, ErrValue
+	}
+	if err != nil || t.Check(v) != nil {
+		return nil, 0, 0, ErrValue
+	}
+	return v, size, storage, nil
 }
 
 func (r *Reader) decode(o plan.Entry, row Row) (int64, error) {
@@ -115,52 +205,42 @@ func (r *Reader) decode(o plan.Entry, row Row) (int64, error) {
 	var size int64
 	// Include a conservative allowance for row and column headers on the
 	// 16 KiB profile. Large objects are outside the basic table contract.
-	storage := int64(64 + len(row)*3)
+	storage := plan.InlineOverhead(len(row))
 	for i, c := range o.Columns {
 		if row[i] == nil {
 			if !c.Nullable {
 				return 0, ErrValue
 			}
+			if r.Plan.Rules == plan.Rules {
+				storage += plan.FixedInline(c)
+			}
 			continue
 		}
-		var n int64
-		switch v := row[i].(type) {
-		case int64:
-			switch c.Type {
-			case "tinyint", "smallint", "int", "bigint":
-			default:
-				return 0, ErrValue
+		v, n, used, err := decodeField(c, row[i])
+		if err != nil {
+			if i < len(o.Mappings) {
+				return 0, &PreflightError{o.StableID, c.Ordinal, o.Mappings[i].Preflight, ErrValue}
 			}
-			n = 8
-			storage += 8
-		case string:
-			if (c.Type != "decimal" && c.Type != "numeric") || !decimalValue(v, c) {
-				return 0, ErrValue
-			}
-			n = int64(len(v))
-			storage += 22
-		case []byte:
-			switch c.Type {
-			case "char", "nchar", "varchar", "nvarchar":
-			default:
-				return 0, ErrValue
-			}
-			s, err := textValue(v, c)
-			if err != nil {
-				return 0, err
-			}
-			row[i] = s
-			n = int64(len(s))
-			storage += n
-		default:
-			return 0, ErrValue
+			return 0, err
 		}
+		row[i] = v
+		if r.Plan.Rules == plan.LegacyRules {
+			// The original route charged eight bytes for every integer.
+			if _, ok := v.(int64); ok {
+				used = 8
+			}
+		}
+		storage += used
 		if n > maxValue {
-			return 0, ErrLimit
+			return 0, &PreflightError{o.StableID, c.Ordinal, "value_bytes", ErrLimit}
 		}
 		size += n
 	}
-	if storage > 8192 || size > caps["max_verified_row_bytes"].VerifiedBytes {
+	inline := r.Plan.Target.InlineBytes
+	if r.Plan.Rules == plan.LegacyRules {
+		inline = 8192
+	}
+	if storage > inline || size > caps["max_verified_row_bytes"].VerifiedBytes {
 		return 0, ErrLimit
 	}
 	return size, nil

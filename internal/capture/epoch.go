@@ -123,7 +123,7 @@ func (r *Reader) initialize(ctx context.Context, c config.Config) error {
 	if err != nil {
 		return err
 	}
-	rebuilt, err := plan.Build(inv, c, r.Profile)
+	rebuilt, err := r.Plan.Rebuild(inv, c, r.Profile)
 	if err != nil || !rebuilt.Executable || rebuilt.PlanHash != r.Plan.PlanHash {
 		return artifact.ErrInvalid
 	}

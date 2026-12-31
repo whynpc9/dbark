@@ -70,12 +70,13 @@ func TestDM8Fixture(t *testing.T) {
 		"claim_wait_commit", "claim_wait_rollback", "commit_reconciliation", "bulk_commit_reconciliation", "deadlock_rollback",
 		"reliable_chunk_recovery", "write_strategy", "golden_write", "bulk_golden_write", "exact_decimal", "unicode", "empty_string", "empty_binary",
 		"binary", "null", "uuid", "local_timestamp", "datetime_offset", "lob_read_mode", "lob_write_mode", "max_bind_parameters", "max_statement_bytes",
-		"max_verified_row_bytes", "max_verified_value_bytes", "cgo_disabled"} {
+		"max_verified_row_bytes", "max_verified_value_bytes", "cgo_disabled", "core_types_v2", "max_decimal_precision", "max_inline_row_bytes"} {
 		if c := p.Capabilities[k]; c.State != profile.Supported || c.Provenance != "tested" {
 			t.Errorf("%s: %s (%s)", k, c.State, e.Observations[k])
 		}
 	}
-	if p.Capabilities["transactional_ddl"].State != profile.Unsupported ||
+	if p.Capabilities["max_inline_row_bytes"].VerifiedBytes != 7900 || p.Capabilities["max_decimal_precision"].VerifiedCount != 38 ||
+		p.Capabilities["transactional_ddl"].State != profile.Unsupported ||
 		p.Capabilities["redistribution_license"].State != profile.Unverified || p.Capabilities["lob_streaming"].State != profile.Unverified ||
 		p.Capabilities["max_verified_value_bytes"].VerifiedBytes != 8<<20 || p.Capabilities["max_verified_row_bytes"].VerifiedBytes != 16<<20 ||
 		p.Capabilities["max_statement_bytes"].VerifiedBytes != 64<<10 || p.Capabilities["max_bind_parameters"].VerifiedCount != 1024 {

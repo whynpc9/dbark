@@ -123,9 +123,13 @@ func (f *fixture) setup(ctx context.Context) error {
 		{&f.data, "_D", `CHUNK_KEY VARCHAR(48) NOT NULL, SEQ_NO INT NOT NULL, PAYLOAD VARCHAR(64) NOT NULL,
 			W_SID BIGINT NOT NULL, W_XID BIGINT NOT NULL, PRIMARY KEY (CHUNK_KEY,SEQ_NO)`},
 		{&f.locks, "_R", "ID INT PRIMARY KEY, MARKER INT NOT NULL"},
+		{&f.fixed, "_F", "ID INT PRIMARY KEY, VAL BINARY(7900)"},
+		{&f.variable, "_B", "ID INT PRIMARY KEY, VAL VARBINARY(8000)"},
 		{&f.values, "_V", `ID INT PRIMARY KEY, AMOUNT DECIMAL(38,8), TXT VARCHAR(128), LOCAL_TS TIMESTAMP(6),
 			ORIGINAL_TS TIMESTAMP(6) WITH TIME ZONE, BITS VARBINARY(64), GUID VARBINARY(16),
-			LARGE_BIN BLOB, LARGE_TEXT CLOB`},
+			LARGE_BIN BLOB, LARGE_TEXT CLOB, FLAG BIT, FP DOUBLE PRECISION, DAY_VAL DATE,
+			CLOCK_VAL TIME(6), WALL_VAL TIMESTAMP(7), ZONE_VAL TIMESTAMP(7) WITH TIME ZONE,
+			FIXED_BYTES BINARY(8), FRACTION_VAL DECIMAL(38,38), WHOLE_VAL DECIMAL(38,0)`},
 	} {
 		name := prefix + table.suffix
 		if _, err := f.control.ExecContext(ctx, "CREATE TABLE "+name+" ("+table.columns+")"); err != nil {
@@ -146,7 +150,7 @@ func (f *fixture) cleanup(ctx context.Context) error {
 		return err
 	}
 	var failure error
-	for _, name := range []string{f.values, f.locks, f.data, f.ledger} {
+	for _, name := range []string{f.fixed, f.variable, f.values, f.locks, f.data, f.ledger} {
 		if name != "" {
 			_, err := f.control.ExecContext(ctx, "DROP TABLE "+name)
 			failure = errors.Join(failure, err)

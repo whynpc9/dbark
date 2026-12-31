@@ -111,3 +111,20 @@ func TestPrivateFile(t *testing.T) {
 		t.Fatal("accepted credential symlink")
 	}
 }
+
+func TestTypeApprovals(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "approval.yaml")
+	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	load := func(hashes string) (config.Config, error) {
+		return config.Load(write(t, path, minimal+"policy: {type_approvals: ["+hashes+"]}\n"))
+	}
+	c, err := load(b + ", " + a)
+	if err != nil || len(c.Policy.TypeApprovals) != 2 || c.Policy.TypeApprovals[0] != a || c.Policy.TypeApprovals[1] != b {
+		t.Fatal("approval order not normalized")
+	}
+	for _, invalid := range []string{"all", a[:63], strings.ToUpper(a), a + ", " + a, strings.Repeat("z", 64)} {
+		if _, err := load(invalid); err == nil {
+			t.Error("invalid approval admitted")
+		}
+	}
+}

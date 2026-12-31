@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "profile_id": "946c1467d09c8a3744e90d76f3636e4a4f0b9b156efe866104cd114c706b72ea",
+  "profile_id": "da3c1754785e918f0f12ad3917a68cf92b89e8409c3004704485ce9eb0ae509a",
   "environment": {
     "adapter": "dm8",
     "role": "target",
@@ -13,10 +13,12 @@
       "ddl_auto_commit": "1",
       "driver": "8.1.4.200, rwSeparate=0, doSwitch=0, driverReconnect=false, switchTimes=1, enRsCache=false",
       "encoding": "UTF-8",
+      "ifun_datetime_mode": "0",
       "logging": "logLevel=off, statEnable=false",
       "nowait_when_unique_conflict": "0",
       "page_bytes": "16384",
       "session_timezone": "+00:00",
+      "time_mode": "1",
       "transport": "verified TLS gateway on loopback",
       "write_strategy": "parameter_array"
     },
@@ -31,9 +33,9 @@
     "arch": "amd64",
     "cgo_enabled": "0"
   },
-  "environment_fingerprint": "f1098183621ad25b491e283ca4fd6ca9ec4c0454aa5aed59130c70563c5735ac",
+  "environment_fingerprint": "964c1b8279b72a3835792f3542636fa09e0de9fafc22b403ae63b44241595d6b",
   "evidence_file": "evidence.json",
-  "evidence_sha256": "0f4413e4f06cc7d18651f0ed47db263324eaeabcd2fbed461455b886c98ad699",
+  "evidence_sha256": "0b4f84efe37a093d565375c1cda57bd962f7b9476bea742e329abace085c71d9",
   "capabilities": {
     "authentication": {
       "state": "supported",
@@ -104,6 +106,11 @@
       "state": "supported",
       "provenance": "tested",
       "limitation": "DBMS_LOCK exclusive session locks at 2*schema ID and 2*schema ID+1; no takeover"
+    },
+    "core_types_v2": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "prepared rows, finite IEEE binary64, DATE outside 1582-10-05..14, TIME(6), TIMESTAMP(7), offsets -12:59..+14:00"
     },
     "datetime_offset": {
       "state": "supported",
@@ -181,6 +188,18 @@
       "limitation": "tested ceiling for one IN list, not an engine maximum",
       "verified_count": 1024
     },
+    "max_decimal_precision": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "verified digits, scales 0 and 38",
+      "verified_count": 38
+    },
+    "max_inline_row_bytes": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "tested payload with an integer key, not the page size or a LOB limit",
+      "verified_bytes": 7900
+    },
     "max_rows_unlimited": {
       "state": "supported",
       "provenance": "tested",
@@ -233,7 +252,7 @@
       "state": "supported",
       "provenance": "tested",
       "limitation": "process high-water mark before publication, not a memory bound",
-      "verified_bytes": 91791360
+      "verified_bytes": 92151808
     },
     "query_timeout": {
       "state": "supported",

@@ -15,6 +15,8 @@
 
 ## 比较协议 v1
 
+以下为 v1 基线。新计划使用[规范编码 v2](../types/README.md)，行摘要域改为 `dbark-row-v2`，列契约包含文本长度单位。桶和表的聚合算法不变，重新验证旧运行仍使用其原编码。
+
 新增 `canonical=1`、`verify=1`，保留既有 plan、capture、run 及分块身份格式。#8 生成的已装载 run 在原审批和冻结条件下可直接验证。规范内容编码和传输摘要分别版本化。
 
 - [编码器](../../internal/value/canonical.go)将 `encoding_version`、逻辑表 ID、映射规则版本及按投影顺序列出的列名、比较类型、宽度、尺度、可空性编码成紧凑 JSON 并计算 SHA256，作为列契约摘要。比较类型使用 `uint`、`int`、`decimal`、`text`、`fixed_text`。列宽依次表示位数、十进制精度或目标字符容量。源端和目标端只使用同一逻辑契约，物理 SQL 类型名和 collation 不参与行编码。

@@ -24,7 +24,7 @@ var checks = []string{
 	"deadlock_rollback", "reliable_chunk_recovery", "write_strategy",
 	"exact_decimal", "unicode", "local_timestamp", "datetime_offset", "uuid", "binary", "null", "empty_string", "empty_binary",
 	"golden_write", "bulk_golden_write", "lob_read_mode", "lob_write_mode", "max_verified_value_bytes", "max_verified_row_bytes",
-	"max_bind_parameters", "max_statement_bytes",
+	"max_bind_parameters", "max_statement_bytes", "core_types_v2", "max_decimal_precision", "max_inline_row_bytes",
 }
 
 // Run emits a profile even for a blocked combination. The current native
@@ -194,6 +194,17 @@ func (f *fixture) catalog(ctx context.Context, r *profile.Report) {
 }
 
 func (f *fixture) precision(ctx context.Context, r *profile.Report, n int) {
+	coreErr := f.coreTypes(ctx)
+	record(r, "core_types_v2", "prepared rows, finite IEEE binary64, DATE outside 1582-10-05..14, TIME(6), TIMESTAMP(7), offsets -12:59..+14:00",
+		"independent BIT, float bits, BINARY, decimal, calendar, clock, local and offset FF7 readback matched", coreErr)
+	if record(r, "max_decimal_precision", "verified digits, scales 0 and 38", "negative DECIMAL(38,0) and least positive DECIMAL(38,38) exact via text", coreErr) {
+		c := r.Profile.Capabilities["max_decimal_precision"]
+		c.VerifiedCount = 38
+		r.Profile.Capabilities["max_decimal_precision"] = c
+	}
+	record(r, "max_inline_row_bytes", "tested payload with an integer key, not the page size or a LOB limit",
+		"7900 bytes matched for both BINARY and VARBINARY on separate rows", f.inlineValues(ctx))
+	r.VerifiedBytes("max_inline_row_bytes", inlineBytes)
 	err := f.golden(ctx, false)
 	for _, k := range []string{"golden_write", "exact_decimal", "unicode", "local_timestamp", "datetime_offset", "uuid", "binary", "null", "empty_string", "empty_binary"} {
 		record(r, k, "DECIMAL(38,8) via text, UTF-8, six fractional digits, +05:45, UUID network bytes", "independent native SQL formatting, byte and NULL checks matched all golden values", err)
