@@ -29,13 +29,13 @@ type Reader struct {
 	Profile  profile.Report
 }
 
-func evidence(path string, p plan.Plan) (Freeze, string, error) {
+func evidenceAt(path string, p plan.Plan, at time.Time) (Freeze, string, error) {
 	var f Freeze
 	b, err := artifact.ReadFile(path, 64<<10)
 	if err != nil || artifact.Decode(b, &f) != nil {
 		return f, "", ErrFreeze
 	}
-	sum, err := checkEvidence(f, p, time.Now())
+	sum, err := checkEvidence(f, p, at)
 	return f, sum, err
 }
 
@@ -55,7 +55,7 @@ func (r *Reader) CheckFreeze() error {
 	if r.offline() {
 		return nil
 	}
-	_, hash, err := evidence(r.path, r.Plan)
+	_, hash, err := evidenceAt(r.path, r.Plan, time.Now())
 	if err != nil {
 		return err
 	}
@@ -88,7 +88,7 @@ func Open(ctx context.Context, c config.Config, p plan.Plan, path string) (*Read
 		c.Source.Kind != p.Source.Kind || c.Target.Kind != p.Target.Kind {
 		return nil, artifact.ErrInvalid
 	}
-	f, sum, err := evidence(path, p)
+	f, sum, err := evidenceAt(path, p, time.Now())
 	if err != nil {
 		return nil, err
 	}

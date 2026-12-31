@@ -306,7 +306,7 @@ func SeparatePaths(dir string, others ...string) bool {
 // OpenPackage performs the complete preflight without resolving a source
 // credential. No destination connection is required until this succeeds.
 func OpenPackage(ctx context.Context, c config.Config, path, approved, captureHash string) (*Reader, Manifest, error) {
-	return openArchive(ctx, c, path, complete, approved, captureHash)
+	return openArchive(ctx, c, path, complete, approved, &captureHash)
 }
 
 // AttachSpools pins the separately sealed heap data. Keyed tables and the
@@ -323,7 +323,7 @@ func (r *Reader) AttachSpools(ctx context.Context, c config.Config, m Manifest) 
 		return err
 	}
 	path := filepath.Join(c.Security.SpoolDir, "tables-"+m.Archive.Folder)
-	src, _, err := openArchive(ctx, c, path, tablesOnly, r.Plan.PlanHash, expected)
+	src, _, err := openArchive(ctx, c, path, tablesOnly, r.Plan.PlanHash, &expected)
 	if err != nil {
 		return err
 	}
@@ -331,7 +331,9 @@ func (r *Reader) AttachSpools(ctx context.Context, c config.Config, m Manifest) 
 	return nil
 }
 
-func openArchive(ctx context.Context, c config.Config, path, mode, approved, captureHash string) (*Reader, Manifest, error) {
+// Only export recovery can derive the hash from the verified package.
+// Import and resume always supply an independent approval, even if empty.
+func openArchive(ctx context.Context, c config.Config, path, mode, approved string, expected *string) (*Reader, Manifest, error) {
 	if !SeparatePaths(path, c.Security.SpoolDir) {
 		return nil, Manifest{}, artifact.ErrInvalid
 	}
@@ -351,8 +353,9 @@ func openArchive(ctx context.Context, c config.Config, path, mode, approved, cap
 		return nil, Manifest{}, err
 	}
 	m := sealed.Capture
+	m.sealedAt = sealed.SealedAt
 	hash, err := m.Hash()
-	if err != nil || hash != captureHash || sealed.Version != spool.Version || sealed.Writer == "" || m.Archive == nil ||
+	if err != nil || expected != nil && hash != *expected || sealed.Version != spool.Version || sealed.Writer == "" || m.Archive == nil ||
 		m.Archive.ID != s.ID || m.Archive.Mode != mode || sealed.SealedAt.After(time.Now()) {
 		return nil, Manifest{}, artifact.ErrInvalid
 	}
@@ -373,7 +376,7 @@ func openArchive(ctx context.Context, c config.Config, path, mode, approved, cap
 		return nil, Manifest{}, artifact.ErrInvalid
 	}
 	a := newArchive(s)
-	a.path, a.approved = path, captureHash
+	a.path, a.approved = path, hash
 	r := &Reader{archive: a, Plan: p, Profile: report, Epoch: ep, Limits: c.Limits, SpoolDir: c.Security.SpoolDir}
 	var start startFile
 	initial, err := s.ReadJSON(spool.Start, &start)

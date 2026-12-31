@@ -5,6 +5,7 @@ import (
 	"io"
 	"iter"
 	"math"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -17,6 +18,28 @@ import (
 	"github.com/whynpc9/dbark/internal/spool"
 	"github.com/whynpc9/dbark/internal/value"
 )
+
+// HasSeal only selects the read-only recovery path. The reader must still
+// authenticate the whole package, and a writer refuses any existing seal.
+func HasSeal(dir string) bool {
+	_, err := os.Lstat(filepath.Join(dir, spool.Manifest))
+	return !os.IsNotExist(err)
+}
+
+// RecoverPackage returns the original approval without opening a live
+// source or handing an unapproved reader to the load path.
+func RecoverPackage(ctx context.Context, c config.Config, p plan.Plan, dir, proof string) (Manifest, error) {
+	src, m, err := openArchive(ctx, c, dir, complete, p.PlanHash, nil)
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer src.Close()
+	_, sum, err := evidenceAt(proof, p, m.sealedAt)
+	if err != nil || sum != m.Epoch.EvidenceHash {
+		return Manifest{}, artifact.ErrInvalid
+	}
+	return m, nil
+}
 
 // Export seals either a self-contained package or just the unkeyed tables
 // needed by a standalone capture. The latter stay under the private spool.
@@ -36,6 +59,19 @@ func (r *Reader) Export(ctx context.Context, c config.Config, dir, out string) (
 	}
 	if r.Plan.FormatVersion != plan.FormatVersion || r.db == nil || !SeparatePaths(dir, c.Security.SpoolDir, out) {
 		return Manifest{}, artifact.ErrInvalid
+	}
+	if mode == tablesOnly && HasSeal(dir) {
+		// The external capture may have failed after sealing the heaps.
+		// Keyed tables still require the original live epoch.
+		src, m, err := openArchive(ctx, c, dir, mode, r.Plan.PlanHash, nil)
+		if err != nil {
+			return Manifest{}, err
+		}
+		defer src.Close()
+		if m.Archive.Folder != folder || r.CheckEpoch(m.Epoch) != nil {
+			return Manifest{}, artifact.ErrInvalid
+		}
+		return m, nil
 	}
 	s, err := spool.Open(dir, c.Security.EncryptionKeyEnv, true, r.Limits)
 	if err != nil {
@@ -102,6 +138,8 @@ func (r *Reader) Export(ctx context.Context, c config.Config, dir, out string) (
 	if err != nil {
 		return Manifest{}, err
 	}
+	sealCheckpoint()
+	m.sealedAt = sealed.SealedAt
 	return m, nil
 }
 

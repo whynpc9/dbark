@@ -55,9 +55,13 @@ func transfer(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	recovering := !apply && archive != "" && capture.HasSeal(archive)
+	existing := false
 	if !apply && captureFile != "" {
-		if _, err := os.Lstat(captureFile); !errors.Is(err, os.ErrNotExist) {
-			fmt.Fprintln(stderr, "capture output must be a new file")
+		_, err := os.Lstat(captureFile)
+		existing = !errors.Is(err, os.ErrNotExist)
+		if existing && !recovering || archive != "" && !capture.SeparatePaths(archive, captureFile) {
+			fmt.Fprintln(stderr, "capture output must be a new file outside the package")
 			return Unsafe
 		}
 	}
@@ -92,7 +96,11 @@ func transfer(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "requires an executable frozen_writes plan")
 		return Blocked
 	}
-	c, err := config.Load(*configFile)
+	loadConfig := config.Load
+	if recovering {
+		loadConfig = config.LoadOffline
+	}
+	c, err := loadConfig(*configFile)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return Usage
@@ -114,42 +122,53 @@ func transfer(args []string, stdout, stderr io.Writer) int {
 			return Blocked
 		}
 	}
-	fmt.Fprintln(stderr, "checking freeze evidence, source identity and approved metadata")
-	src, err := capture.Open(ctx, c, p, proof)
-	if err != nil {
-		return transferError(stderr, err, Blocked)
-	}
-	defer src.Close()
-	if !apply {
+	if recovering {
+		fmt.Fprintln(stderr, "verifying sealed package to recover the original capture approval")
+		m, err = capture.RecoverPackage(ctx, c, p, archive, proof)
+		if err != nil {
+			return transferError(stderr, err, Unsafe)
+		}
+	} else {
+		fmt.Fprintln(stderr, "checking freeze evidence, source identity and approved metadata")
+		src, err := capture.Open(ctx, c, p, proof)
+		if err != nil {
+			return transferError(stderr, err, Blocked)
+		}
+		defer src.Close()
+		if apply {
+			if err := src.CheckEpoch(m.Epoch); err != nil {
+				return transferError(stderr, err, Unsafe)
+			}
+			if err := src.AttachSpools(ctx, c, m); err != nil {
+				return transferError(stderr, err, Unsafe)
+			}
+			return applyCapture(ctx, stdout, stderr, c, src, m, dir)
+		}
 		m, err = src.Export(ctx, c, archive, captureFile)
 		if err != nil {
 			return transferError(stderr, err, Blocked)
 		}
-		if err := ctx.Err(); err != nil {
-			return transferError(stderr, err, Interrupted)
-		}
-		var h capture.Header
-		if captureFile != "" {
-			h, err = m.Publish(captureFile, p, key)
-		} else {
-			h, err = m.Header(p)
-		}
-		if err != nil {
-			fmt.Fprintln(stderr, "cannot seal a new capture")
-			return Unsafe
-		}
-		if json.NewEncoder(stdout).Encode(h) != nil {
-			return Unsafe
-		}
-		return OK
 	}
-	if err := src.CheckEpoch(m.Epoch); err != nil {
-		return transferError(stderr, err, Unsafe)
+	if err := ctx.Err(); err != nil {
+		return transferError(stderr, err, Interrupted)
 	}
-	if err := src.AttachSpools(ctx, c, m); err != nil {
-		return transferError(stderr, err, Unsafe)
+	var h capture.Header
+	if captureFile != "" && !existing {
+		h, err = m.Publish(captureFile, p, key)
+	} else {
+		h, err = m.Header(p)
+		if err == nil && existing {
+			_, err = capture.Read(captureFile, p, h.CaptureHash, key)
+		}
 	}
-	return applyCapture(ctx, stdout, stderr, c, src, m, dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "cannot publish or authenticate the capture output")
+		return Unsafe
+	}
+	if json.NewEncoder(stdout).Encode(h) != nil {
+		return Unsafe
+	}
+	return OK
 }
 
 func applyCapture(ctx context.Context, stdout, stderr io.Writer, c config.Config, src *capture.Reader, m capture.Manifest, dir string) int {

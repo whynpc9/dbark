@@ -11,3 +11,9 @@ func exportCheckpoint(heap bool) {
 		os.Exit(99)
 	}
 }
+
+func sealCheckpoint() {
+	if os.Getenv("DBARK_TEST_POINT") == "after_package_seal" {
+		os.Exit(99)
+	}
+}

@@ -7,12 +7,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/spool"
 )
 
 const (
@@ -62,6 +65,10 @@ type Manifest struct {
 	Tables        []Table        `json:"tables"`
 	Archive       *Archive       `json:"archive,omitempty"`
 	Generators    []Continuation `json:"generators,omitempty"`
+
+	// The package authenticates this timestamp outside the capture hash.
+	// Preserve it when reissuing the public header after a lost response.
+	sealedAt time.Time
 }
 
 func versionFor(p plan.Plan) int {
@@ -282,7 +289,11 @@ func (m Manifest) Header(p plan.Plan) (Header, error) {
 	if err != nil {
 		return Header{}, err
 	}
-	h := Header{FormatVersion: m.FormatVersion, Status: "captured", CreatedAt: time.Now().UTC(), PlanHash: p.PlanHash,
+	created := m.sealedAt
+	if created.IsZero() {
+		created = time.Now().UTC()
+	}
+	h := Header{FormatVersion: m.FormatVersion, Status: "captured", CreatedAt: created, PlanHash: p.PlanHash,
 		CaptureHash: sum, PackageHash: m.PackageHash(), Level: m.Epoch.Evidence.Level, SourceIdentity: m.Epoch.SourceIdentity, EvidenceHash: m.Epoch.EvidenceHash}
 	return h, nil
 }
@@ -304,7 +315,17 @@ func (m Manifest) Publish(path string, p plan.Plan, key cipher.AEAD) (Header, er
 	if err != nil || len(data) >= maxFile {
 		return Header{}, ErrLimit
 	}
-	if err := artifact.WriteNew(path, append(data, '\n')); err != nil {
+	// A symlink alias of a package must not let --out add an extra file
+	// after preflight. Check the same directory we will write into.
+	parent, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return Header{}, err
+	}
+	defer parent.Close()
+	if _, err := parent.Lstat(spool.Manifest); !errors.Is(err, os.ErrNotExist) {
+		return Header{}, artifact.ErrInvalid
+	}
+	if err := artifact.WriteNewAt(parent, filepath.Base(path), append(data, '\n')); err != nil {
 		return Header{}, err
 	}
 	return h, nil

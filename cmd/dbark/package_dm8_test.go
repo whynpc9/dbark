@@ -26,10 +26,6 @@ func TestPackageSQLServerDM8PriorRun(t *testing.T) {
 	checkPriorBinding(t, prev, 3)
 }
 
-func (m migration) exportArgs(name string) []string {
-	return []string{"capture", "--plan", "approved/plan.json", "--expected-plan-hash", m.plan.PlanHash, "--freeze-evidence", "freeze.json", "--package-out", name}
-}
-
 func (m migration) importArgs(dir string) []string {
 	return []string{"apply", "--package", "offline", "--expected-plan-hash", m.plan.PlanHash, "--expected-capture-hash", m.hash, "--run-dir", dir, "--yes"}
 }
@@ -92,8 +88,8 @@ CREATE TABLE dbo.empty_heap18 (n int)`)
 		t.Fatal("changed epoch rewrote an approved block")
 	}
 	firstHash := m.exportPackage(t, "first")
-	if stable != readFile(t, durable) {
-		t.Fatal("durable keyed range was re-exported")
+	if firstHash != m.exportPackage(t, "first") || stable != readFile(t, durable) {
+		t.Fatal("retry changed the approval or re-exported a durable keyed range")
 	}
 
 	partial("after_heap_block", "export")
@@ -103,7 +99,17 @@ CREATE TABLE dbo.empty_heap18 (n int)`)
 	m.cli(t, 7, unsealed...)
 	block := "export/" + heap + "-00000000.data"
 	original := readFile(t, m.file(block))
+	stopped := *m
+	stopped.bin = fault
+	stopped.env = append(stopped.env, "DBARK_TEST_POINT=after_package_seal")
+	if stopped.cli(t, 99, stopped.exportArgs("export")...) != "" {
+		t.Fatal("interrupted process returned an approval")
+	}
+	manifest := readFile(t, m.file("export/manifest.dbk"))
 	m.hash = m.exportPackage(t, "export")
+	if manifest != readFile(t, m.file("export/manifest.dbk")) {
+		t.Fatal("recovery replaced the sealed package")
+	}
 	if m.hash == firstHash || original == readFile(t, m.file(block)) {
 		t.Fatal("heap block reused across incomplete scans")
 	}
@@ -167,6 +173,8 @@ func (m migration) rejectPackageChanges(t *testing.T, heap, firstHash string) {
 		}
 	}
 	wrong := m
+	wrong.hash = ""
+	wrong.cli(t, 2, wrong.importArgs("refused")...)
 	wrong.hash = firstHash
 	wrong.cli(t, 7, wrong.importArgs("refused")...)
 	wrong = m
@@ -254,6 +262,13 @@ INSERT dbo.spool18 VALUES (8,1,0x0001ff),(8,1,0x0001ff),(8,1,0x0001ff),(NULL,NUL
 	m.dir = t.TempDir()
 	m.yaml = strings.Replace(m.yaml, "security: {", "security: {spool_dir: scratch, ", 1)
 	m.approve(t)
+	stopped := *m
+	stopped.bin = fault
+	stopped.env = append(stopped.env, "DBARK_TEST_POINT=after_package_seal")
+	stopped.capture(t, "capture.json", 99)
+	writeFile(t, m.file("freeze.json"), []byte(strings.Replace(m.proof, "freeze 8", "freeze 18", 1)))
+	m.capture(t, "capture.json", 7)
+	writeFile(t, m.file("freeze.json"), []byte(m.proof))
 	sealed := m.capture(t, "capture.json", 0)
 	if sealed.Archive == nil || sealed.Archive.Mode != "table_spool" {
 		t.Fatal("expected automatic table spool")

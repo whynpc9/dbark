@@ -61,6 +61,8 @@ bin/dbark apply --config migration.yaml --plan work/plan/plan.json \
 
 使用 v8 计划时，`capture --package-out` 将批准的计划、捕获记录、全部表和独立源证明一起封存。保存命令返回的 `capture_hash`，连同 `plan_hash` 通过独立渠道交给导入端。密钥与包分开保管。目标端仍需同一份已验证的 DM8 能力档案和相同的迁移契约。详见[文件格式、恢复和故障验证](evidence/package/README.md)。
 
+如果封存后丢失终端输出或 `--out` 写入失败，保留原计划和冻结证据，修正输出路径后重试同一条 `capture` 命令。程序会只读校验整个包并返回原审批摘要，无需连接源库。需要新快照时请另选包目录。
+
 ```sh
 bin/dbark capture --config migration.yaml --plan work/plan/plan.json \
   --expected-plan-hash "$PLAN_SHA256" --freeze-evidence freeze.json --package-out work/package
