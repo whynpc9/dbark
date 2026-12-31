@@ -119,6 +119,45 @@ func TestDialectPrecedence(t *testing.T) {
 	}
 }
 
+func TestSearchedCaseAggregateScope(t *testing.T) {
+	const expr = "CASE WHEN SUM(qty) > 0 THEN SUM(qty) ELSE 0 END"
+	for _, d := range []sqlsyntax.Dialect{sqlsyntax.SQLServer, sqlsyntax.PostgreSQL} {
+		t.Run(string(d), func(t *testing.T) {
+			q := parse(t, d, sqlsyntax.View, "SELECT "+expr+" FROM orders").Query
+			assertShape(t, q.Select[0].Expr, "case(when(>(SUM(qty),0),SUM(qty)),else(0))")
+			q = parse(t, d, sqlsyntax.View, "SELECT CASE WHEN NOT (COUNT(*) = 0) AND MAX(qty) IS NOT NULL THEN 1 ELSE 0 END FROM orders").Query
+			assertShape(t, q.Select[0].Expr.Args[0].Args[0], "AND(NOT(=(COUNT(*),0)),IS NOT NULL(MAX(qty)))")
+
+			for _, s := range []sqlsyntax.Source{
+				{Kind: sqlsyntax.View, SQL: "SELECT SUM(" + expr + ") FROM orders"},
+				{Kind: sqlsyntax.View, SQL: "SELECT id FROM orders WHERE " + expr + " > 0"},
+				{Kind: sqlsyntax.View, SQL: "SELECT o.id FROM orders o JOIN customers c ON " + expr + " = c.id"},
+				{Kind: sqlsyntax.View, SQL: "SELECT COUNT(*) FROM orders GROUP BY " + expr},
+				{Kind: sqlsyntax.Default, SQL: expr},
+				{Kind: sqlsyntax.Generated, SQL: expr},
+				{Kind: sqlsyntax.Check, SQL: expr + " > 0"},
+			} {
+				s.Dialect = d
+				tree, err := sqlsyntax.Parse(s)
+				var r *sqlsyntax.Rejection
+				if tree != nil || !errors.As(err, &r) || r.Reason != "aggregate_context" || r.Start != strings.Index(s.SQL, "SUM(qty)") {
+					t.Errorf("expected rejection at inner aggregate in %q, got %v", s.SQL, err)
+				}
+			}
+		})
+	}
+}
+
+func TestPostgreSQLBooleanOperands(t *testing.T) {
+	q := parse(t, sqlsyntax.PostgreSQL, sqlsyntax.View,
+		"SELECT (qty > 0)::int, CAST(qty > 0 AS int), (qty > 0) = TRUE, (qty IS NULL OR qty < 0)::integer FROM orders").Query
+	assertShape(t, q.Select[0].Expr, "INT(>(qty,0))")
+	assertShape(t, q.Select[1].Expr, "INT(>(qty,0))")
+	assertShape(t, q.Select[2].Expr, "=(>(qty,0),TRUE)")
+	assertShape(t, q.Select[3].Expr, "INTEGER(OR(IS NULL(qty),<(qty,0)))")
+	assertShape(t, parse(t, sqlsyntax.PostgreSQL, sqlsyntax.Generated, "(qty > 0)::int + 1").Expr, "+(INT(>(qty,0)),1)")
+}
+
 func TestLiteralsStarsAndDefaults(t *testing.T) {
 	const n = "123456789012345678901234567890.12345678"
 	q := parse(t, sqlsyntax.PostgreSQL, sqlsyntax.View, "SELECT t.*, "+n+" AS n, '' AS s, NULL AS a FROM \"业务\".\"a\"\"b\" t").Query
@@ -165,6 +204,9 @@ func TestFailClosed(t *testing.T) {
 		{"SELECT ſum(qty) FROM t", "function"},
 		{"SELECT 1.2e30", "number"},
 		{"SELECT a=b=c FROM t", "chained_predicate"},
+		{"SELECT (a)=b=c FROM t", "chained_predicate"},
+		{"SELECT (a=b)=true=false FROM t", "chained_predicate"},
+		{"SELECT (a=b)::int=1=2 FROM t", "chained_predicate"},
 		{"SELECT CAST(x AS numeric(2,3)) FROM t", "cast_modifier"},
 		{"SELECT 1;\x00SELECT 2", "encoding"},
 		{"SELECT 1 -- \xff", "encoding"},
@@ -183,6 +225,9 @@ func TestFailClosed(t *testing.T) {
 		{Dialect: sqlsyntax.PostgreSQL, Kind: "materialized_view", SQL: "SELECT 1"},
 		{Dialect: sqlsyntax.SQLServer, Kind: "indexed_view", SQL: "SELECT 1"},
 		{Dialect: sqlsyntax.SQLServer, Kind: sqlsyntax.Check, SQL: "1"},
+		{Dialect: sqlsyntax.SQLServer, Kind: sqlsyntax.View, SQL: "SELECT CASE WHEN SUM(qty) THEN 1 ELSE 0 END FROM orders"},
+		{Dialect: sqlsyntax.SQLServer, Kind: sqlsyntax.View, SQL: "SELECT id FROM orders WHERE (qty > 0) = 1"},
+		{Dialect: sqlsyntax.SQLServer, Kind: sqlsyntax.View, SQL: "SELECT (qty > 0)::int FROM orders"},
 		{Dialect: sqlsyntax.SQLServer, Kind: sqlsyntax.Generated, SQL: "[x]::int"},
 		{Dialect: sqlsyntax.SQLServer, Kind: sqlsyntax.View, SQL: "SELECT * FROM db..t"},
 		{Dialect: sqlsyntax.SQLServer, Kind: sqlsyntax.Default, SQL: "[dbo].[newid]()"},

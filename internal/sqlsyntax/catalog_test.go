@@ -25,7 +25,7 @@ func TestCatalog(t *testing.T) {
 				t.Fatal(err)
 			}
 			db.SQL(t, string(setup))
-			for _, name := range []string{"v_totals", "v_detail", "v_rank", "v_udf", "v_cte", "default", "generated", "check", "sign_test"} {
+			for _, name := range []string{"v_totals", "v_detail", "v_rank", "v_udf", "v_cte", "v_conditional", "default", "generated", "check", "sign_test"} {
 				id := dialect + "_" + name
 				got := db.SQL(t, catalogSQL(dialect, name))
 				if got == "" || got != want[id] {

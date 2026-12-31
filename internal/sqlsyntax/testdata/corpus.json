@@ -107,5 +107,7 @@
   {"id": "postgresql_precedence", "dialect": "postgresql", "kind": "generated", "sql": "-qty * id", "result": "supported"},
   {"id": "pg_custom_remainder", "dialect": "postgresql", "kind": "generated", "sql": "a%-b", "result": "rejected", "reason": "operator", "at": "%-"},
   {"id": "pg_custom_concatenation", "dialect": "postgresql", "kind": "generated", "sql": "a||-b", "result": "rejected", "reason": "operator", "at": "||-"},
-  {"id": "pg_custom_comparison", "dialect": "postgresql", "kind": "check", "sql": "a!=-1", "result": "rejected", "reason": "operator", "at": "!=-"}
+  {"id": "pg_custom_comparison", "dialect": "postgresql", "kind": "check", "sql": "a!=-1", "result": "rejected", "reason": "operator", "at": "!=-"},
+  {"id": "postgresql_v_conditional", "dialect": "postgresql", "kind": "view", "sql": "SELECT\n        CASE\n            WHEN sum(qty) > 0 THEN sum(qty)\n            ELSE 0::bigint\n        END AS total,\n    (sum(qty) > 0)::integer AS has_qty\n   FROM orders;", "result": "supported", "catalog": true},
+  {"id": "sqlserver_v_conditional", "dialect": "sqlserver", "kind": "view", "sql": "CREATE VIEW dbo.v_conditional AS\nSELECT CASE WHEN SUM(qty) > 0 THEN SUM(qty) ELSE 0 END AS total\nFROM dbo.orders;", "result": "supported", "catalog": true}
 ]

@@ -21,3 +21,7 @@ CREATE VIEW public.v_udf AS
 SELECT public.fn_amount(amount) AS x FROM public.orders;
 CREATE VIEW public.v_cte AS
 WITH chosen AS (SELECT id FROM public.orders) SELECT id FROM chosen;
+CREATE VIEW public.v_conditional AS
+SELECT CASE WHEN SUM(qty) > 0 THEN SUM(qty) ELSE 0 END AS total,
+       (SUM(qty) > 0)::int AS has_qty
+FROM public.orders;

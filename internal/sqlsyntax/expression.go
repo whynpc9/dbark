@@ -5,13 +5,14 @@ import (
 	"strings"
 )
 
-type scope int
+// A searched CASE in the SELECT list is both a predicate context and
+// eligible for aggregates. Entering an aggregate's argument clears both.
+type scope struct {
+	allowAggregates bool
+	predicate       bool
+}
 
-const (
-	scalar scope = iota
-	projection
-	condition
-)
+const comparisonLevel = 5
 
 // Higher levels bind more tightly. NOT is between comparison and AND.
 // PostgreSQL's || has lower precedence than +, and :: binds before unary -.
@@ -24,7 +25,7 @@ func precedence(op string) int {
 	case "IS":
 		return 4
 	case "=", "<", ">", "<=", ">=", "<>", "!=":
-		return 5
+		return comparisonLevel
 	case "||":
 		return 6
 	case "+", "-":
@@ -37,8 +38,9 @@ func precedence(op string) int {
 	return -1
 }
 
-func (p *parser) predicate() *Expr {
-	e := p.expr(0, condition)
+func (p *parser) predicate(ctx scope) *Expr {
+	ctx.predicate = true
+	e := p.expr(0, ctx)
 	p.requirePredicate(e)
 	return e
 }
@@ -51,7 +53,7 @@ func (p *parser) requirePredicate(e *Expr) {
 }
 
 func isPredicate(e *Expr) bool {
-	return e.Kind == "is_null" || e.Kind == "unary" && e.Text == "NOT" || e.Kind == "binary" && precedence(e.Text) <= 5
+	return e.Kind == "is_null" || e.Kind == "unary" && e.Text == "NOT" || e.Kind == "binary" && precedence(e.Text) <= comparisonLevel
 }
 
 func (p *parser) expr(min int, ctx scope) *Expr {
@@ -62,6 +64,9 @@ func (p *parser) expr(min int, ctx scope) *Expr {
 	defer func() { p.depth-- }()
 
 	left := p.atom(ctx)
+	// Comparisons are non-associative within this expression. Parentheses
+	// start a new expression, so PostgreSQL can use (a > b) as a value.
+	previousComparison := false
 	for {
 		op := p.tok
 		level := precedence(op.key)
@@ -71,15 +76,16 @@ func (p *parser) expr(min int, ctx scope) *Expr {
 		if left.Kind == "star" {
 			reject("star_context", left.Span)
 		}
-		if p.Dialect == SQLServer && ctx != condition && level <= 5 {
-			if ctx == projection && op.key == "=" {
+		if p.Dialect == SQLServer && !ctx.predicate && level <= comparisonLevel {
+			if ctx.allowAggregates && op.key == "=" {
 				reject("tsql_assignment", op.Span)
 			}
 			reject("predicate_context", op.Span)
 		}
-		if isPredicate(left) && (level >= 5 || level == 4 && p.Dialect == SQLServer) {
+		if previousComparison && level == comparisonLevel || p.Dialect == SQLServer && level >= 4 && isPredicate(left) {
 			reject("chained_predicate", op.Span)
 		}
+		previousComparison = level == comparisonLevel
 		p.advance()
 		switch op.key {
 		case "::":
@@ -136,7 +142,7 @@ func (p *parser) atom(ctx scope) *Expr {
 		}
 		if t.key == "NOT" {
 			level = 3
-			if p.Dialect == SQLServer && ctx != condition {
+			if p.Dialect == SQLServer && !ctx.predicate {
 				reject("predicate_context", t.Span)
 			}
 		}
@@ -177,7 +183,7 @@ func (p *parser) atom(ctx scope) *Expr {
 	name, star := p.name(3, true)
 	span := Span{t.Start, p.end}
 	if star {
-		if ctx != projection || p.depth != 1 {
+		if !ctx.allowAggregates || p.depth != 1 {
 			reject("star_context", span)
 		}
 		return &Expr{Span: span, Kind: "star", Name: name}
@@ -206,7 +212,7 @@ func (p *parser) call(t token, ctx scope) *Expr {
 	e := &Expr{Text: t.key}
 	switch t.key {
 	case "COUNT", "MIN", "MAX", "SUM", "AVG":
-		if ctx != projection {
+		if !ctx.allowAggregates {
 			reject("aggregate_context", t.Span)
 		}
 		e.Kind = "aggregate"
@@ -214,7 +220,7 @@ func (p *parser) call(t token, ctx scope) *Expr {
 		if t.key == "COUNT" && p.tok.key == "*" {
 			e.Args = []*Expr{{Span: p.advance().Span, Kind: "star"}}
 		} else {
-			e.Args = []*Expr{p.expr(0, scalar)}
+			e.Args = []*Expr{p.expr(0, scope{})}
 		}
 	case "ROW_NUMBER", "RANK", "DENSE_RANK", "LAG", "LEAD":
 		reject("window", t.Span)
@@ -271,6 +277,9 @@ func simpleSequence(s string) bool {
 func (p *parser) caseExpr(ctx scope) *Expr {
 	start := p.advance().Start
 	e := &Expr{Kind: "case"}
+	// Only a searched WHEN needs predicate syntax. The input, simple WHEN
+	// operands, and THEN/ELSE results are scalar expressions in T-SQL.
+	ctx.predicate = false
 	simple := p.tok.key != "WHEN"
 	if simple {
 		e.Args = append(e.Args, p.expr(0, ctx))
@@ -284,7 +293,7 @@ func (p *parser) caseExpr(ctx scope) *Expr {
 		if simple {
 			test = p.expr(0, ctx)
 		} else {
-			test = p.predicate()
+			test = p.predicate(ctx)
 		}
 		p.require("THEN")
 		result := p.expr(0, ctx)

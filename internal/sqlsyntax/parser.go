@@ -64,9 +64,9 @@ func Parse(src Source) (tree *Tree, err error) {
 			reject("multiple_statements", p.tok.Span)
 		}
 	case Check:
-		tree.Expr = p.predicate()
+		tree.Expr = p.predicate(scope{})
 	case Generated, Default:
-		tree.Expr = p.expr(0, scalar)
+		tree.Expr = p.expr(0, scope{})
 	default:
 		reject("kind", Span{})
 	}
@@ -219,7 +219,7 @@ func (p *parser) query() *Query {
 		if p.tok.key == "*" {
 			item.Expr = &Expr{Span: p.advance().Span, Kind: "star"}
 		} else {
-			item.Expr = p.expr(0, projection)
+			item.Expr = p.expr(0, scope{allowAggregates: true})
 		}
 		if item.Expr.Kind != "star" {
 			item.Alias = p.alias()
@@ -243,7 +243,7 @@ func (p *parser) query() *Query {
 			p.require("JOIN")
 			right := p.relation()
 			p.require("ON")
-			q.Joins = append(q.Joins, Join{kind, right, p.predicate()})
+			q.Joins = append(q.Joins, Join{kind, right, p.predicate(scope{})})
 		}
 	} else {
 		for _, item := range q.Select {
@@ -253,12 +253,12 @@ func (p *parser) query() *Query {
 		}
 	}
 	if p.take("WHERE") {
-		q.Where = p.predicate()
+		q.Where = p.predicate(scope{})
 	}
 	if p.take("GROUP") {
 		p.require("BY")
 		for {
-			q.GroupBy = append(q.GroupBy, p.expr(0, scalar))
+			q.GroupBy = append(q.GroupBy, p.expr(0, scope{}))
 			if !p.take(",") {
 				break
 			}

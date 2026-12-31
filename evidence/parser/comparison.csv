@@ -108,3 +108,5 @@ postgresql_precedence,postgresql,generated,supported,parsed,-,parsed,parsed
 pg_custom_remainder,postgresql,generated,rejected,parsed,-,parsed,parsed
 pg_custom_concatenation,postgresql,generated,rejected,parsed,-,parsed,parsed
 pg_custom_comparison,postgresql,check,rejected,parsed,-,parsed,parsed
+postgresql_v_conditional,postgresql,view,supported,parsed,-,parsed,parsed
+sqlserver_v_conditional,sqlserver,view,supported,parsed,parsed,-,-

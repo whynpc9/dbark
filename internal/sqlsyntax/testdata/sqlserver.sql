@@ -28,3 +28,7 @@ SELECT dbo.fn_amount(amount) AS x FROM dbo.orders;
 GO
 CREATE VIEW dbo.v_cte AS
 WITH chosen AS (SELECT id FROM dbo.orders) SELECT id FROM chosen;
+GO
+CREATE VIEW dbo.v_conditional AS
+SELECT CASE WHEN SUM(qty) > 0 THEN SUM(qty) ELSE 0 END AS total
+FROM dbo.orders;

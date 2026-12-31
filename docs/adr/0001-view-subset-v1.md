@@ -10,7 +10,7 @@
 
 ## 依据
 
-[逐条实测与复现](../../evidence/parser/README.md)覆盖 66 条视图定义和 43 条独立表达式，其中 18 条直接来自这次创建的 SQL Server 2022 和 PostgreSQL 17.6 测试对象。四个候选库都能为各自方言的子集内样本返回单条语句树，也接受大量产品不允许的语句。它们仍需转成受控 AST 并逐节点审核。
+[逐条实测与复现](../../evidence/parser/README.md)覆盖 68 条视图定义和 43 条独立表达式，其中 20 条直接来自这次创建的 SQL Server 2022 和 PostgreSQL 17.6 测试对象。四个候选库都能为各自方言的子集内样本返回单条语句树，也接受大量产品不允许的语句。它们仍需转成受控 AST 并逐节点审核。
 
 决定选型的差异在树内。两个 T-SQL 候选都把 `-qty * id` 解析为 `(-qty) * id`，SQL Server 的计算列目录回读却是 `-(qty * id)`。PostgreSQL 的生成列目录回读才是前一种结合。中间值溢出可能受运算顺序影响。原型按方言分别建树，并用原始表达式与实库回读表达式交叉测试。参见 [Microsoft 运算符优先级](https://learn.microsoft.com/en-us/sql/t-sql/language-elements/operator-precedence-transact-sql?view=sql-server-ver16) 和 [PostgreSQL 词法及优先级](https://www.postgresql.org/docs/17/sql-syntax-lexical.html)。
 
@@ -29,9 +29,9 @@
 | --- | --- | --- |
 | 普通视图 | 单个 SELECT，可带 CREATE VIEW、T-SQL CREATE OR ALTER / ALTER VIEW 或 PG CREATE OR REPLACE VIEW 外壳及列名清单。可有一个结尾分号 | 视图选项、SCHEMABINDING、物化视图、脚本、批分隔符 |
 | 投影和来源 | 显式表达式、AS 或普通别名、`*`、`t.*`、`schema.t.*`。表最多两段名，列最多三段名。一个 FROM 来源及按顺序连接的 JOIN、INNER JOIN、LEFT [OUTER] JOIN，均需 ON | 跨库、子查询、动态表源、APPLY、LATERAL、逗号连接、表提示、T-SQL 赋值式别名 |
-| 筛选与分组 | WHERE、ON、GROUP BY。投影允许 COUNT、SUM、AVG、MIN、MAX，限单参数或 COUNT(*) | DISTINCT、嵌套聚合、HAVING、窗口、ORDER BY、TOP、OFFSET、LIMIT、递归及其他 CTE、集合操作 |
+| 筛选与分组 | WHERE、ON、GROUP BY。投影中的表达式（含 CASE WHEN 条件）允许 COUNT、SUM、AVG、MIN、MAX，限单参数或 COUNT(*) | DISTINCT、嵌套聚合、HAVING、窗口、ORDER BY、TOP、OFFSET、LIMIT、递归及其他 CTE、集合操作 |
 | 基本表达式 | 精确数字文本、单引号串、T-SQL `N'…'`、NULL、PG 布尔值、列引用、括号、两种 CASE、CAST、PG `::` | 非白名单函数、限定或带引号的函数、动态 SQL、参数、美元引号、转义串前缀、科学计数法 |
-| 运算 | 一元正负、加减乘除及余数、PG 拼接、比较、IS [NOT] NULL、NOT、AND、OR。T-SQL `+` 保留为运算符，按类型再裁决拼接 | 自定义运算符、LIKE、IN、BETWEEN、隐式 collation 改写。PG `a%-b` 为一个额外运算符，`a % -b` 才解析为余数和取负 |
+| 运算 | 一元正负、加减乘除及余数、PG 拼接、比较、IS [NOT] NULL、NOT、AND、OR。T-SQL `+` 保留为运算符，按类型再裁决拼接。PG 可以显式转换布尔值，例如 `(qty > 0)::int` | 连续比较（如 `a=b=c`）、自定义运算符、LIKE、IN、BETWEEN、隐式 collation 改写。PG `a%-b` 为一个额外运算符，`a % -b` 才解析为余数和取负 |
 | 类型名 | SMALLINT、INT、INTEGER、BIGINT、DATE、DECIMAL / NUMERIC、CHAR / VARCHAR。T-SQL 另有 NCHAR、NVARCHAR、BIT、DATETIME2，PG 另有 TEXT、BOOLEAN、TIMESTAMP | 自定义类型或 schema 限定类型。精度上限为 38，标度限 0 到精度。长度只做语法检查，实际范围留给类型规则 |
 
 支持 UTF-8 标识符、双引号、T-SQL 方括号、双写转义、行注释与嵌套块注释。源码最多 1 MiB、4096 个词法单元、64 层表达式递归。越界或不完整输入整条拒绝。没有正则改写、跳过未知片段或执行原文的路径。
