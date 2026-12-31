@@ -17,3 +17,4 @@ cross:
 			GOOS=$$os GOARCH=$$arch go build -trimpath -mod=readonly -o bin/$$os-$$arch/ ./cmd/...; \
 		done; \
 	done
+	go run -mod=readonly ./internal/cmd/probe-builds > bin/probe-builds.json

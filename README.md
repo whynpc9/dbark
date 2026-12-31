@@ -1,6 +1,6 @@
 # dbark
 
-dbark 是用 Go 编写的离线全量迁移 CLI。当前处于 P0 可行性验证阶段，仅实现版本查询、配置检查与开发测试装置。数据库迁移线路的发布条件见 [PRD](PRD.md)。
+dbark 是用 Go 编写的离线全量迁移 CLI。当前处于 P0 可行性验证阶段，可检查配置、查询版本，并用独立的 `adapter-probe` 测试 SQL Server 和 PostgreSQL 源端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
 
 ## 构建与运行
 
@@ -16,6 +16,21 @@ bin/dbark check-config --config examples/migration.yaml
 `version --verbose` 列出当前二进制的版本、构建平台、Go 版本、可用的 VCS 信息、已编译适配器和协议版本。空数组表示没有编入适配器。
 
 机器结果是 stdout 上的单个 JSON 文档。用 `--out FILE` 可写到新文件，已有文件会被拒绝。进度和错误只写 stderr。阶段成功与是否允许切换分别见 `status` 和 `ready_for_cutover`。
+
+## 源端能力探测
+
+先用 `make build` 构建两个命令。把源连接 URL 放入环境变量或受限文件。探测命令仅接受引用，凭据文件的要求与下文配置相同。示例使用两个独立的新输出目录。
+
+```sh
+bin/adapter-probe --source sqlserver --dsn-env MSSQL_PROBE_DSN --ca-file root.pem --out ./sqlserver-report
+bin/adapter-probe --source postgresql --dsn-file credentials/postgres --out ./postgres-report
+```
+
+- SQL Server 使用 `sqlserver` URL，用户名和密码放在 URL 用户信息部分，数据库用 `database` 查询参数指定。PostgreSQL 使用 `postgresql` 或 `postgres` URL，数据库用路径指定。两者均限单主机与密码认证，特殊字符应按 URL 编码。只允许 SQL Server 的 `encrypt=true`、`TrustServerCertificate=false` 和 PostgreSQL 的 `sslmode=verify-full` 作为可选连接参数。
+- 客户端强制 TLS 1.2 或更高版本并验证证书链和名称。省略 `--ca-file` 使用系统信任根，指定时仅使用该 PEM 文件中的根证书。
+- 使用专用账号，无需业务表读取权限。SQL Server 2022 的测试账号具有 `VIEW SERVER PERFORMANCE STATE` 以观察测试会话。PostgreSQL 两条连接使用同一登录角色。请先让 DBA 评估监控权限。无法观察服务端结束时探测会阻断。
+- 探测只读取自身连接的会话、配置和固定合成值。它会触发一次合成除零错误，并分别取消两条 15 秒等待语句，数据库日志中可能出现这些测试事件。默认每个大值 8 MiB，两列合计 16 MiB。`--value-bytes` 接受 1 至 16777216，表示要实际读回的字节数。
+- `--out DIR` 要求父目录存在且 DIR 尚未创建。输出包括能力档案 `profile.json` 和观察记录 `evidence.json`。退出码 0 只说明本次源端契约通过。3 表示阻断，已产出的报告保留失败和未验证项。使用前请查阅[实测范围、档案格式和复现方法](evidence/source/README.md)。
 
 ## 配置
 
@@ -65,4 +80,4 @@ make cross        # Linux、Windows、macOS 各 amd64 和 arm64
 
 ## 依赖
 
-依赖由 `go.mod` 和 `go.sum` 锁定。YAML 解码使用 `go.yaml.in/yaml/v3` v3.0.6（MIT 和 Apache-2.0），Windows ACL 检查使用 `golang.org/x/sys` v0.50.0（BSD-3-Clause）。测试镜像独立获取，不随 CLI 分发。
+依赖由 `go.mod` 和 `go.sum` 锁定。YAML 解码使用 `go.yaml.in/yaml/v3` v3.0.6（MIT 和 Apache-2.0），Windows ACL 检查使用 `golang.org/x/sys` v0.50.0（BSD-3-Clause）。[源端驱动及归档哈希](evidence/source/README.md)单独记录。测试镜像独立获取，不随 CLI 分发。

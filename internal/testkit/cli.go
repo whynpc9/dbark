@@ -38,10 +38,16 @@ type Output struct {
 
 func (b Binary) Run(t testing.TB, args ...string) Output {
 	t.Helper()
+	return b.RunEnv(t, nil, args...)
+}
+
+func (b Binary) RunEnv(t testing.TB, env []string, args ...string) Output {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, string(b), args...)
+	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	var exit *exec.ExitError
