@@ -170,6 +170,9 @@ func (c *Config) validate(dir string) error {
 		return err
 	}
 	p := c.Policy
+	if p.AllowLossy {
+		return errors.New("policy.allow_lossy must be false: lossy changes require individual approvals")
+	}
 	if (p.Consistency != "frozen_writes" && p.Consistency != "immutable_source") ||
 		p.ExistingObjects != "fail" || p.Unsupported != "fail" || p.AutoTakeover ||
 		p.Views != "view_subset_v1" || (p.NoStableKey != "table_spool" && p.NoStableKey != "table_generation") {

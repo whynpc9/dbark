@@ -66,6 +66,22 @@ func TestCLI(t *testing.T) {
 			t.Fatal("existing output changed")
 		}
 	})
+	t.Run("reject blanket lossy policy", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		for _, value := range []string{"true", "yes", "on"} {
+			input := "format_version: 1\n" +
+				"source: {kind: sqlserver, dsn_env: SOURCE_DSN}\n" +
+				"target: {kind: dm8, dsn_env: TARGET_DSN, namespace: fresh}\n" +
+				"policy: {allow_lossy: " + value + "}\n"
+			if err := os.WriteFile(path, []byte(input), 0600); err != nil {
+				t.Fatal(err)
+			}
+			r := bin.Run(t, "check-config", "--config", path)
+			if r.Code != 2 || r.Stdout != "" || !strings.Contains(r.Stderr, "allow_lossy") {
+				t.Errorf("allow_lossy=%s: expected policy error, got %+v", value, r)
+			}
+		}
+	})
 	t.Run("usage and redaction", func(t *testing.T) {
 		const marker = "DO_NOT_ECHO"
 		bad := filepath.Join(t.TempDir(), "bad.yaml")

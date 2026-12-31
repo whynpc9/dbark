@@ -54,6 +54,7 @@ func TestInvalidConfig(t *testing.T) {
 		minimal + strings.Repeat("#", 1<<20), minimal + "policy: &p [*p]",
 		minimal + "other: 1", minimal + "security: {tls_verfy: true}",
 		minimal + "policy: {allow_lossy: true, allow_lossy: false}",
+		minimal + "policy: {allow_lossy: true}", minimal + "policy: {allow_lossy: yes}",
 		minimal + "policy: {auto_takeover: true}", minimal + "policy: {existing_objects: drop}",
 		minimal + "security: {tls_verify: false}", minimal + "security: {log_row_values: true}",
 		minimal + "security: {sensitive_artifacts_encryption: none}",
