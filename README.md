@@ -64,6 +64,12 @@ bin/adapter-probe --target oceanbase_mysql --disposable-loopback --dsn-env OB_PR
 - OceanBase 使用 `oceanbase://dbark_probe%40租户名:密码@127.0.0.1:端口/dbark_probe`。登录名中的 `%40` 表示 `@`。直连可写 MySQL 用户租户，验证强一致读。默认关闭 `LOAD DATA` 和外部加载器。
 - 两者都需要原生 TLS、匹配回环 IP 的证书和显式端口。密码按 URL 编码，不接受额外参数。凭据只经引用传入。退出码 0 仅说明对应环境的探测通过，3 表示阻断。请检查各自的 `profile.json` 和 `evidence.json`，未实测的能力不能用于放行迁移。
 
+## 视图与表达式语法原型
+
+`policy.views` 的 `view_subset_v1` 由[纯 Go 原型](internal/sqlsyntax)实现。它按源方言解析单层视图、DEFAULT、CHECK 和生成表达式，返回语法树或带对象 ID、行列和字节范围的拒绝。当前阶段只验证语法，目录绑定、目标转换和编译验收仍待后续实现。
+
+使用 `CGO_ENABLED=0 go test -count=1 -v ./internal/sqlsyntax` 复核语料，无需数据库。详见[语法裁决](docs/adr/0001-view-subset-v1.md)、[逐条样本](internal/sqlsyntax/testdata/corpus.json)和[候选库及实库对照](evidence/parser/README.md)。
+
 ## 配置
 
 复制 [样例](examples/migration.yaml) 到本地 `migration.yaml`。使用一个 YAML 文档，必填 `format_version: 1`、源和目标类型、各自的凭据引用、目标命名空间。例如
@@ -101,8 +107,8 @@ target:
 ## 开发与测试
 
 ```sh
-make test         # 进程级 CLI 测试和配置测试，无需容器
-make integration  # 同时运行真实源库测试
+make test         # 含 CLI、配置、SQL 语料和各包单元测试，无需容器
+make integration  # 同时运行真实源库与目录定义回读测试
 make cross        # Linux、Windows、macOS 各 amd64 和 arm64
 make test TAGS=dm8     # 包含 DM8 驱动和档案门禁测试
 make integration-dm8   # 单独运行真实 DM8 测试，要求已有获授权的本地镜像

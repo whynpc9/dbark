@@ -73,7 +73,7 @@ GRANT SELECT ON oceanbase.GV$OB_TRANSACTION_SCHEDULERS TO 'dbark_probe'@'%';
 export GOKB_ZIP=/path/to/KingbaseES_V009R004C019B0004_GOLANG.zip
 export DBARK_TEST_KINGBASE_SERVER=/path/to/Kingbase/Server
 out=$(mktemp -d)
-git archive HEAD | tar -x -C "$out"
+git archive efcf521aa7be0da24471606dc98aaf2b726e0687 | tar -x -C "$out"
 cd "$out"
 mkdir results
 export DBARK_TARGET_EVIDENCE="$out/results"
