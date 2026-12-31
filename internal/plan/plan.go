@@ -17,7 +17,9 @@ import (
 	"github.com/whynpc9/dbark/internal/profile"
 )
 
-const FormatVersion = 2
+const FormatVersion = 3
+const CoreVersion = 2
+const TransformRules = "sqlserver_dm8_transform_v3"
 const Rules = "sqlserver_dm8_core_v2"
 const LegacyRules = "sqlserver_dm8_basic_v1"
 
@@ -89,7 +91,11 @@ type Plan struct {
 }
 
 func Build(inv catalog.Inventory, c config.Config, r profile.Report) (Plan, error) {
-	return build(inv, c, r, FormatVersion)
+	version := CoreVersion
+	if len(c.Policy.Transformations) > 0 {
+		version = FormatVersion
+	}
+	return build(inv, c, r, version)
 }
 
 // Rebuild never upgrades a previously approved plan during capture,
@@ -102,15 +108,20 @@ func (p Plan) Rebuild(inv catalog.Inventory, c config.Config, r profile.Report) 
 }
 
 func (p Plan) knownVersion() bool {
-	return p.FormatVersion == FormatVersion && p.Rules == Rules || p.FormatVersion == 1 && p.Rules == LegacyRules
+	return p.FormatVersion == FormatVersion && p.Rules == TransformRules ||
+		p.FormatVersion == CoreVersion && p.Rules == Rules || p.FormatVersion == 1 && p.Rules == LegacyRules
 }
 
 func build(inv catalog.Inventory, c config.Config, r profile.Report, version int) (Plan, error) {
 	rules := Rules
 	if version == 1 {
 		rules = LegacyRules
+	} else if version == FormatVersion {
+		rules = TransformRules
 	}
-	if c.Policy.AllowLossy || version == 1 && len(c.Policy.TypeApprovals) != 0 {
+	c.Policy.Transformations = slices.Clone(c.Policy.Transformations)
+	if c.Policy.AllowLossy || version == 1 && len(c.Policy.TypeApprovals) != 0 ||
+		(version == FormatVersion) != (len(c.Policy.Transformations) != 0) || c.Policy.NormalizeTransformations() != nil {
 		return Plan{}, artifact.ErrInvalid
 	}
 	c.Policy.TypeApprovals = slices.Clone(c.Policy.TypeApprovals)
@@ -134,9 +145,13 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 	if len(inv.Objects) == 0 {
 		p.Blockers = []string{"empty_scope"}
 	}
-	if version == FormatVersion {
+	if version >= CoreVersion {
 		p.Preconditions = append(p.Preconditions, "capture_all_column_domains")
 	}
+	if version == FormatVersion {
+		p.Preconditions = append(p.Preconditions, "approved_source_transformations", "verify_stored_projection")
+	}
+	requests := indexTransformations(c.Policy.Transformations)
 	usedApprovals := 0
 	byName := map[string]int{}
 	from := map[string]bool{}
@@ -152,10 +167,10 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 			entry.TargetName = quote(target.Namespace) + "." + quote(o.Name)
 		}
 		ddl, reasons := tableDDL(target.Namespace, o, version)
-		var pending bool
-		if version == FormatVersion && o.Kind == "table" {
+		var pending, pendingLoss bool
+		if version >= CoreVersion && o.Kind == "table" {
 			var err error
-			pending, err = entry.mapTypes(target, c.Policy.TypeApprovals)
+			pending, err = entry.mapTypes(target, c.Policy.TypeApprovals, rules)
 			if err != nil {
 				return Plan{}, err
 			}
@@ -168,6 +183,16 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 			}
 			if entry.BehaviorChanged && !pending {
 				usedApprovals++
+			}
+			if len(requests) != 0 {
+				var invalid bool
+				pendingLoss, invalid, err = entry.bindTransformations(target, requests)
+				if err != nil {
+					return Plan{}, err
+				}
+				if invalid {
+					reasons = append(reasons, "incompatible_transformation")
+				}
 			}
 		}
 		caps := r.Profile.Capabilities
@@ -196,8 +221,14 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 			if len(target.Missing) > 0 {
 				entry.Reasons = append(entry.Reasons, "target_evidence_required")
 			}
-		case pending:
-			entry.Decision, entry.Reasons = OverrideRequired, []string{"type_behavior_approval_required"}
+		case pending || pendingLoss:
+			entry.Decision = OverrideRequired
+			if pending {
+				entry.Reasons = append(entry.Reasons, "type_behavior_approval_required")
+			}
+			if pendingLoss {
+				entry.Reasons = append(entry.Reasons, "transformation_approval_required")
+			}
 		}
 		if entry.Decision != Auto {
 			p.Executable = false
@@ -207,6 +238,10 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 	if usedApprovals != len(c.Policy.TypeApprovals) {
 		p.Executable = false
 		p.Blockers = append(p.Blockers, "unmatched_type_approval")
+	}
+	if len(requests) != 0 {
+		p.Executable = false
+		p.Blockers = append(p.Blockers, "unmatched_transformation")
 	}
 	if !p.Executable {
 		p.Status = "blocked"
@@ -276,6 +311,9 @@ func (p Plan) verify(expected string, ddl []byte) error {
 		p.DDLSHA256 != artifact.SHA256(ddl) {
 		return artifact.ErrInvalid
 	}
+	if !p.validTransformations() {
+		return artifact.ErrInvalid
+	}
 	if p.FormatVersion == 1 {
 		if len(p.Policy.TypeApprovals) != 0 || p.Target.InlineBytes != 0 || p.Target.DecimalPrecision != 0 {
 			return artifact.ErrInvalid
@@ -288,7 +326,7 @@ func (p Plan) verify(expected string, ddl []byte) error {
 	}
 	if p.Executable {
 		if len(p.Blockers) > 0 || !p.InventoryComplete || len(p.Gaps) != 0 || len(p.Objects) == 0 ||
-			p.FormatVersion == FormatVersion && p.Target.InlineBytes <= 0 ||
+			p.FormatVersion >= CoreVersion && p.Target.InlineBytes <= 0 ||
 			p.Target.ProfileID == "" || len(p.Target.Missing) > 0 || len(p.Target.Unsupported) > 0 {
 			return artifact.ErrInvalid
 		}
@@ -296,7 +334,7 @@ func (p Plan) verify(expected string, ddl []byte) error {
 			if o.Decision != Auto || len(o.Reasons) > 0 {
 				return artifact.ErrInvalid
 			}
-			if p.FormatVersion == FormatVersion {
+			if p.FormatVersion >= CoreVersion {
 				if len(o.Mappings) != len(o.Columns) || o.BehaviorChanged != (o.TypeApprovalHash != "") ||
 					o.BehaviorChanged && !slices.Contains(p.Policy.TypeApprovals, o.TypeApprovalHash) {
 					return artifact.ErrInvalid

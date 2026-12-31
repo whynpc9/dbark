@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "profile_id": "da3c1754785e918f0f12ad3917a68cf92b89e8409c3004704485ce9eb0ae509a",
+  "profile_id": "2764aa8d0f34571ffba537519129667f3a4c9a0766083cc79bf978b1c6aa4bbb",
   "environment": {
     "adapter": "dm8",
     "role": "target",
@@ -35,7 +35,7 @@
   },
   "environment_fingerprint": "964c1b8279b72a3835792f3542636fa09e0de9fafc22b403ae63b44241595d6b",
   "evidence_file": "evidence.json",
-  "evidence_sha256": "0b4f84efe37a093d565375c1cda57bd962f7b9476bea742e329abace085c71d9",
+  "evidence_sha256": "f71e3aced8328b1806dc8126d44834f37caedb9821724948907dcb68a516caab",
   "capabilities": {
     "authentication": {
       "state": "supported",
@@ -76,6 +76,11 @@
       "state": "supported",
       "provenance": "tested",
       "limitation": "current executable only"
+    },
+    "checked_projection": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "same-transaction ordered range readback, prepared rows, decimal scale 9 into scale 8"
     },
     "claim_wait_commit": {
       "state": "supported",
@@ -252,7 +257,7 @@
       "state": "supported",
       "provenance": "tested",
       "limitation": "process high-water mark before publication, not a memory bound",
-      "verified_bytes": 92151808
+      "verified_bytes": 94265344
     },
     "query_timeout": {
       "state": "supported",

@@ -231,6 +231,19 @@ func (m *migration) Scan(ctx context.Context, o plan.Entry, visit func([]any) er
 		return err
 	}
 	defer c.Close()
+	if err := scanStored(ctx, c, o, "", nil, visit); err != nil {
+		return err
+	}
+	return m.Check(ctx)
+}
+
+type queryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+// Read the actual stored values. No source transformation is applied on
+// either the transactional readback or the independent full scan.
+func scanStored(ctx context.Context, c queryer, o plan.Entry, suffix string, args []any, visit func([]any) error) error {
 	fields := make([]string, len(o.Columns))
 	for i, col := range o.Columns {
 		q := quoteColumn(col.Name)
@@ -250,7 +263,7 @@ func (m *migration) Scan(ctx context.Context, o plan.Entry, visit func([]any) er
 		}
 		fields[i] = q
 	}
-	rows, err := c.QueryContext(ctx, "SELECT "+strings.Join(fields, ",")+" FROM "+o.TargetName)
+	rows, err := c.QueryContext(ctx, "SELECT "+strings.Join(fields, ",")+" FROM "+o.TargetName+suffix, args...)
 	if err != nil {
 		return err
 	}
@@ -271,8 +284,5 @@ func (m *migration) Scan(ctx context.Context, o plan.Entry, visit func([]any) er
 			return err
 		}
 	}
-	if err := stream.Err(); err != nil {
-		return err
-	}
-	return m.Check(ctx)
+	return stream.Err()
 }

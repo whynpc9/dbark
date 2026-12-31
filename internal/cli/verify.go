@@ -61,10 +61,14 @@ func verifyRun(args []string, stdout, stderr io.Writer) int {
 	if report.RunID != "" {
 		result := struct {
 			Result
-			RunID    string          `json:"run_id"`
-			Level    string          `json:"level"`
-			Coverage verify.Coverage `json:"object_coverage"`
-		}{Result{Status: report.Status, ReadyForCutover: report.ReadyForCutover}, report.RunID, report.Level, report.Coverage}
+			RunID          string          `json:"run_id"`
+			Level          string          `json:"level"`
+			Conclusion     string          `json:"conclusion"`
+			ApprovedLosses int             `json:"approved_loss_count"`
+			Coverage       verify.Coverage `json:"object_coverage"`
+		}{Result: Result{Status: report.Status, ReadyForCutover: report.ReadyForCutover},
+			RunID: report.RunID, Level: report.Level, Conclusion: report.Conclusion,
+			ApprovedLosses: len(report.LossReport), Coverage: report.Coverage}
 		if json.NewEncoder(stdout).Encode(result) != nil && err == nil {
 			return Unsafe
 		}

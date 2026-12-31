@@ -9,7 +9,9 @@
 
 两组记录都保留 `native_tls_verify=unverified` 和 `redistribution_license=unverified`。客户端到网关的验证不覆盖网关到数据库的连接。两份档案都没有验收迁移线路、跨机接管或切换，不能直接授权生产使用。
 
-本次重测新增[核心类型](../types/README.md)的逐行参数写入证据。`core_types_v2` 覆盖 BIT、浮点位模式、日期、六位时钟和七位时间戳及原始偏移。`max_decimal_precision` 记录实测的 38 位十进制精度。`max_inline_row_bytes` 分别用固定和变长二进制列回读 7,900 字节，独立于 LOB 实验。连接时复核 `IFUN_DATETIME_MODE` 和 `TIME_MODE`。
+[核心类型](../types/README.md)的 `core_types_v2` 覆盖 BIT、浮点位模式、日期、六位时钟和七位时间戳及原始偏移。`max_decimal_precision` 记录实测的 38 位十进制精度。`max_inline_row_bytes` 分别用固定和变长二进制列回读 7,900 字节，独立于 LOB 实验。连接时复核 `IFUN_DATETIME_MODE` 和 `TIME_MODE`。
+
+本次重测新增 `checked_projection`。[同一事务内的回读实验](../../internal/target/dm8/readback.go)向 `DECIMAL(38,8)` 写入两个九位小数，两个写入均报告影响一行。回读确认 `1.200000000` 精确保留，并检测到 `1.200000001` 被改变。回滚后独立会话确认两行都未提交。带[逐列转换](../transformations/README.md)的 v3 计划要求这项证据。
 
 ## DBA 运行条件
 
@@ -56,7 +58,7 @@ GRANT SELECT ON V$TRX TO DBARK_PROBE;
 - 本轮使用[达梦镜像归档](https://download.dameng.com/eco/dm8/dm8_20241022_x86_rh6_64_single.tar)，SHA256 为 `97cc976b618e0eb75a20c831fb4e258c74ccc574ffa3e59b187c0c9bb90f019c`。镜像为 `dm8_single:dm8_20241022_rev244896_x86_rh6_64`，镜像 ID 为 `sha256:f745b299b7623ece3a82fcb072b259d8dad4c131ee4cda4c316a2da91dea79a7`。运行前检查测试授权和有效期。可用 `DBARK_TEST_DM8_IMAGE` 指定具备同等运行参数和 disql 路径的本地镜像，换版本后需重测。
 - 2026-12-31 查阅[达梦 Go 编程指南](https://eco.dameng.com/document/dm/zh-cn/pm/go-rogramming-guide.html)、[DBMS_LOCK 包](https://eco.dameng.com/document/dm/zh-cn/pm/dbms_lock-package.html)和[锁等待分析资料](https://eco.dameng.com/document/dm/zh-cn/ops/troubleshooting-sql.html)。驱动原生证书校验限制见[锁定版本的 TLS 实现](https://gitee.com/chunanyong/dm/blob/v1.8.23/security/zzi.go)。文档用于选择测试条件，能力结论来自以上实测。
 
-在拥有本地 Docker 镜像的 Linux amd64 测试机上，从包含 #11 的源码版本导出不带 Git 元数据的快照。两个目录下的 `executable_sha256` 均应与构建记录中的 Linux amd64 项一致。实测时间、峰值内存和档案摘要会随运行变化。
+在拥有本地 Docker 镜像的 Linux amd64 测试机上，从包含 #12 的源码版本导出不带 Git 元数据的快照。两个目录下的 `executable_sha256` 均应与构建记录中的 Linux amd64 项一致。实测时间、峰值内存和档案摘要会随运行变化。
 
 ```sh
 out=$(mktemp -d)

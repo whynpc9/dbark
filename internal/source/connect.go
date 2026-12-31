@@ -109,6 +109,7 @@ func Open(kind, dsn, caFile string) (*sql.DB, error) {
 		tc.DynamicRecordSizingDisabled = true
 		cfg.TLSConfig, cfg.HostInCertificateProvided = tc, true
 		cfg.AppName, cfg.DisableRetry = "dbark", true
+		cfg.LogFlags = msdsn.LogMessages
 		cfg.DialTimeout, cfg.ConnTimeout = 10*time.Second, 15*time.Second
 		cfg.Encoding.GuidConversion = true
 		return sql.OpenDB(mssql.NewConnectorConfig(cfg)), nil

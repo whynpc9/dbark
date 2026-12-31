@@ -13,6 +13,8 @@ import (
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/source"
+	"github.com/whynpc9/dbark/internal/target"
 	"github.com/whynpc9/dbark/internal/value"
 )
 
@@ -44,7 +46,7 @@ func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *c
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 		old, err := artifact.ReadFile(path, 64<<20)
 		var prior Report
-		if err != nil || artifact.Decode(old, &prior) != nil || prior.FormatVersion != FormatVersion ||
+		if err != nil || artifact.Decode(old, &prior) != nil || !prior.compatibleWith(src.Plan.Rules) ||
 			prior.RunID != run.RunID || prior.IdentityHash != run.IdentityHash {
 			return Report{}, artifact.ErrInvalid
 		}
@@ -63,6 +65,9 @@ func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *c
 	}
 	checkErr := report.check(ctx, root, run, c, src, m, dst)
 	switch {
+	case errors.Is(checkErr, source.ErrWarning), errors.Is(checkErr, target.ErrIncomplete):
+		report.Unverified = append(report.Unverified, "database_warning_or_incomplete_read")
+		checkErr = errors.Join(ErrMismatch, checkErr)
 	case errors.Is(checkErr, ErrBudget):
 		report.Unverified = append(report.Unverified, "verification_budget_exceeded")
 	case errors.Is(checkErr, value.ErrValue), errors.Is(checkErr, capture.ErrValue):
@@ -84,6 +89,13 @@ func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *c
 	}
 	report.Status = status
 	report.ReadyForCutover = status == "READY_FOR_CUTOVER"
+	report.Conclusion = "failed"
+	if report.ReadyForCutover {
+		report.Conclusion = "passed"
+		if len(report.LossReport) > 0 {
+			report.Conclusion = "passed_with_approved_changes"
+		}
+	}
 	if err := artifact.ReplaceJSON(path, report); err != nil {
 		return Report{}, errors.Join(load.ErrUnknown, err)
 	}
