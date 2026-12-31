@@ -96,18 +96,42 @@ func TestCaptureSQLServerEvidence(t *testing.T) {
 	}
 }
 
-func TestCaptureSQLServerEvidenceExportStartup(t *testing.T) {
+func prepareEvidenceExport(t *testing.T) (*migration, string) {
+	t.Helper()
 	if os.Getenv("DBARK_INTEGRATION") != "1" {
 		t.Skip("requires SQL Server")
 	}
 	m := prepare(t, testkit.BuildTagged(t, "dbark", "dbarkfaults"), "", "")
 	m.db.SQL(t, `USE dbark8
+CREATE TABLE dbo.key19 (id int NOT NULL PRIMARY KEY, n int)
+INSERT dbo.key19 VALUES(1,1),(2,2),(3,3),(4,4),(5,5)
 CREATE TABLE dbo.heap19 (n int)
 INSERT dbo.heap19 VALUES(1),(1),(2),(2),(3)`)
 	m.dir = t.TempDir()
 	m.yaml = strings.Replace(m.yaml, "security: {", "security: {spool_dir: scratch, ", 1)
 	m.approve(t)
-	audit := m.attest(t, "frozen_writes")
+	return m, m.attest(t, "frozen_writes")
+}
+
+func (m migration) interruptExport(t *testing.T, dir, point string, args ...string) map[string]string {
+	t.Helper()
+	m.env = append(slices.Clone(m.env), "DBARK_TEST_POINT="+point)
+	m.cli(t, 99, args...)
+	before := exportFiles(t, dir)
+	if before["start.dbk"] == "" || before["manifest.dbk"] != "" || len(before) < 2 {
+		t.Fatal("expected an interrupted export with a durable block")
+	}
+	return before
+}
+
+func (m migration) tableSpoolArgs(out string) ([]string, string) {
+	args := m.exportArgs("")
+	dir := m.file("scratch/tables-" + artifact.SHA256([]byte(m.file(out))))
+	return append(args[:len(args)-2], "--out", out), dir
+}
+
+func TestCaptureSQLServerEvidenceExportStartup(t *testing.T) {
+	m, audit := prepareEvidenceExport(t)
 	for _, scenario := range []string{"audit", "withdrawn_freeze", "source_database", "table_spool", "unauthenticated"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := m.file(scenario)
@@ -115,17 +139,10 @@ INSERT dbo.heap19 VALUES(1),(1),(2),(2),(3)`)
 			point := "after_keyed_block"
 			if scenario == "table_spool" {
 				point = "after_heap_block"
-				args = append(args[:len(args)-2], "--out", "capture.json")
-				dir = m.file("scratch/tables-" + artifact.SHA256([]byte(m.file("capture.json"))))
+				args, dir = m.tableSpoolArgs("capture.json")
 			}
-			stopped := *m
-			stopped.env = append(slices.Clone(m.env), "DBARK_TEST_POINT="+point)
-			stopped.cli(t, 99, args...)
+			before := m.interruptExport(t, dir, point, args...)
 			file := func(name string) string { return filepath.Join(dir, name) }
-			before := exportFiles(t, dir)
-			if before["start.dbk"] == "" || before["manifest.dbk"] != "" || len(before) < 2 {
-				t.Fatal("expected an interrupted export with a durable block")
-			}
 			t.Cleanup(func() {
 				writeFile(t, m.file("freeze.json"), []byte(m.proof))
 				writeFile(t, m.file("audit.json"), []byte(audit))
@@ -180,6 +197,62 @@ INSERT dbo.heap19 VALUES(1),(1),(2),(2),(3)`)
 			}
 		})
 	}
+}
+
+func TestCaptureSQLServerEvidenceExportBlocks(t *testing.T) {
+	m, _ := prepareEvidenceExport(t)
+	// The audit remains valid. Change the last, still unwritten range or
+	// the heap cursor's input after the authenticated initial scan.
+	for _, tc := range []struct{ name, point, change, restore string }{
+		{"key_value", "after_keyed_block", "UPDATE dbo.key19 SET n=99 WHERE id=5", "UPDATE dbo.key19 SET n=5 WHERE id=5"},
+		{"key_short", "after_keyed_block", "DELETE dbo.key19 WHERE id=5", "INSERT dbo.key19 VALUES(5,5)"},
+		{"key_extra", "after_keyed_block", "INSERT dbo.key19 VALUES(6,6)", "DELETE dbo.key19 WHERE id=6"},
+		{"heap_short", "after_heap_block", "DELETE dbo.heap19 WHERE n=3", "INSERT dbo.heap19 VALUES(3)"},
+		{"heap_extra", "after_heap_block", "INSERT dbo.heap19 VALUES(4)", "DELETE dbo.heap19 WHERE n=4"},
+		{"heap_value", "after_heap_block", "UPDATE dbo.heap19 SET n=9 WHERE n=3", "UPDATE dbo.heap19 SET n=3 WHERE n=9"},
+		{"spool_extra", "after_heap_block", "INSERT dbo.heap19 VALUES(4)", "DELETE dbo.heap19 WHERE n=4"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args, dir := m.exportArgs(tc.name), m.file(tc.name)
+			if tc.name == "spool_extra" {
+				args, dir = m.tableSpoolArgs("capture.json")
+			}
+			before := m.interruptExport(t, dir, tc.point, args...)
+			func() {
+				m.db.SQL(t, "USE dbark8\n"+tc.change)
+				defer m.db.SQL(t, "USE dbark8\n"+tc.restore)
+				m.cli(t, 7, args...)
+			}()
+			failed := exportFiles(t, dir)
+			if failed["source-interrupted"] == "" || failed["manifest.dbk"] != "" || failed["start.dbk"] != before["start.dbk"] {
+				t.Fatal("source drift did not permanently invalidate the interrupted export")
+			}
+			if m.cli(t, 3, args...) != "" || !maps.Equal(failed, exportFiles(t, dir)) {
+				t.Fatal("restoring source values allowed the interrupted export to advance")
+			}
+		})
+	}
+	t.Run("damaged_block", func(t *testing.T) {
+		args, dir := m.exportArgs("damaged"), m.file("damaged")
+		before := m.interruptExport(t, dir, "after_keyed_block", args...)
+		for name := range before {
+			id, ok := strings.CutSuffix(name, "-00000000.data")
+			if !ok || before[id+".table"] != "" {
+				continue
+			}
+			path := filepath.Join(dir, name)
+			data := readFile(t, path)
+			writeFile(t, path, []byte("truncated"))
+			m.cli(t, 7, args...)
+			if exportFiles(t, dir)["source-interrupted"] != "" {
+				t.Fatal("local block damage was recorded as a source change")
+			}
+			writeFile(t, path, []byte(data))
+			m.cli(t, 0, args...)
+			return
+		}
+		t.Fatal("missing interrupted keyed block")
+	})
 }
 
 func TestCaptureSQLServerEvidenceDuringHeap(t *testing.T) {

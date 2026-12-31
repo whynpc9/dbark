@@ -329,11 +329,18 @@ func (r *Reader) exportBlocks(ctx context.Context, s *spool.Store, o plan.Entry,
 				}
 				if !heap {
 					c := t.Table.Chunks[n]
-					if err := r.scan(ctx, o, c, nil, func(_ int64, row decoded) error { return put(row.original) }); err != nil {
+					if err := r.scan(ctx, o, c, nil, func(_ int64, row decoded) error {
+						// Record excess source rows before the block encoder
+						// can reject them as an ordinary format error.
+						if d.rows >= c.Rows {
+							return r.invalidate(artifact.ErrInvalid)
+						}
+						return put(row.original)
+					}); err != nil {
 						return err
 					}
 					if d.rows != c.Rows || d.sum() != c.Digest {
-						return artifact.ErrInvalid
+						return r.invalidate(artifact.ErrInvalid)
 					}
 					return nil
 				}
@@ -343,7 +350,7 @@ func (r *Reader) exportBlocks(ctx context.Context, s *spool.Store, o plan.Entry,
 						return err
 					}
 					if !ok {
-						return artifact.ErrInvalid
+						return r.invalidate(artifact.ErrInvalid)
 					}
 					if err := put(row); err != nil {
 						return err
@@ -355,7 +362,7 @@ func (r *Reader) exportBlocks(ctx context.Context, s *spool.Store, o plan.Entry,
 						return err
 					}
 					if ok {
-						return artifact.ErrInvalid
+						return r.invalidate(artifact.ErrInvalid)
 					}
 				}
 				return nil
