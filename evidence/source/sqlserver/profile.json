@@ -1,0 +1,152 @@
+{
+  "format_version": 1,
+  "profile_id": "67bdd1100e6cee428d3bd7b4712051fd1e44bfc6b1499ec96c70b7fb164b3254",
+  "environment": {
+    "adapter": "sqlserver",
+    "role": "source",
+    "product_version": "16.0.4295.3",
+    "mode": "compatibility_level=160",
+    "settings": {
+      "collation": "SQL_Latin1_General_CP1_CI_AS",
+      "encoding": "codepage=1252",
+      "session": "NOCOUNT ON, XACT_ABORT ON, ANSI_WARNINGS ON, ARITHABORT ON, TEXTSIZE 2147483647, DATEFORMAT ymd"
+    },
+    "driver": {
+      "module": "github.com/microsoft/go-mssqldb",
+      "version": "v1.12.0",
+      "zip_sha256": "26985297e82b779034c333c55fd76deb4a80addc9d3432f9cfc32bc166536468",
+      "go_sum": "h1:Jwg/8jz2MKlFOYf4Oj7wMOQuTpCLrP4PIx0aINasMfw="
+    },
+    "toolchain": "go1.27.4",
+    "os": "linux",
+    "arch": "amd64",
+    "cgo_enabled": "0"
+  },
+  "environment_fingerprint": "328dd26564cb13ef9adfb76cf2fd1da1bf3e342e962b8c647a54b35243064a5a",
+  "evidence_file": "evidence.json",
+  "evidence_sha256": "bde4d6de4fa521f9d5d41fe238998d127acbd27cc9254cccaead27f2ad481f90",
+  "capabilities": {
+    "authentication": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "password login on this server"
+    },
+    "binary": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "embedded NUL and high bytes"
+    },
+    "cancel_semantics": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "15-second synthetic wait, separate observer, 3-second observation grace"
+    },
+    "cgo_disabled": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "current executable only"
+    },
+    "client_platform_matrix": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "outside this source contract"
+    },
+    "datetime_offset": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "datetimeoffset(7), +05:45 preserved"
+    },
+    "empty_binary": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "empty, non-NULL binary"
+    },
+    "empty_string": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "empty, non-NULL text"
+    },
+    "exact_decimal": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "signed decimal(38,9) with nonzero low digits"
+    },
+    "golden_read": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "synthetic scalar SELECT"
+    },
+    "lob_streaming": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "outside this source contract"
+    },
+    "local_timestamp": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "datetime2(7)"
+    },
+    "max_verified_row_bytes": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "ASCII payload bytes, whole values buffered, no streaming or larger size inferred",
+      "verified_bytes": 16777216
+    },
+    "max_verified_value_bytes": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "ASCII payload bytes, whole values buffered, no streaming or larger size inferred",
+      "verified_bytes": 8388608
+    },
+    "null": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "SQL NULL"
+    },
+    "prefetch_memory": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "outside this source contract"
+    },
+    "query_timeout": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "15-second synthetic wait, separate observer, 3-second observation grace"
+    },
+    "row_ownership": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "two binary rows"
+    },
+    "session_reconnect": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "verified on each new physical connection"
+    },
+    "stream_error": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "division by zero in synthetic row stream"
+    },
+    "strong_read_route": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "outside this source contract"
+    },
+    "tls_verify": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "certificate chain and endpoint name required"
+    },
+    "unicode": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "CJK, supplementary character, combining mark and trailing spaces"
+    },
+    "uuid": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "GUID conversion enabled, RFC byte order"
+    }
+  }
+}

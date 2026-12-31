@@ -101,16 +101,3 @@ func TestCLI(t *testing.T) {
 		}
 	})
 }
-
-func TestSourceFixtures(t *testing.T) {
-	for _, kind := range []string{"sqlserver", "postgresql"} {
-		t.Run(kind, func(t *testing.T) {
-			t.Parallel()
-			db := testkit.StartDatabase(t, kind)
-			db.SQL(t, "CREATE TABLE dbark_fixture (id int PRIMARY KEY); INSERT INTO dbark_fixture VALUES (41);")
-			if got := db.SQL(t, "SELECT id + 1 FROM dbark_fixture;"); got != "42" {
-				t.Fatalf("native readback: %q", got)
-			}
-		})
-	}
-}

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -17,6 +18,7 @@ import (
 type Database struct {
 	Kind     string
 	Address  string
+	CAFile   string
 	Password string
 	id       string
 }
@@ -27,8 +29,9 @@ func StartDatabase(t testing.TB, kind string) Database {
 		t.Skip("run make integration to start disposable databases")
 	}
 	db := Database{Kind: kind, Password: "Dbark-1!" + rand.Text()}
-	var image, port string
-	var env []string
+	var image, port, start string
+	ca, env := fixtureTLS(t)
+	db.CAFile = ca
 	switch kind {
 	case "postgresql":
 		image = os.Getenv("DBARK_TEST_POSTGRES_IMAGE")
@@ -36,23 +39,25 @@ func StartDatabase(t testing.TB, kind string) Database {
 			image = "postgres:17.6"
 		}
 		port = "5432"
-		env = []string{"POSTGRES_PASSWORD=" + db.Password}
+		start = startPostgres
+		env = append(env, "POSTGRES_PASSWORD="+db.Password)
 	case "sqlserver":
 		image = os.Getenv("DBARK_TEST_MSSQL_IMAGE")
 		if image == "" {
 			image = "mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04"
 		}
 		port = "1433"
-		env = []string{"ACCEPT_EULA=Y", "MSSQL_PID=Developer", "MSSQL_SA_PASSWORD=" + db.Password}
+		start = startSQLServer
+		env = append(env, "ACCEPT_EULA=Y", "MSSQL_PID=Developer", "MSSQL_SA_PASSWORD="+db.Password)
 	default:
 		t.Fatal("unknown database fixture")
 	}
-	args := []string{"run", "--detach", "--rm", "--publish", "127.0.0.1::" + port}
+	args := []string{"run", "--detach", "--rm", "--hostname", "dbark-fixture", "--entrypoint", "/bin/sh", "--publish", "127.0.0.1::" + port}
 	for _, pair := range env {
 		key, _, _ := strings.Cut(pair, "=")
 		args = append(args, "--env", key)
 	}
-	id, err := docker(t.Context(), 5*time.Minute, env, "", append(args, image)...)
+	id, err := docker(t.Context(), 5*time.Minute, env, "", append(args, image, "-c", start)...)
 	if err != nil {
 		t.Fatalf("start %s: %v", kind, err)
 	}
@@ -84,6 +89,16 @@ func StartDatabase(t testing.TB, kind string) Database {
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+func (db Database) DSN(user, password string) string {
+	u := url.URL{Scheme: db.Kind, Host: db.Address, User: url.UserPassword(user, password)}
+	if db.Kind == "postgresql" {
+		u.Path = "/postgres"
+	} else {
+		u.RawQuery = "database=master"
+	}
+	return u.String()
 }
 
 func (db Database) SQL(t testing.TB, sql string) string {

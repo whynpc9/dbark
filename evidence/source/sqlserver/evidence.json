@@ -1,0 +1,32 @@
+{
+  "format_version": 1,
+  "observed_at": "2026-12-31T09:52:52.274326865Z",
+  "environment_fingerprint": "328dd26564cb13ef9adfb76cf2fd1da1bf3e342e962b8c647a54b35243064a5a",
+  "executable_sha256": "b4ec8737133aae418116a06e582b279ea00148b781c71e01a323b15a2a5a6816",
+  "observations": {
+    "authentication": "login and metadata SELECT succeeded",
+    "binary": "matched independent golden value",
+    "cancel_semantics": "active request observed, client interrupted, active request count returned to zero",
+    "cgo_disabled": "CGO_ENABLED=0 in build metadata",
+    "client_platform_matrix": "not tested",
+    "datetime_offset": "matched independent golden value",
+    "empty_binary": "matched independent golden value",
+    "empty_string": "matched independent golden value",
+    "exact_decimal": "matched independent golden value",
+    "golden_read": "all nine values decoded",
+    "lob_streaming": "not tested",
+    "local_timestamp": "matched independent golden value",
+    "max_verified_row_bytes": "two full columns in one row",
+    "max_verified_value_bytes": "all bytes matched in both columns",
+    "null": "matched independent golden value",
+    "prefetch_memory": "not tested",
+    "query_timeout": "active request observed, client interrupted, active request count returned to zero",
+    "row_ownership": "view expired, queued bytes retained, clean EOF",
+    "session_reconnect": "initial and two independent worker sessions matched",
+    "stream_error": "rows received before error, abnormal termination surfaced",
+    "strong_read_route": "not tested",
+    "tls_verify": "verified handshake and server-reported encryption",
+    "unicode": "matched independent golden value",
+    "uuid": "matched independent golden value"
+  }
+}
