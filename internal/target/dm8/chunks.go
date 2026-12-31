@@ -21,10 +21,6 @@ type chunkStore struct {
 	work load.Work
 }
 
-func (m *migration) Store(w load.Work) target.Store[capture.Row] {
-	return &chunkStore{migration: m, work: w}
-}
-
 type rowQuerier interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
@@ -60,17 +56,17 @@ func (s *chunkStore) Read(ctx context.Context, key string) (target.Receipt, bool
 		return r, false, err
 	}
 	id, g := s.owner, s.work.Generation
-	r.ID = key
+	var owner string
 	var valid int
-	err = c.QueryRowContext(ctx, `SELECT DESCRIPTOR_HASH,COALESCE(ROW_QTY,-1),COALESCE(DATA_DIGEST,'-'),
+	err = c.QueryRowContext(ctx, `SELECT RUN_ID,CHUNK_ID,DESCRIPTOR_HASH,COALESCE(ROW_QTY,-1),COALESCE(DATA_DIGEST,'-'),
         CASE WHEN COMPLETED=1 AND CLAIM_SID=FINAL_SID AND CLAIM_XID=FINAL_XID
         AND PHYSICAL_ID=? AND PLAN_HASH=? AND CAPTURE_HASH=? THEN 1 ELSE 0 END
         FROM CHUNK_RECEIPTS WHERE RUN_ID=? AND TABLE_ID=? AND GENERATION_NO=? AND CHUNK_ID=?`,
-		g.PhysicalID, id.PlanHash, id.CaptureHash, id.RunID, g.TableID, g.Number, key).Scan(&r.Descriptor, &r.Rows, &r.Digest, &valid)
+		g.PhysicalID, id.PlanHash, id.CaptureHash, id.RunID, g.TableID, g.Number, key).Scan(&owner, &r.ID, &r.Descriptor, &r.Rows, &r.Digest, &valid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, false, nil
 	}
-	r.EOF = valid == 1 && r.Rows == s.work.Chunk.Rows && r.Digest == s.work.Chunk.Digest
+	r.EOF = valid == 1 && owner == id.RunID && r.Rows == s.work.Chunk.Rows && r.Digest == s.work.Chunk.Digest
 	return r, err == nil, err
 }
 
@@ -82,7 +78,11 @@ type chunkTx struct {
 }
 
 func (s *chunkStore) Begin(ctx context.Context) (target.Tx[capture.Row], error) {
-	c, _, err := s.pin(ctx, s.db)
+	return s.begin(ctx, s.db)
+}
+
+func (s *chunkStore) begin(ctx context.Context, db *sql.DB) (*chunkTx, error) {
+	c, _, err := s.pin(ctx, db)
 	if err != nil {
 		return nil, err
 	}

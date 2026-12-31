@@ -1,6 +1,6 @@
 # dbark
 
-dbark 是用 Go 编写的离线全量迁移 CLI。当前可以检查 SQL Server 目录，为 DM8 普通表生成计划，在业务停写后封存源数据版本，向空目标装载数据，并独立校验源表和目标表的全部内容。此流程仍在验证中，尚未达到生产切换条件。独立的 `adapter-probe` 可测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
+dbark 是用 Go 编写的离线全量迁移 CLI。当前可以检查 SQL Server 目录，为 DM8 普通表生成计划，在业务停写后封存源数据版本，向空目标装载数据，中断后按块恢复，并独立校验源表和目标表的全部内容。此流程仍在验证中，尚未达到生产切换条件。独立的 `adapter-probe` 可测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
 
 ## 构建与运行
 
@@ -13,7 +13,7 @@ bin/dbark check-config --config examples/migration.yaml
 ```
 
 也可直接运行 `CGO_ENABLED=0 go build -trimpath -mod=readonly -o dbark ./cmd/dbark`。
-`version --verbose` 列出当前二进制的版本、构建平台、Go 版本、可用的 VCS 信息、已编译适配器和协议版本。默认构建提供检查、规划和封存。DM8 装载和全量校验需要 `dm8` 构建标签。
+`version --verbose` 列出当前二进制的版本、构建平台、Go 版本、可用的 VCS 信息、已编译适配器和协议版本。默认构建提供检查、规划和封存。DM8 装载、状态查询、恢复和全量校验需要 `dm8` 构建标签。
 
 机器结果是 stdout 上的单个 JSON 文档。`version` 和 `check-config` 可用 `--out FILE` 改写至新文件。进度和错误只写 stderr。阶段成功与是否允许切换分别见 `status` 和 `ready_for_cutover`。
 
@@ -49,7 +49,20 @@ bin/dbark apply --config migration.yaml --plan work/plan/plan.json \
   --run-dir work/run --yes
 ```
 
-`apply` 会创建控制表和业务表并按块提交。目标命名空间必须由本次运行独占。已有对象时停止，`--yes` 仅确认执行。输出目录必须是新路径。成功时 `work/run/run.json` 记录 `DATA_LOADED`，`ready_for_cutover` 仍为 `false`。断点恢复尚未提供。失败时保留目标与工件供核对，不要清空对象或以新 run 接管。
+`apply` 会创建控制表和业务表并按块提交。目标命名空间必须由本次运行独占。已有对象时停止，`--yes` 仅确认执行。输出目录必须是新路径。成功时 `work/run/run.json` 记录 `DATA_LOADED`，`ready_for_cutover` 仍为 `false`。失败时保留目标与工件供核对，不要清空对象或以新 run 接管。
+
+## SQL Server → DM8 装载中断与恢复
+
+`apply` 在首次认领前生成只写一次的 `work/run/recovery.json`。随审批工件保护它，另行备份。`run.json` 是本地进度缓存。使用装载时的配置和原运行目录执行以下命令。
+
+```sh
+bin/dbark status --run-dir work/run --format json
+bin/dbark resume --run-dir work/run
+```
+
+- `status` 可在装载时读取目标账本，不连接源库、不修改缓存。查看 `target` 中的已提交块数和行数、`cache_state`、`cache` 以及 `differences`。进行中的块可能还没有可见回执。
+- 若提交响应丢失，进程返回 5，报告 `RECOVERY_REQUIRED` 和 `chunk_outcome=UNKNOWN`。确认旧控制器已停止、源持续停写且目标仍独占后运行 `resume`。它核对版本、审批、冻结证据与目标归属，先协调未决块，再用新的 `attempt_id` 继续原 `run_id`。若协调仍未完成，保留现场核查旧事务。
+- `resume` 使用与下方 `verify` 相同的工件路径参数和默认值。缺失或损坏的进度缓存可重建。旧版运行缺少 `recovery.json`、建表中断、目标对象被替换或证据不符时拒绝续跑。本命令不会删除、重建或接管目标对象。见[恢复协议和故障实测](evidence/recovery/README.md)。
 
 ## SQL Server → DM8 独立全量校验
 
@@ -160,6 +173,7 @@ make cross        # Linux、Windows、macOS 各 amd64 和 arm64
 make test TAGS=dm8     # 包含 DM8 驱动和档案门禁测试
 make integration-dm8   # 单独运行真实 DM8 测试，要求已有获授权的本地镜像
 make integration-transfer    # SQL Server → DM8 封存、装载、回滚与原生回读
+make integration-recovery    # 同一线路的进程中断、断网、提交歧义与缓存重建
 make integration-verify      # 同一线路的全量校验、差异检测和预算门禁
 make cross TAGS=dm8    # 六个平台的 DM8 探测构建与导入检查
 make integration-kingbasees  # 还需 GOKB_ZIP 和 DBARK_TEST_KINGBASE_SERVER

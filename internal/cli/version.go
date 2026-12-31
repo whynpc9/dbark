@@ -44,7 +44,7 @@ func versionInfo(verbose bool) versionResult {
 	}
 	if verbose {
 		v.Build = b
-		v.Protocols = map[string]int{"cli": 1, "config": 1, "inventory": 1, "plan": 1, "capture": 1, "run": 1, "canonical": 1, "verify": 1}
+		v.Protocols = map[string]int{"cli": 1, "config": 1, "inventory": 1, "plan": 1, "capture": 1, "run": 1, "recovery": 1, "canonical": 1, "verify": 1}
 	}
 	return v
 }

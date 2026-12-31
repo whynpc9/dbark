@@ -243,3 +243,60 @@ func TestCanceledClaimCannotDecideOldOutcome(t *testing.T) {
 		t.Fatal("competing rollback touched the owner")
 	}
 }
+
+func TestReconcileSerializesWithoutWriting(t *testing.T) {
+	for _, committed := range []bool{false, true} {
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		m := new(memory)
+		key := target.Key{ID: "inflight", Descriptor: "bound"}
+		owner, err := m.Begin(ctx)
+		if err != nil || owner.Claim(ctx, key) != nil {
+			t.Fatal("failed to set up a pending claim")
+		}
+		if err := owner.Complete(ctx, target.Receipt{Key: key, Draft: target.Draft{EOF: true, Digest: "sealed"}}); err != nil {
+			t.Fatal(err)
+		}
+		type answer struct {
+			result target.Result
+			err    error
+		}
+		done := make(chan answer, 1)
+		go func() {
+			r, err := target.Reconcile(ctx, m, key)
+			done <- answer{r, err}
+		}()
+		if err := m.WaitForClaim(ctx, owner); err != nil {
+			t.Fatal(err)
+		}
+		want := target.RolledBack
+		if committed {
+			want = target.AlreadyDone
+			err = owner.Commit()
+		} else {
+			err = owner.Rollback()
+		}
+		got := <-done
+		if err != nil || got.err != nil || got.result.State != want || m.pending != nil || len(m.rows) != 0 ||
+			(m.receipt.ID == key.ID) != committed {
+			t.Fatalf("reconcile changed the owner's outcome or retained a claim: %+v", got)
+		}
+	}
+}
+
+func TestReconcileCannotAcceptMissingOrCorruptEvidence(t *testing.T) {
+	key := target.Key{ID: "k", Descriptor: "sealed"}
+	for _, m := range []*memory{
+		{fault: "missing_conflict"},
+		{receipt: target.Receipt{Key: key}},
+		{receipt: target.Receipt{Key: target.Key{ID: "k", Descriptor: "other"}, Draft: target.Draft{EOF: true, Digest: "changed"}}},
+	} {
+		if r, err := target.Reconcile(t.Context(), m, key); !errors.Is(err, target.ErrReceipt) || r.State != target.Unknown {
+			t.Fatal("accepted invalid evidence")
+		}
+	}
+	m := &memory{fault: "rollback"}
+	if r, err := target.Reconcile(t.Context(), m, key); err == nil || r.State != target.Unknown {
+		t.Fatal("assumed rollback on an unconfirmed outcome")
+	}
+}

@@ -115,26 +115,12 @@ func validate(r load.Run, p plan.Plan, m capture.Manifest) error {
 	}
 	if p.Verification.Level != "full" || p.Verification.SourceProof != "independent_scan" ||
 		p.Verification.ContentMode != "sorted_row_digest_multiset" || p.Verification.BucketBits < 1 || p.Verification.BucketBits > 16 ||
-		p.Policy.Consistency != "frozen_writes" || m.Validate(p) != nil || len(r.Tables) != len(p.Objects) ||
-		r.PlanHash != p.PlanHash || r.ProfileID != p.Target.ProfileID || r.Namespace != p.Target.Namespace ||
-		r.Rules != p.Rules || r.Encoding != m.Encoding || r.SourceIdentity != m.Epoch.SourceIdentity || r.Strategy != "prepared_row" {
-		return artifact.ErrInvalid
-	}
-	epoch, err := artifact.Hash(m.Epoch)
-	if err != nil || epoch != r.EpochHash {
-		return artifact.ErrInvalid
-	}
-	sum, err := m.Hash()
-	if err != nil || sum != r.CaptureHash {
+		r.ValidateInputs(p, m) != nil || len(r.UnknownChunks) != 0 {
 		return artifact.ErrInvalid
 	}
 	var count int64
 	var chunks int
-	for i, t := range m.Tables {
-		g := r.Tables[i]
-		if g.TableID != t.ID || g.PhysicalID <= 0 || g.Number != 1 {
-			return artifact.ErrInvalid
-		}
+	for _, t := range m.Tables {
 		count += t.Rows
 		chunks += len(t.Chunks)
 	}

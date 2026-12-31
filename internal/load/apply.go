@@ -35,15 +35,7 @@ func Apply(ctx context.Context, dir string, src *capture.Reader, m capture.Manif
 	if err != nil {
 		return Run{}, err
 	}
-	defer func() {
-		if err != nil {
-			state := "PAUSED"
-			if errors.Is(err, ErrUnknown) || errors.Is(err, ErrGuard) {
-				state = "RECOVERY_REQUIRED"
-			}
-			err = errors.Join(err, run.save(dir, state))
-		}
-	}()
+	defer func() { err = run.recordFailure(dir, err) }()
 	if err = dst.Bootstrap(ctx, run.Identity); err != nil {
 		return run, err
 	}
@@ -61,31 +53,63 @@ func Apply(ctx context.Context, dir string, src *capture.Reader, m capture.Manif
 		}
 		run.Tables = append(run.Tables, Generation{TableID: entry.StableID, Number: 1, PhysicalID: physical})
 	}
-	if err = run.save(dir, "LOADING"); err != nil {
+	controls, err := dst.ControlHash(ctx)
+	if err != nil {
 		return run, err
 	}
-	for i, table := range m.Tables {
-		if err = run.loadTable(ctx, &reader, dst, src.Plan.Objects[i], run.Tables[i], table); err != nil {
-			return run, err
-		}
-		run.CompletedChunks += len(table.Chunks)
-		run.LoadedRows += table.Rows
-	}
-	if err = src.CheckFreeze(); err != nil {
+	if err := run.save(dir, "LOADING"); err != nil {
 		return run, err
 	}
-	if err = dst.Loaded(ctx, len(m.Tables), run.CompletedChunks, run.LoadedRows); err != nil {
+	if err := run.bind(dir, controls); err != nil {
 		return run, err
 	}
-	if err = run.save(dir, "DATA_LOADED"); err != nil {
-		// The database has already committed. Do not describe this as a
-		// paused load just because the local cache could not be replaced.
-		return run, errors.Join(ErrUnknown, err)
-	}
-	return run, nil
+	err = run.continueLoad(ctx, dir, &reader, m, dst, Ledger{})
+	return run, err
 }
 
-func (r Run) loadTable(parent context.Context, src *capture.Reader, dst Destination, entry plan.Entry, g Generation, table capture.Table) error {
+func (r *Run) recordFailure(dir string, err error) error {
+	if err == nil {
+		return nil
+	}
+	state := "PAUSED"
+	if len(r.UnknownChunks) != 0 || errors.Is(err, ErrUnknown) || errors.Is(err, ErrGuard) {
+		state = "RECOVERY_REQUIRED"
+	}
+	return errors.Join(err, r.save(dir, state))
+}
+
+func (r *Run) continueLoad(ctx context.Context, dir string, src *capture.Reader, m capture.Manifest, dst Loader, ledger Ledger) error {
+	if r.Status != "LOADING" {
+		if err := r.save(dir, "LOADING"); err != nil {
+			return err
+		}
+	}
+	for i, table := range m.Tables {
+		if ledger.Published[table.ID] {
+			continue
+		}
+		if err := r.loadTable(ctx, src, dst, src.Plan.Objects[i], r.Tables[i], table, ledger); err != nil {
+			return err
+		}
+		if err := r.save(dir, "LOADING"); err != nil {
+			return err
+		}
+	}
+	if err := src.CheckFreeze(); err != nil {
+		return err
+	}
+	if err := dst.Loaded(ctx, len(m.Tables), r.CompletedChunks, r.LoadedRows); err != nil {
+		return err
+	}
+	if err := r.save(dir, "DATA_LOADED"); err != nil {
+		// The database has already committed. Do not describe this as a
+		// paused load just because the local cache could not be replaced.
+		return errors.Join(ErrUnknown, err)
+	}
+	return nil
+}
+
+func (r *Run) loadTable(parent context.Context, src *capture.Reader, dst Loader, entry plan.Entry, g Generation, table capture.Table, ledger Ledger) error {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	// Watch the lock and operator evidence even during a long read. Never
@@ -114,8 +138,21 @@ func (r Run) loadTable(parent context.Context, src *capture.Reader, dst Destinat
 			}
 		}
 	}()
+	var progress sync.Mutex
 	err := dispatch(ctx, r.Workers, table.Chunks, func(ctx context.Context, c capture.Chunk) error {
-		return r.write(ctx, src, dst, entry, g, c)
+		if ledger.Completed[c.ID] {
+			return nil
+		}
+		err := r.Identity.write(ctx, src, dst, entry, g, c)
+		progress.Lock()
+		defer progress.Unlock()
+		if err == nil {
+			r.CompletedChunks++
+			r.LoadedRows += c.Rows
+		} else if errors.Is(err, ErrUnknown) {
+			r.UnknownChunks = append(r.UnknownChunks, c.ID)
+		}
+		return err
 	})
 	close(stopWatch)
 	<-stopped
@@ -175,11 +212,11 @@ send:
 	return context.Cause(ctx)
 }
 
-func (r Run) write(ctx context.Context, src *capture.Reader, dst Destination, entry plan.Entry, g Generation, c capture.Chunk) error {
+func (id Identity) write(ctx context.Context, src *capture.Reader, dst Loader, entry plan.Entry, g Generation, c capture.Chunk) error {
 	if err := src.CheckFreeze(); err != nil {
 		return err
 	}
-	work, err := r.Identity.Work(entry, g, c)
+	work, err := id.Work(entry, g, c)
 	if err != nil {
 		return err
 	}

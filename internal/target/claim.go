@@ -74,11 +74,25 @@ func verified(key Key, receipt Receipt) bool {
 // receipt alone never authorizes load. A competing transaction may still own
 // the key and only the unique claim can serialize against its final outcome.
 func WriteClaimed[T any](ctx context.Context, store Store[T], key Key, load func(Writer[T]) (Draft, error)) (Result, error) {
+	if load == nil {
+		return Result{State: Unknown}, ErrIncomplete
+	}
+	return claimed(ctx, store, key, load)
+}
+
+// Reconcile proves a previous writer's outcome without writing data. A
+// successful temporary claim is rolled back. It never authorizes a later
+// write to bypass the normal fresh read and unique claim.
+func Reconcile[T any](ctx context.Context, store Store[T], key Key) (Result, error) {
+	return claimed(ctx, store, key, nil)
+}
+
+func claimed[T any](ctx context.Context, store Store[T], key Key, load func(Writer[T]) (Draft, error)) (Result, error) {
 	unknown := Result{State: Unknown}
 	if err := ctx.Err(); err != nil {
 		return unknown, err
 	}
-	if key.ID == "" || key.Descriptor == "" || load == nil {
+	if key.ID == "" || key.Descriptor == "" {
 		return unknown, ErrIncomplete
 	}
 	read := func() (Result, bool, error) {
@@ -118,6 +132,13 @@ func WriteClaimed[T any](ctx context.Context, store Store[T], key Key, load func
 			err = ErrReceipt
 		}
 		return result, err
+	}
+	if load == nil {
+		finished = true
+		if err := tx.Rollback(); err != nil {
+			return unknown, err
+		}
+		return Result{State: RolledBack}, nil
 	}
 	draft, err := withWriter(ctx, tx, load)
 	r := Receipt{key, draft}

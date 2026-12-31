@@ -2,8 +2,10 @@ package faultproxy_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
+	"os"
 	"testing"
 	"time"
 
@@ -81,5 +83,76 @@ func TestCloseBeforeConnection(t *testing.T) {
 	p.Close()
 	if p.Dropped() {
 		t.Fatal("recorded a nonexistent reply")
+	}
+}
+
+func TestDelayRetainsServerUntilReleaseOrClose(t *testing.T) {
+	for _, release := range []bool{false, true} {
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+		defer cancel()
+		ln, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		deadline, _ := ctx.Deadline()
+		ln.(*net.TCPListener).SetDeadline(deadline)
+		p, err := faultproxy.Start(ctx, ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Close()
+		client, err := net.DialTimeout("tcp", p.Address(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		server, err := ln.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer server.Close()
+		server.SetDeadline(deadline)
+		client.SetDeadline(deadline)
+		held, err := p.Delay()
+		if err != nil || p.Arm() == nil || p.Release() == nil {
+			t.Fatal("wrong initial state")
+		}
+		if _, err := io.WriteString(client, "commit"); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-held:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		buf := make([]byte, 6)
+		if n, err := client.Read(buf); n != 0 || err == nil || p.Dropped() {
+			t.Fatal("client remained connected or request already completed")
+		}
+		server.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+		if n, err := server.Read(buf); n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatal("request not delayed or server disconnected")
+		}
+		server.SetDeadline(deadline)
+		if !release {
+			p.Close()
+			if n, err := server.Read(buf); n != 0 || err == nil || p.Dropped() {
+				t.Fatal("cancelled request reached the upstream")
+			}
+			continue
+		}
+		if p.Release() != nil || p.Release() == nil {
+			t.Fatal("expected one-shot release")
+		}
+		if _, err := io.ReadFull(server, buf); err != nil || string(buf) != "commit" {
+			t.Fatal("changed or missing request")
+		}
+		if _, err := io.WriteString(server, "ok"); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := server.Read(buf); n != 0 || err == nil || ctx.Err() != nil || !p.Dropped() {
+			t.Fatal("missing server response")
+		}
 	}
 }

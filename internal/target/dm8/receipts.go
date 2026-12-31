@@ -27,44 +27,67 @@ func (m *migration) CompleteTable(ctx context.Context, g load.Generation, t capt
 }
 
 func (m *migration) checkChunks(ctx context.Context, g load.Generation, t capture.Table) error {
-	id := m.owner
-	remaining := make(map[string]capture.Chunk, len(t.Chunks))
-	for _, chunk := range t.Chunks {
-		remaining[chunk.ID] = chunk
-	}
-	rows, err := m.control.QueryContext(ctx, `SELECT CHUNK_ID,DESCRIPTOR_HASH,COALESCE(ROW_QTY,-1),COALESCE(DATA_DIGEST,'-'),
-        CASE WHEN COMPLETED=1 AND CLAIM_SID=FINAL_SID AND CLAIM_XID=FINAL_XID
-            AND PLAN_HASH=? AND CAPTURE_HASH=? AND PHYSICAL_ID=? THEN 1 ELSE 0 END
-        FROM CHUNK_RECEIPTS WHERE RUN_ID=? AND TABLE_ID=? AND GENERATION_NO=?`,
-		id.PlanHash, id.CaptureHash, g.PhysicalID, id.RunID, t.ID, g.Number)
+	done, err := m.readChunks(ctx, []load.Generation{g}, []capture.Table{t}, true)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var key, descriptor, digest string
-		var count int64
-		var valid int
-		if err := rows.Scan(&key, &descriptor, &count, &digest, &valid); err != nil {
-			return err
-		}
-		c, ok := remaining[key]
-		if !ok || valid != 1 || c.Rows != count || c.Digest != digest {
-			return target.ErrReceipt
-		}
-		work, err := id.Work(plan.Entry{}, g, c)
-		if err != nil || work.Key.Descriptor != descriptor {
-			return target.ErrReceipt
-		}
-		delete(remaining, key)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if len(remaining) != 0 {
+	if len(done) != len(t.Chunks) {
 		return target.ErrReceipt
 	}
 	return nil
+}
+
+// Recovery scans the entire ledger in one statement, including any rows
+// belonging to a different run or generation. Publication and verification
+// use the same checks scoped to their individual table.
+func (m *migration) readChunks(ctx context.Context, gens []load.Generation, tables []capture.Table, single bool) (map[string]bool, error) {
+	type expected struct {
+		g load.Generation
+		c *capture.Chunk
+	}
+	id := m.owner
+	index := make(map[string]expected)
+	for i, t := range tables {
+		for j := range t.Chunks {
+			c := &t.Chunks[j]
+			index[c.ID] = expected{gens[i], c}
+		}
+	}
+	query := `SELECT RUN_ID,TABLE_ID,GENERATION_NO,PHYSICAL_ID,PLAN_HASH,CAPTURE_HASH,
+		CHUNK_ID,DESCRIPTOR_HASH,COALESCE(ROW_QTY,-1),COALESCE(DATA_DIGEST,'-'),
+        CASE WHEN COMPLETED=1 AND CLAIM_SID=FINAL_SID AND CLAIM_XID=FINAL_XID THEN 1 ELSE 0 END
+        FROM CHUNK_RECEIPTS`
+	var args []any
+	if single {
+		query += " WHERE RUN_ID=? AND TABLE_ID=? AND GENERATION_NO=?"
+		args = []any{id.RunID, gens[0].TableID, gens[0].Number}
+	}
+	rows, err := m.control.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	done := make(map[string]bool)
+	for rows.Next() {
+		var g load.Generation
+		var run, approval, sealed, key, descriptor, digest string
+		var count int64
+		var valid int
+		if err := rows.Scan(&run, &g.TableID, &g.Number, &g.PhysicalID, &approval, &sealed, &key, &descriptor, &count, &digest, &valid); err != nil {
+			return nil, err
+		}
+		e, ok := index[key]
+		if !ok || done[key] || valid != 1 || run != id.RunID || approval != id.PlanHash || sealed != id.CaptureHash ||
+			e.g != g || e.c.Rows != count || e.c.Digest != digest {
+			return nil, target.ErrReceipt
+		}
+		work, err := id.Work(plan.Entry{}, g, *e.c)
+		if err != nil || work.Key.Descriptor != descriptor {
+			return nil, target.ErrReceipt
+		}
+		done[key] = true
+	}
+	return done, rows.Err()
 }
 
 func (m *migration) publishTable(ctx context.Context, g load.Generation, t capture.Table) error {

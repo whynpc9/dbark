@@ -147,3 +147,18 @@ func (db DM8) AssertSQL(t testing.TB, predicate string) {
 		t.Fatal("DM8 native readback did not satisfy the expected predicate")
 	}
 }
+
+// WaitSQL observes a transient database event using the independent client.
+// It only succeeds when the server itself returns the marker.
+func (db DM8) WaitSQL(t testing.TB, predicate string, timeout time.Duration) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
+	defer cancel()
+	for !db.admin(ctx, "SELECT 'DBARK_' || 'MATCH' FROM DUAL WHERE "+predicate+";", "DBARK_MATCH") {
+		select {
+		case <-ctx.Done():
+			t.Fatal("DM8 native client did not observe the expected event")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}

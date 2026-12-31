@@ -61,6 +61,7 @@ type Run struct {
 	Tables          []Generation `json:"tables"`
 	CompletedChunks int          `json:"completed_chunks"`
 	LoadedRows      int64        `json:"loaded_rows"`
+	UnknownChunks   []string     `json:"unknown_chunks,omitempty"`
 }
 
 // Work binds a unique claim to its immutable input and the physical table.
@@ -85,15 +86,31 @@ func (id Identity) Work(t plan.Entry, g Generation, c capture.Chunk) (Work, erro
 	return Work{t, g, c, target.Key{ID: c.ID, Descriptor: descriptor}}, nil
 }
 
-type Destination interface {
+// Loader cannot create objects. Resume can only re-enter an existing load.
+type Loader interface {
 	ID() DestinationID
 	MaxWorkers() int
 	Check(context.Context) error
-	Bootstrap(context.Context, Identity) error
-	Create(context.Context, plan.Entry, string) (int64, error)
 	Store(Work) target.Store[capture.Row]
 	CompleteTable(context.Context, Generation, capture.Table) error
 	Loaded(context.Context, int, int, int64) error
+	Close() error
+}
+
+type Destination interface {
+	Loader
+	Bootstrap(context.Context, Identity) error
+	Create(context.Context, plan.Entry, string) (int64, error)
+	ControlHash(context.Context) (string, error)
+}
+
+type RecoveryTarget interface {
+	Loader
+	InspectLoad(context.Context, Binding, plan.Plan, capture.Manifest) (Ledger, error)
+}
+
+type Observer interface {
+	Progress(context.Context, Binding) (Progress, error)
 	Close() error
 }
 
