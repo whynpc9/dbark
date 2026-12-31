@@ -95,6 +95,9 @@ func (r *Reader) positions(ctx context.Context) ([]Position, error) {
 }
 
 func (r *Reader) CheckGenerators(ctx context.Context) error {
+	if r.offline() {
+		return ctx.Err()
+	}
 	got, err := r.positions(ctx)
 	if err != nil {
 		return err

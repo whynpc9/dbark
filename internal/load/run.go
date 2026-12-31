@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"os"
 	"path/filepath"
 
 	"github.com/whynpc9/dbark/internal/artifact"
@@ -32,8 +31,9 @@ type DestinationID struct {
 }
 
 type Identity struct {
-	RunID          string `json:"run_id"`
-	PlanHash       string `json:"plan_hash"`
+	RunID    string `json:"run_id"`
+	PlanHash string `json:"plan_hash"`
+	// CaptureHash also binds the package ID, index, proofs and data file digests.
 	CaptureHash    string `json:"capture_hash"`
 	ProfileID      string `json:"profile_id"`
 	SourceIdentity string `json:"source_identity"`
@@ -127,11 +127,7 @@ func (r *Run) save(dir, status string) error {
 // Read validates the local identity, not its authority. Before advancing a
 // run, the target must independently confirm the owner and physical tables.
 func Read(dir string) (Run, error) {
-	info, err := os.Lstat(dir)
-	if err != nil || !info.IsDir() {
-		return Run{}, artifact.ErrInvalid
-	}
-	raw, err := artifact.ReadFile(filepath.Join(dir, "run.json"), 64<<20)
+	raw, err := artifact.ReadPrivate(dir, "run.json", 64<<20)
 	var r Run
 	if err != nil || artifact.Decode(raw, &r) != nil || r.FormatVersion != FormatVersion ||
 		r.RunID == "" || r.AttemptID == "" || r.RunID == r.AttemptID || r.ReadyForCutover != (r.Status == "READY_FOR_CUTOVER") {
@@ -172,9 +168,14 @@ func start(dir string, source *capture.Reader, m capture.Manifest, dest Destinat
 		return Run{}, artifact.ErrInvalid
 	}
 	r.IdentityHash, err = artifact.Hash(r.Identity)
-	if err != nil || os.Mkdir(dir, 0700) != nil {
+	if err != nil {
+		return Run{}, err
+	}
+	root, err := artifact.NewPrivateRoot(dir)
+	if err != nil {
 		return Run{}, artifact.ErrInvalid
 	}
+	defer root.Close()
 	if err := r.save(dir, "PREPARING"); err != nil {
 		return Run{}, err
 	}

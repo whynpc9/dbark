@@ -85,6 +85,14 @@ func (b *partition) visit(key int64, row decoded) error {
 }
 
 func (r *Reader) Capture(ctx context.Context) (Manifest, error) {
+	m, err := r.initial(ctx)
+	if err != nil {
+		return Manifest{}, err
+	}
+	return m, m.Validate(r.Plan)
+}
+
+func (r *Reader) initial(ctx context.Context) (Manifest, error) {
 	m := Manifest{FormatVersion: versionFor(r.Plan), Encoding: EncodingFor(r.Plan.Rules), PlanHash: r.Plan.PlanHash, Epoch: r.Epoch}
 	gens, tables := r.Plan.Generators(), r.Plan.Tables()
 	m.Tables = make([]Table, 0, len(tables))
@@ -102,7 +110,7 @@ func (r *Reader) Capture(ctx context.Context) (Manifest, error) {
 			}
 			return nil
 		}
-		if o.Direct != nil {
+		if o.Direct != nil || o.Spool {
 			full, err := r.whole(ctx, o, b.table.Preflight, observe)
 			if err != nil {
 				return Manifest{}, err
@@ -110,7 +118,11 @@ func (r *Reader) Capture(ctx context.Context) (Manifest, error) {
 			if full.ExactCount != full.Scanned {
 				return Manifest{}, target.ErrIncomplete
 			}
-			b.table.Whole = &Whole{Strategy: o.Direct.Strategy, Digest: full.Digest}
+			if o.Spool {
+				b.table.SpoolDigest = full.Digest
+			} else {
+				b.table.Whole = &Whole{Strategy: o.Direct.Strategy, Digest: full.Digest}
+			}
 			b.table.Rows = full.Scanned
 			m.Tables = append(m.Tables, b.table)
 			continue
@@ -142,7 +154,7 @@ func (r *Reader) Capture(ctx context.Context) (Manifest, error) {
 	if err := r.CheckFreeze(); err != nil {
 		return Manifest{}, err
 	}
-	return m, m.Validate(r.Plan)
+	return m, m.validate(r.Plan, true)
 }
 
 // Transfer is called only by WriteClaimed after the unique claim succeeds.
@@ -164,7 +176,7 @@ func (r *Reader) Transfer(ctx context.Context, o plan.Entry, c Chunk, write targ
 		used = 0
 		return nil
 	}
-	err := r.scan(ctx, o, c, nil, func(_ int64, row decoded) error {
+	err := r.transferScan(ctx, o, c, func(_ int64, row decoded) error {
 		if d.rows >= c.Rows {
 			return artifact.ErrInvalid
 		}

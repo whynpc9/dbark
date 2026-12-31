@@ -17,7 +17,8 @@ import (
 	"github.com/whynpc9/dbark/internal/profile"
 )
 
-const FormatVersion = 7
+const FormatVersion = 8
+const DirectVersion = 7
 const GeneratorVersion = 6
 const StructureVersion = 5
 const ScopeVersion = 4
@@ -60,6 +61,7 @@ type Direct struct {
 type Entry struct {
 	catalog.Object
 	Direct           *Direct           `json:"direct_transfer,omitempty"`
+	Spool            bool              `json:"table_spool,omitempty"`
 	TargetName       string            `json:"target_name,omitempty"`
 	Names            *NameMap          `json:"name_mapping,omitempty"`
 	Bindings         []Binding         `json:"bindings,omitempty"`
@@ -238,6 +240,11 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 		p.DAG = slices.Insert(p.DAG, slices.Index(p.DAG, "validate_foreign_keys"), "verify_staging", "publish_generations", "build_deferred_structures")
 		p.Preconditions = append(p.Preconditions, "space_for_retained_generations", "full_scan_before_rename")
 	}
+	if slices.ContainsFunc(entries, func(e Entry) bool { return e.Spool }) {
+		p.Chunking.Strategy = "per_table"
+		p.DAG = slices.Insert(p.DAG, slices.Index(p.DAG, "namespace_guard"), "seal_table_spools")
+		p.Preconditions = append(p.Preconditions, "encrypted_table_spool", "independent_source_proof")
+	}
 	for _, entry := range entries {
 		if entry.Decision == Excluded {
 			p.Objects = append(p.Objects, entry)
@@ -249,7 +256,7 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 		if entry.Kind == "sequence" && entry.Counter != nil {
 			ddl = entry.SequenceDDL()
 		} else if o.Rule == nil {
-			ddl, reasons = tableDDL(target.Namespace, entry.Physical(), entry.Layout, entry.Counter, nil, version, entry.Direct != nil)
+			ddl, reasons = tableDDL(target.Namespace, entry.Physical(), entry.Layout, entry.Counter, nil, version, entry.Direct != nil, entry.Spool)
 		}
 		for _, reason := range entry.Reasons {
 			if !slices.Contains(reasons, reason) {
@@ -397,7 +404,7 @@ func (c Contract) table(o Entry, seed *int64) (string, error) {
 		o.Names != nil && len(o.Names.Columns) != len(o.Columns) {
 		return "", artifact.ErrInvalid
 	}
-	sql, reasons := tableDDL(c.Target.Namespace, o.Physical(), o.Layout, o.Counter, seed, c.FormatVersion, o.Direct != nil)
+	sql, reasons := tableDDL(c.Target.Namespace, o.Physical(), o.Layout, o.Counter, seed, c.FormatVersion, o.Direct != nil, o.Spool)
 	if len(reasons) > 0 {
 		return "", artifact.ErrInvalid
 	}
@@ -536,6 +543,20 @@ func Read(path, expected string) (Plan, error) {
 	}
 	rendered, err := p.DDL()
 	if err != nil || !bytes.Equal(ddl, rendered) {
+		return Plan{}, artifact.ErrInvalid
+	}
+	p.Objects = p.ordered()
+	return p, nil
+}
+
+// Embedded re-renders the typed contract from an authenticated package.
+// The approved digest covers the SQL hash as well as every mapping.
+func (p Plan) Embedded(expected string) (Plan, error) {
+	if hash, err := p.Hash(); err != nil || expected != hash || p.PlanHash != expected || !p.Executable || p.FormatVersion != FormatVersion {
+		return Plan{}, artifact.ErrInvalid
+	}
+	sql, err := p.DDL()
+	if err != nil || p.verify(expected, sql) != nil {
 		return Plan{}, artifact.ErrInvalid
 	}
 	p.Objects = p.ordered()

@@ -149,8 +149,13 @@ func ReplaceJSON(path string, v any) error {
 	if err != nil {
 		return ErrInvalid
 	}
+	return Replace(path, append(doc, '\n'))
+}
+
+// Replace atomically publishes a mutable file in a private run directory.
+func Replace(path string, data []byte) error {
 	temp := filepath.Join(filepath.Dir(path), ".dbark-"+rand.Text())
-	if err := WriteNew(temp, append(doc, '\n')); err != nil {
+	if err := WriteNew(temp, data); err != nil {
 		return ErrInvalid
 	}
 	if err := os.Rename(temp, path); err != nil {

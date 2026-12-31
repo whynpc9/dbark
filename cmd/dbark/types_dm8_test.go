@@ -68,7 +68,7 @@ func TestTypesSQLServerDM8Legacy(t *testing.T) {
 		after.IdentityHash != before.IdentityHash || len(after.Tables) != 2 || len(before.Tables) != 2 {
 		t.Fatal("v1 identity changed")
 	}
-	for i, table := range after.Tables {
+	for i, table := range m.details(t, "run").Tables {
 		if table.SchemaHash != before.Tables[i].SchemaHash || *table.Source != *before.Tables[i].Source || *table.Target != *before.Tables[i].Target {
 			t.Fatal("v1 evidence changed")
 		}

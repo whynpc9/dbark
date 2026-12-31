@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"slices"
 	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
@@ -68,12 +67,12 @@ func planning(args []string, stdout, stderr io.Writer) int {
 	for _, o := range p.Tables() {
 		if o.Direct != nil {
 			direct = append(direct, o.StableID)
-		} else if slices.Contains(o.Reasons, "table_spool_required") {
+		} else if o.Spool {
 			pending = append(pending, o.StableID)
 		}
 	}
 	if len(pending) != 0 {
-		fmt.Fprintf(stderr, "%d unkeyed table(s) require a spool. With table_generation, an interruption before the table receipt requires a full restart of that table and space for old copies.\n", len(pending))
+		fmt.Fprintf(stderr, "%d unkeyed table(s) will use encrypted spools. With table_generation, an interruption before the table receipt requires a full restart of that table and space for old copies.\n", len(pending))
 	}
 	if len(direct) != 0 {
 		fmt.Fprintf(stderr, "Direct transfer selected for %d unkeyed table(s). Interruption before the table receipt requires a full table restart and a new physical copy. Old copies are retained.\n", len(direct))

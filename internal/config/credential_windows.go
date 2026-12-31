@@ -1,47 +1,11 @@
+//go:build windows
+
 package config
 
 import (
 	"os"
-	"unsafe"
 
-	"golang.org/x/sys/windows"
+	"github.com/whynpc9/dbark/internal/artifact"
 )
 
-// Inspect the open handle. FileMode permission bits don't describe Windows ACLs.
-func privateFile(f *os.File, _ os.FileInfo) bool {
-	sd, err := windows.GetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT,
-		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
-	if err != nil {
-		return false
-	}
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
-		return false
-	}
-	owner, _, err := sd.Owner()
-	if err != nil || owner == nil || !owner.Equals(user.User.Sid) {
-		return false
-	}
-	acl, _, err := sd.DACL()
-	if err != nil || acl == nil {
-		return false
-	}
-	for i := uint32(0); i < uint32(acl.AceCount); i++ {
-		var ace *windows.ACCESS_ALLOWED_ACE
-		if windows.GetAce(acl, i, &ace) != nil {
-			return false
-		}
-		switch ace.Header.AceType {
-		case windows.ACCESS_DENIED_ACE_TYPE:
-			continue
-		case windows.ACCESS_ALLOWED_ACE_TYPE:
-			sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-			if !sid.Equals(owner) && !sid.IsWellKnown(windows.WinLocalSystemSid) && !sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	return true
-}
+func privateFile(f *os.File, st os.FileInfo) bool { return artifact.Restricted(f, st) }

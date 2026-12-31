@@ -37,7 +37,11 @@ func (m *migration) planDirect(t *testing.T, identity bool) {
 	var preview struct {
 		Restart []string `json:"restart_whole_table_if_direct"`
 	}
-	if json.Unmarshal([]byte(m.cli(t, 3, append(args, "default")...)), &preview) != nil || len(preview.Restart) == 0 {
+	code := 0
+	if identity {
+		code = 3
+	}
+	if json.Unmarshal([]byte(m.cli(t, code, append(args, "default")...)), &preview) != nil || len(preview.Restart) == 0 {
 		t.Fatal("missing cost warning before opting into whole-table restarts")
 	}
 	configure := func(approvals []config.StructureApproval) {

@@ -23,20 +23,55 @@ var (
 )
 
 type runFiles struct {
-	dir, config, plan, capture, proof string
+	dir, config, plan, capture, proof, archive string
 }
 
 func (paths *runFiles) flags(f *flag.FlagSet, source bool) {
 	f.StringVar(&paths.dir, "run-dir", "", "existing migration run")
 	f.StringVar(&paths.config, "config", "migration.yaml", "runtime configuration")
 	if source {
+		f.StringVar(&paths.archive, "package", "", "sealed offline package")
 		f.StringVar(&paths.proof, "freeze-evidence", "freeze.json", "current freeze evidence")
 		f.StringVar(&paths.plan, "plan", "", "plan.json")
 		f.StringVar(&paths.capture, "capture", "", "sealed capture")
 	}
 }
 
+func validSourceFlags(f *flag.FlagSet, archive, planPath, capturePath, proof string) bool {
+	if archive == "" {
+		return proof != ""
+	}
+	if planPath != "" || capturePath != "" {
+		return false
+	}
+	valid := true
+	f.Visit(func(v *flag.Flag) {
+		if v.Name == "freeze-evidence" || v.Name == "plan" || v.Name == "capture" {
+			valid = false
+		}
+	})
+	return valid
+}
+
+func (paths runFiles) valid(f *flag.FlagSet) bool {
+	return validSourceFlags(f, paths.archive, paths.plan, paths.capture, paths.proof)
+}
+
+func (paths runFiles) loadConfig(status bool) (config.Config, error) {
+	if status || paths.archive != "" {
+		return config.LoadOffline(paths.config)
+	}
+	return config.Load(paths.config)
+}
+
 func (paths runFiles) inputs(ctx context.Context, log io.Writer, c config.Config, id load.Identity) (*capture.Reader, capture.Manifest, int) {
+	if paths.archive != "" {
+		src, m, err := capture.OpenPackage(ctx, c, paths.archive, id.PlanHash, id.CaptureHash)
+		if err != nil {
+			return nil, capture.Manifest{}, transferError(log, err, Unsafe)
+		}
+		return src, m, OK
+	}
 	base := filepath.Dir(filepath.Clean(paths.dir))
 	if paths.plan == "" {
 		paths.plan = filepath.Join(base, "plan", "plan.json")
@@ -55,8 +90,8 @@ func (paths runFiles) inputs(ctx context.Context, log io.Writer, c config.Config
 		return nil, capture.Manifest{}, Unsafe
 	}
 	m, err := capture.Read(paths.capture, p, id.CaptureHash, key)
-	if err != nil {
-		fmt.Fprintln(log, "invalid capture or approval")
+	if err != nil || m.Offline() {
+		fmt.Fprintln(log, "invalid standalone capture or approval")
 		return nil, capture.Manifest{}, Unsafe
 	}
 	fmt.Fprintln(log, "checking source epoch, approved schema and target ownership")
@@ -65,6 +100,10 @@ func (paths runFiles) inputs(ctx context.Context, log io.Writer, c config.Config
 		return nil, capture.Manifest{}, transferError(log, err, Blocked)
 	}
 	if err := src.CheckEpoch(m.Epoch); err != nil {
+		src.Close()
+		return nil, capture.Manifest{}, transferError(log, err, Unsafe)
+	}
+	if err := src.AttachSpools(ctx, c, m); err != nil {
 		src.Close()
 		return nil, capture.Manifest{}, transferError(log, err, Unsafe)
 	}
@@ -79,7 +118,7 @@ func recovery(args []string, stdout, stderr io.Writer) int {
 	paths.flags(f, resume)
 	format := f.String("format", "json", "output format")
 	if f.Parse(args[1:]) != nil || f.NArg() != 0 || paths.dir == "" || paths.config == "" ||
-		*format != "json" || resume && paths.proof == "" {
+		*format != "json" || resume && !paths.valid(f) {
 		fmt.Fprintln(stderr, "expected --run-dir DIR [--config FILE] [--format json]")
 		return Usage
 	}
@@ -87,7 +126,7 @@ func recovery(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "resume and status require a dm8 build")
 		return Blocked
 	}
-	c, err := config.Load(paths.config)
+	c, err := paths.loadConfig(!resume)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return Usage

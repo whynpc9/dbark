@@ -3,6 +3,7 @@ package capture
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ import (
 // on every new read. It never changes a source setting or claims a snapshot.
 type Reader struct {
 	db       *sql.DB
+	archive  *archiveReader
 	path     string
 	SpoolDir string
 	Plan     plan.Plan
@@ -33,20 +35,26 @@ func evidence(path string, p plan.Plan) (Freeze, string, error) {
 	if err != nil || artifact.Decode(b, &f) != nil {
 		return f, "", ErrFreeze
 	}
-	now := time.Now()
-	if f.FormatVersion != 1 || f.Level != "frozen_writes" || p.Policy.Consistency != f.Level ||
-		!f.WritesStopped || !f.Drained || !f.SchemaFrozen || strings.TrimSpace(f.Description) == "" ||
-		f.FrozenAt.IsZero() || f.FrozenAt.After(now) || f.ValidUntil != nil && !now.Before(*f.ValidUntil) {
-		return f, "", ErrFreeze
-	}
-	if f.Database != p.Source.Database || f.ServerFingerprint != p.Source.ServerFingerprint {
-		return f, "", artifact.ErrInvalid
-	}
-	sum, err := artifact.Hash(f)
+	sum, err := checkEvidence(f, p, time.Now())
 	return f, sum, err
 }
 
+func checkEvidence(f Freeze, p plan.Plan, now time.Time) (string, error) {
+	if f.FormatVersion != 1 || f.Level != "frozen_writes" || p.Policy.Consistency != f.Level ||
+		!f.WritesStopped || !f.Drained || !f.SchemaFrozen || strings.TrimSpace(f.Description) == "" ||
+		f.FrozenAt.IsZero() || f.FrozenAt.After(now) || f.ValidUntil != nil && !now.Before(*f.ValidUntil) {
+		return "", ErrFreeze
+	}
+	if f.Database != p.Source.Database || f.ServerFingerprint != p.Source.ServerFingerprint {
+		return "", artifact.ErrInvalid
+	}
+	return artifact.Hash(f)
+}
+
 func (r *Reader) CheckFreeze() error {
+	if r.offline() {
+		return nil
+	}
 	_, hash, err := evidence(r.path, r.Plan)
 	if err != nil {
 		return err
@@ -147,7 +155,16 @@ func (r *Reader) initialize(ctx context.Context, c config.Config) error {
 	return r.CheckFreeze()
 }
 
-func (r *Reader) Close() error { return r.db.Close() }
+func (r *Reader) Close() error {
+	var err error
+	if r.db != nil {
+		err = r.db.Close()
+	}
+	if r.archive != nil {
+		err = errors.Join(err, r.archive.store.Close())
+	}
+	return err
+}
 
 func (r *Reader) CheckEpoch(want Epoch) error {
 	a, err := artifact.Hash(want)

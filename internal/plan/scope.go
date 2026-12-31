@@ -197,7 +197,8 @@ func (p Contract) decideScope(objects []catalog.Object) ([]Entry, *Approval, []s
 // additionally rebuilds the inventory and all decisions from the configuration.
 func (p Plan) validScope() bool {
 	direct := slices.ContainsFunc(p.Objects, func(o Entry) bool { return o.Direct != nil })
-	if direct && p.FormatVersion < FormatVersion || (p.Chunking.Strategy == "per_table") != direct {
+	spool := slices.ContainsFunc(p.Objects, func(o Entry) bool { return o.Spool })
+	if direct && p.FormatVersion < DirectVersion || spool && p.FormatVersion < FormatVersion || (p.Chunking.Strategy == "per_table") != (direct || spool) {
 		return false
 	}
 	if p.FormatVersion < GeneratorVersion && slices.ContainsFunc(p.Objects, func(o Entry) bool { return o.HasGenerator() || o.Counter != nil }) {
@@ -247,7 +248,7 @@ func (p Plan) validScope() bool {
 	observed := slices.Clone(p.Scope.Coverage.Outside)
 	for i, o := range p.Objects {
 		w := want[i]
-		if !reflect.DeepEqual(o.Direct, w.Direct) || !reflect.DeepEqual(o.Counter, w.Counter) || !reflect.DeepEqual(o.Layout, w.Layout) || !reflect.DeepEqual(o.Changes, w.Changes) ||
+		if o.Spool != w.Spool || !reflect.DeepEqual(o.Direct, w.Direct) || !reflect.DeepEqual(o.Counter, w.Counter) || !reflect.DeepEqual(o.Layout, w.Layout) || !reflect.DeepEqual(o.Changes, w.Changes) ||
 			p.Executable && o.Decision != Excluded && (o.Decision != Auto || w.structurePending() || len(o.Reasons) != 0 ||
 				o.Kind != "table" && (o.Rule == nil && o.Counter == nil || o.BehaviorChanged != (len(o.Changes) > 0))) {
 			return false
@@ -279,4 +280,37 @@ func (c Contract) ScopeCoverage() Coverage {
 		v.Approved = append(v.Approved, o.StableID)
 	}
 	return v
+}
+
+// MatchesConfig checks the semantic settings that live capture normally
+// rechecks by rebuilding the plan. Credentials and batch sizes are local.
+func (p Plan) MatchesConfig(c config.Config) bool {
+	if p.Scope == nil || p.Source.Kind != "sqlserver" || c.Source.Kind != p.Source.Kind ||
+		p.Target.Kind != "dm8" || c.Target.Kind != p.Target.Kind || c.Target.Namespace != p.Target.Namespace ||
+		c.Verification != p.Verification || c.Limits.ChunkTargetRows != p.Chunking.TargetRows ||
+		!slices.Equal(c.Target.SchemaMappings, p.Scope.Schemas) {
+		return false
+	}
+	schemas := slices.Clone(c.Source.Schemas)
+	slices.Sort(schemas)
+	if !slices.Equal(schemas, p.Source.Schemas) {
+		return false
+	}
+	checklist := c.Source.ExpectedObjects
+	if (checklist != nil) != (p.Scope.Coverage.Basis == "operator_checklist") {
+		return false
+	}
+	if checklist != nil {
+		ids := make([]string, 0, len(checklist))
+		for _, key := range checklist {
+			ids = append(ids, key.ID(p.Source))
+		}
+		slices.Sort(ids)
+		if !slices.Equal(ids, p.Scope.Coverage.Expected) {
+			return false
+		}
+	}
+	a, err := artifact.Hash(c.Policy)
+	b, e := artifact.Hash(p.Policy)
+	return err == nil && e == nil && a == b
 }

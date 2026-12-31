@@ -18,7 +18,7 @@ import (
 func TestPreflightExactBoundaries(t *testing.T) {
 	read := func(c catalog.Column, v any, ok bool) any {
 		t.Helper()
-		got, _, _, err := decodeField(c, v)
+		got, _, _, err := decodeField(c, v, false)
 		if (err == nil) != ok {
 			t.Fatalf("unexpected %s preflight: %v", c.Type, err)
 		}

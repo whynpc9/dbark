@@ -38,7 +38,7 @@ func Resume(ctx context.Context, dir string, b Binding, src *capture.Reader, m c
 	if err := validate(reader.Plan, m); err != nil {
 		return Run{}, err
 	}
-	if err := reader.CheckEpoch(m.Epoch); err != nil {
+	if err := reader.CheckInput(m, dir); err != nil {
 		return Run{}, err
 	}
 	previous, state, err := b.cache(dir)

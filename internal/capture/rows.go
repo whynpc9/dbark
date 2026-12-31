@@ -62,17 +62,21 @@ func projection(c catalog.Column) string {
 	return name
 }
 
+func primaryIndex(o plan.Entry) int {
+	if len(o.PrimaryKey) != 1 || o.Direct != nil || o.Spool {
+		return -1
+	}
+	return slices.IndexFunc(o.Columns, func(c catalog.Column) bool { return c.Name == o.PrimaryKey[0] })
+}
+
 func readSQL(o plan.Entry, bounds Chunk) (string, []any, int) {
 	fields := make([]string, len(o.Columns))
-	pk := -1
+	pk := primaryIndex(o)
 	for i, c := range o.Columns {
 		fields[i] = projection(c)
-		if len(o.PrimaryKey) == 1 && c.Name == o.PrimaryKey[0] {
-			pk = i
-		}
 	}
 	q := "SELECT " + strings.Join(fields, ",") + " FROM " + o.Qualified()
-	if o.Direct != nil || pk < 0 {
+	if pk < 0 {
 		return q, nil, -1
 	}
 	key := catalog.QuoteSQLServer(o.PrimaryKey[0])
@@ -145,7 +149,7 @@ func fitsDM8(t time.Time, kind string) bool {
 	return true
 }
 
-func decodeField(c catalog.Column, raw any) (any, int64, int64, error) {
+func decodeField(c catalog.Column, raw any, canonical bool) (any, int64, int64, error) {
 	t, err := value.Describe(c)
 	if err != nil {
 		return nil, 0, 0, ErrValue
@@ -170,7 +174,16 @@ func decodeField(c catalog.Column, raw any) (any, int64, int64, error) {
 		size = 32
 	case string:
 		switch c.Type {
+		case "char", "varchar", "nchar", "nvarchar":
+			if !canonical {
+				return nil, 0, 0, ErrValue
+			}
+			size = int64(len(x))
+			storage = size
 		case "uniqueidentifier":
+			if canonical {
+				return nil, 0, 0, ErrValue
+			}
 			v, err = uuid(x)
 			size = 16
 		case "decimal", "numeric", "money", "smallmoney":
@@ -180,7 +193,15 @@ func decodeField(c catalog.Column, raw any) (any, int64, int64, error) {
 		}
 	case []byte:
 		switch c.Type {
+		case "uniqueidentifier":
+			if !canonical {
+				return nil, 0, 0, ErrValue
+			}
+			size = 16
 		case "char", "nchar", "varchar", "nvarchar":
+			if canonical {
+				return nil, 0, 0, ErrValue
+			}
 			var s string
 			s, err = textValue(x)
 			v = s
@@ -233,6 +254,15 @@ type decoded struct {
 }
 
 func (r *Reader) decode(o plan.Entry, row Row, observations []Domain) (decoded, error) {
+	return r.validateRow(o, row, observations, false)
+}
+
+// Archive rows already contain decoded text and GUIDs. Check the canonical
+// values against the same declaration, transformations and byte limits.
+func (r *Reader) validateRow(o plan.Entry, row Row, observations []Domain, canonical bool) (decoded, error) {
+	if len(row) != len(o.Columns) {
+		return decoded{}, ErrValue
+	}
 	caps := r.Profile.Profile.Capabilities
 	maxValue := min(r.Limits.MaxValueBytes, caps["max_verified_value_bytes"].VerifiedBytes)
 	out := decoded{original: row, projected: row}
@@ -269,7 +299,7 @@ func (r *Reader) decode(o plan.Entry, row Row, observations []Domain) (decoded, 
 				return decoded{}, &PreflightError{o.StableID, c.Ordinal, "transformation", ErrValue}
 			}
 		}
-		v, n, used, err := decodeField(c, raw)
+		v, n, used, err := decodeField(c, raw, canonical)
 		if err != nil {
 			if i < len(o.Mappings) {
 				return decoded{}, &PreflightError{o.StableID, c.Ordinal, o.Mappings[i].Preflight, ErrValue}
@@ -313,13 +343,16 @@ func (r *Reader) decode(o plan.Entry, row Row, observations []Domain) (decoded, 
 }
 
 func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, observations []Domain, visit func(int64, decoded) error) error {
+	if r.offline() {
+		return r.archive.scan(ctx, r, o, bounds, observations, visit)
+	}
 	conn, err := r.pin(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 	q, args, pk := readSQL(o, bounds)
-	if pk < 0 && (o.Direct == nil || len(o.PrimaryKey) != 0 || bounds != (Chunk{})) {
+	if pk < 0 && (o.Direct == nil && !o.Spool || len(o.PrimaryKey) != 0 || bounds != (Chunk{})) {
 		return ErrValue
 	}
 	ctx, check := source.CheckMessages(ctx)

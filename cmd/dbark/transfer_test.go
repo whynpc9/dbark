@@ -30,7 +30,7 @@ func (m migration) file(name string) string { return filepath.Join(m.dir, name) 
 
 func (m migration) safe(t *testing.T, s string) {
 	t.Helper()
-	for _, marker := range []string{"sqlserver://", "dm+tls://", "9223372036854775808", "NEVER_LOG", "123456789012345678901234567890", m.db.Password} {
+	for _, marker := range []string{"sqlserver://", "dm+tls://", "9223372036854775808", "NEVER_LOG", "NEVER_COPY_DEFAULT", "708824913", "123456789012345678901234567890", m.db.Password} {
 		if strings.Contains(s, marker) {
 			t.Fatal("sensitive value in output")
 		}

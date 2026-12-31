@@ -102,11 +102,7 @@ func ReadResumeBinding(dir string) (Binding, error) {
 }
 
 func readBinding(dir, name string, preparing bool) (Binding, error) {
-	info, err := os.Lstat(dir)
-	if err != nil || !info.IsDir() {
-		return Binding{}, artifact.ErrInvalid
-	}
-	data, err := artifact.ReadFile(filepath.Join(dir, name), 64<<20)
+	data, err := artifact.ReadPrivate(dir, name, 64<<20)
 	var b Binding
 	if err != nil || artifact.Decode(data, &b) != nil || b.Preparing != preparing || !b.valid() {
 		return Binding{}, artifact.ErrInvalid
@@ -150,7 +146,7 @@ func (r Run) validateApproval(p plan.Plan, m capture.Manifest) error {
 // A missing or torn local checkpoint is recoverable. Do not overwrite a
 // different run or silently downgrade a recognizable protocol version.
 func (b Binding) cache(dir string) (Run, string, error) {
-	raw, err := artifact.ReadFile(filepath.Join(dir, "run.json"), 64<<20)
+	raw, err := artifact.ReadPrivate(dir, "run.json", 64<<20)
 	if errors.Is(err, os.ErrNotExist) {
 		return Run{}, "missing", nil
 	}

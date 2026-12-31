@@ -111,7 +111,13 @@ func defaults() Config {
 
 // Load accepts exactly one bounded YAML document. Parser errors can contain
 // credential literals, so no raw decoder or filesystem error crosses this API.
-func Load(path string) (Config, error) {
+func Load(path string) (Config, error) { return load(path, false) }
+
+// LoadOffline keeps the approved source scope but never resolves a source
+// secret on the import machine. Target credentials are checked as usual.
+func LoadOffline(path string) (Config, error) { return load(path, true) }
+
+func load(path string, offline bool) (Config, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return Config{}, errors.New("cannot open configuration")
@@ -133,7 +139,7 @@ func Load(path string) (Config, error) {
 	if dec.Decode(&c) != nil {
 		return Config{}, errors.New("invalid, unknown or duplicate configuration field")
 	}
-	if err := c.validate(filepath.Dir(path)); err != nil {
+	if err := c.validate(filepath.Dir(path), offline); err != nil {
 		return Config{}, err
 	}
 	return c, nil
@@ -157,7 +163,7 @@ func validNodes(n *yaml.Node) bool {
 	return true
 }
 
-func (c *Config) validate(dir string) error {
+func (c *Config) validate(dir string, offline bool) error {
 	if c.FormatVersion != 1 {
 		return errors.New("expected format_version 1")
 	}
@@ -187,7 +193,12 @@ func (c *Config) validate(dir string) error {
 	if strings.TrimSpace(c.Target.Namespace) == "" {
 		return errors.New("missing target.namespace")
 	}
-	if err := c.Source.Credential.validate(dir); err != nil {
+	if offline {
+		if c.Source.Env != "" && (c.Source.File != "" || !envName.MatchString(c.Source.Env)) || strings.Contains(c.Source.File, "://") {
+			return errCredential
+		}
+		c.Source.Credential = Credential{}
+	} else if err := c.Source.Credential.validate(dir); err != nil {
 		return err
 	}
 	if err := c.Target.Credential.validate(dir); err != nil {

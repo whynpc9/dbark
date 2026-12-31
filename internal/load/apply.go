@@ -18,7 +18,7 @@ func Apply(ctx context.Context, dir string, src *capture.Reader, m capture.Manif
 	if err := m.Validate(src.Plan); err != nil {
 		return Run{}, err
 	}
-	if err := src.CheckEpoch(m.Epoch); err != nil {
+	if err := src.CheckInput(m, dir); err != nil {
 		return Run{}, err
 	}
 	if err := dst.Quiescent(ctx); err != nil {

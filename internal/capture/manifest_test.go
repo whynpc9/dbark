@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,5 +144,61 @@ func TestInvalidRangeEvenWithRecomputedIDs(t *testing.T) {
 	cs[1].ID, _ = chunkID("a", 1, cs[1])
 	if m.Validate(p) == nil {
 		t.Fatal("accepted non-increasing range")
+	}
+}
+
+func TestSpoolApprovalRequiresSealedUnorderedBlocks(t *testing.T) {
+	p, m := sample(t, []int64{1, 2}, 1)
+	p.FormatVersion = plan.FormatVersion
+	p.Policy.NoStableKey = "table_spool"
+	p.Chunking.Strategy = "per_table"
+	p.Objects[0].Kind = "table"
+	p.Objects[0].Spool = true
+	m.FormatVersion = FormatVersion
+	m.Tables[0].SpoolDigest = strings.Repeat("a", 64)
+	chunks := m.Tables[0].Chunks
+	m.Tables[0].Chunks = nil
+	if m.validate(p, true) != nil || m.Validate(p) == nil {
+		t.Fatal("initial scan confused with a sealed spool")
+	}
+	m.Archive = &Archive{ID: strings.Repeat("a", 32), Mode: tablesOnly, Folder: strings.Repeat("b", 64), Root: strings.Repeat("c", 64)}
+	m.Tables[0].Chunks = chunks
+	if m.Validate(p) == nil {
+		t.Fatal("accepted source key bounds for heap")
+	}
+	for i := range chunks {
+		chunks[i].After, chunks[i].Through = nil, nil
+		chunks[i].ID, _ = chunkID(m.Tables[0].ID, i, chunks[i])
+	}
+	if err := m.Validate(p); err != nil {
+		t.Fatal(err)
+	}
+	live := Reader{Plan: p, Epoch: m.Epoch}
+	if live.CheckInput(m, "run") == nil {
+		t.Fatal("missing spool accepted")
+	}
+	m.Archive.Folder = "../outside"
+	if m.Validate(p) == nil {
+		t.Fatal("accepted a manifest-selected path")
+	}
+	if SeparatePaths("package", "package/child") || !SeparatePaths("package", "package2") {
+		t.Fatal("unsafe package overlap")
+	}
+}
+
+func TestEvidenceMustCoverSealingTime(t *testing.T) {
+	p, m := sample(t, nil, 1)
+	p.Policy.Consistency = "frozen_writes"
+	f := m.Epoch.Evidence
+	p.Source.ServerFingerprint, p.Source.Database = f.ServerFingerprint, f.Database
+	expires := f.FrozenAt.Add(time.Minute)
+	f.ValidUntil = &expires
+	if _, err := checkEvidence(f, p, f.FrozenAt.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []time.Time{f.FrozenAt.Add(-time.Second), expires, expires.Add(time.Hour)} {
+		if _, err := checkEvidence(f, p, bad); err == nil {
+			t.Fatal("seal outside freeze window")
+		}
 	}
 }

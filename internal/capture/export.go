@@ -1,0 +1,277 @@
+package capture
+
+import (
+	"context"
+	"io"
+	"iter"
+	"math"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"time"
+
+	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/config"
+	"github.com/whynpc9/dbark/internal/multiset"
+	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/spool"
+	"github.com/whynpc9/dbark/internal/value"
+)
+
+// Export seals either a self-contained package or just the unkeyed tables
+// needed by a standalone capture. The latter stay under the private spool.
+func (r *Reader) Export(ctx context.Context, c config.Config, dir, out string) (Manifest, error) {
+	mode, folder := complete, ""
+	tables := r.Plan.Tables()
+	if dir == "" {
+		if !slices.ContainsFunc(tables, func(o plan.Entry) bool { return o.Spool }) {
+			return r.Capture(ctx)
+		}
+		abs, err := filepath.Abs(out)
+		if err != nil || out == "" {
+			return Manifest{}, artifact.ErrInvalid
+		}
+		mode, folder = tablesOnly, artifact.SHA256([]byte(abs))
+		dir = filepath.Join(c.Security.SpoolDir, "tables-"+folder)
+	}
+	if r.Plan.FormatVersion != plan.FormatVersion || r.db == nil || !SeparatePaths(dir, c.Security.SpoolDir, out) {
+		return Manifest{}, artifact.ErrInvalid
+	}
+	s, err := spool.Open(dir, c.Security.EncryptionKeyEnv, true, r.Limits)
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer s.Close()
+	begin := startFile{Version: spool.Version, ID: s.ID, Mode: mode, Folder: folder}
+	var first spool.Ref
+	if s.Has(spool.Start) {
+		first, err = s.ReadJSON(spool.Start, &begin)
+		if err != nil || !begin.matches(r, s.ID, mode, folder) {
+			return Manifest{}, artifact.ErrInvalid
+		}
+	} else {
+		begin.Base, err = r.initial(ctx)
+		if err != nil {
+			return Manifest{}, err
+		}
+		first, err = s.WriteJSON(spool.Start, begin)
+		if err != nil {
+			return Manifest{}, err
+		}
+	}
+	index := fileIndex{Start: first, Tables: []spool.Ref{}}
+	refs := []spool.Ref{first}
+	m := begin.Base
+	m.Tables = slices.Clone(m.Tables)
+	var rows int64
+	for i, o := range tables {
+		if mode == tablesOnly && !o.Spool {
+			continue
+		}
+		if err := r.CheckFreeze(); err != nil {
+			return Manifest{}, err
+		}
+		record, ref, err := r.exportTable(ctx, s, first, o, m.Tables[i])
+		if err != nil {
+			return Manifest{}, err
+		}
+		m.Tables[i] = record.Table
+		if record.Table.Rows > math.MaxInt64-rows {
+			return Manifest{}, ErrLimit
+		}
+		rows += record.Table.Rows
+		index.Tables = append(index.Tables, ref)
+		refs = append(refs, ref)
+		refs = append(refs, record.Data...)
+	}
+	root, err := artifact.Hash(index)
+	if err != nil {
+		return Manifest{}, err
+	}
+	m.Archive = &Archive{ID: s.ID, Mode: mode, Folder: folder, Root: root}
+	if err := m.Validate(r.Plan); err != nil {
+		return Manifest{}, err
+	}
+	sealed := sealedPackage{Version: spool.Version, Writer: "dbark/" + runtime.Version(), SealedAt: time.Now().UTC(), Plan: r.Plan, Capture: m, Index: index, Rows: rows}
+	_, err = s.Seal(ctx, refs, sealed, func() error {
+		if err := r.Recheck(ctx, c); err != nil {
+			return err
+		}
+		return ctx.Err()
+	})
+	if err != nil {
+		return Manifest{}, err
+	}
+	return m, nil
+}
+
+// A table marker is published only after the live independent scan, then
+// a read through the actual import decoder. Completed markers are checked
+// again on resume. A damaged completed file is never replaced from SQL.
+func (r *Reader) exportTable(ctx context.Context, s *spool.Store, first spool.Ref, o plan.Entry, base Table) (tableIndex, spool.Ref, error) {
+	var t tableIndex
+	var ref spool.Ref
+	var err error
+	name := tableName(o.StableID)
+	exists := s.Has(name)
+	if exists {
+		ref, err = s.ReadJSON(name, &t)
+		if err != nil {
+			return t, ref, err
+		}
+		original := t.Table
+		if o.Spool {
+			original.Chunks = nil
+		}
+		if !equalTable(original, base) {
+			return t, ref, artifact.ErrInvalid
+		}
+	} else {
+		ref.Name = name
+		t = tableIndex{StartHash: first.SHA256, Table: base}
+		t.Contract, err = contract(o)
+		if err != nil {
+			return t, ref, err
+		}
+		if err := r.exportBlocks(ctx, s, o, &t); err != nil {
+			return t, ref, err
+		}
+	}
+	// Reserve the durable bytes while external sorting can spill to disk.
+	reader := *r
+	reader.Limits.TempDiskBudgetBytes -= s.Used()
+	enc, err := value.New(o.StableID, r.Plan.Rules, o.Columns)
+	if err != nil {
+		return t, ref, err
+	}
+	scratch, err := multiset.OpenSpool(r.SpoolDir)
+	if err != nil {
+		return t, ref, err
+	}
+	defer scratch.Close()
+	scan, same, err := reader.MeasureSource(ctx, scratch, enc, o, t.Table)
+	if err != nil {
+		return t, ref, err
+	}
+	if !same || scan.Scanned != base.Rows || scan.ExactCount != base.Rows || exists && t.Proof != scan.Evidence {
+		return t, ref, artifact.ErrInvalid
+	}
+	t.Proof = scan.Evidence
+	a := newArchive(s)
+	if err := a.add(&reader, o, t, ref, first.SHA256); err != nil {
+		return t, ref, err
+	}
+	if err := a.validateTable(ctx, &reader, o); err != nil {
+		return t, ref, err
+	}
+	if !exists {
+		ref, err = s.WriteJSON(name, t)
+	}
+	return t, ref, err
+}
+
+// A heap is read from a single cursor through EOF. The pull adapter only
+// suspends it to finish one file, never to persist a source position.
+func (r *Reader) heapRows(ctx context.Context, o plan.Entry) iter.Seq2[Row, error] {
+	return func(yield func(Row, error) bool) {
+		err := r.scan(ctx, o, Chunk{}, nil, func(_ int64, d decoded) error {
+			if !yield(d.original, nil) {
+				return context.Canceled
+			}
+			return nil
+		})
+		if err != nil {
+			yield(nil, err)
+		}
+	}
+}
+
+func (r *Reader) exportBlocks(ctx context.Context, s *spool.Store, o plan.Entry, t *tableIndex) error {
+	count := blockCount(t.Table.Rows, r.Plan.Chunking.TargetRows)
+	if count > maxFile/256 || count > r.Limits.MemoryBudgetBytes/512 {
+		return ErrLimit
+	}
+	heap := o.Spool || o.Direct != nil
+	var next func() (Row, error, bool)
+	if heap {
+		var stop func()
+		next, stop = iter.Pull2(r.heapRows(ctx, o))
+		defer stop()
+	}
+	for n := 0; n < int(count); n++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		block := t.block(r, o, n)
+		name := dataName(o.StableID, n)
+		if !heap && s.Has(name) {
+			// Reuse only under the authenticated start epoch. Readback
+			// below checks the exact range, order and original digest.
+			ref, err := s.Read(name, func(in io.Reader) error { _, err := io.Copy(io.Discard, in); return err })
+			if err != nil {
+				return err
+			}
+			t.Data = append(t.Data, ref)
+			continue
+		}
+		d := newDigest(o.StableID)
+		ref, err := s.Write(name, heap, func(dst io.Writer) error {
+			return block.Encode(dst, func(add func([]any) error) error {
+				put := func(row Row) error {
+					if err := d.add(row); err != nil {
+						return err
+					}
+					return add(row)
+				}
+				if !heap {
+					c := t.Table.Chunks[n]
+					if err := r.scan(ctx, o, c, nil, func(_ int64, row decoded) error { return put(row.original) }); err != nil {
+						return err
+					}
+					if d.rows != c.Rows || d.sum() != c.Digest {
+						return artifact.ErrInvalid
+					}
+					return nil
+				}
+				for i := int64(0); i < block.Rows; i++ {
+					row, err, ok := next()
+					if err != nil {
+						return err
+					}
+					if !ok {
+						return artifact.ErrInvalid
+					}
+					if err := put(row); err != nil {
+						return err
+					}
+				}
+				if n == int(count)-1 {
+					_, err, ok := next()
+					if err != nil {
+						return err
+					}
+					if ok {
+						return artifact.ErrInvalid
+					}
+				}
+				return nil
+			})
+		})
+		if err != nil {
+			return err
+		}
+		if o.Spool {
+			c := Chunk{Rows: d.rows, Digest: d.sum()}
+			c.ID, err = chunkID(o.StableID, n, c)
+			if err != nil {
+				return err
+			}
+			t.Table.Chunks = append(t.Table.Chunks, c)
+		}
+		t.Data = append(t.Data, ref)
+		if block.Rows > 0 {
+			exportCheckpoint(heap)
+		}
+	}
+	return nil
+}

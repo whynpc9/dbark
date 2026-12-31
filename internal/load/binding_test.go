@@ -18,6 +18,9 @@ import (
 func boundRun(t *testing.T) (string, Run, Binding) {
 	t.Helper()
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	hash := artifact.SHA256([]byte("fixture"))
 	r := Run{FormatVersion: FormatVersion, AttemptID: rand.Text(), Identity: Identity{
 		RunID: rand.Text(), PlanHash: hash, CaptureHash: hash, EpochHash: hash, ProfileID: hash,
@@ -129,6 +132,9 @@ func TestStatusNeverPromotesCache(t *testing.T) {
 func TestPreparationCannotReplaceARecoveryBinding(t *testing.T) {
 	_, r, _ := boundRun(t)
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	preparing := r
 	preparing.Tables = []Generation{}
 	if err := preparing.save(dir, "PREPARING"); err != nil {
