@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
@@ -61,20 +62,27 @@ func StartDatabase(t testing.TB, kind string) Database {
 			t.Errorf("remove %s fixture %s: %v", kind, id, err)
 		}
 	})
-	db.Address, err = docker(t.Context(), 10*time.Second, nil, "", "port", id, port+"/tcp")
-	if err != nil || !strings.HasPrefix(db.Address, "127.0.0.1:") {
-		t.Fatalf("no loopback port for %s: %v", kind, err)
-	}
-	deadline := time.Now().Add(2 * time.Minute)
+	// Docker Desktop may report the container as running before publishing
+	// its ephemeral port. Both SQL and the binding must be ready.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
 	for {
-		got, err := db.query(t.Context(), "SELECT 1;")
+		got, err := db.query(ctx, "SELECT 1;")
 		if err == nil && got == "1" {
-			return db
+			db.Address, err = docker(ctx, 10*time.Second, nil, "", "port", id, port+"/tcp")
+			if err == nil {
+				addr, parseErr := netip.ParseAddrPort(db.Address)
+				if parseErr != nil || !addr.Addr().IsLoopback() || addr.Port() == 0 {
+					t.Fatalf("invalid loopback port for %s", kind)
+				}
+				return db
+			}
 		}
-		if time.Now().After(deadline) || t.Context().Err() != nil {
+		select {
+		case <-ctx.Done():
 			t.Fatalf("%s readiness failed: %v", kind, err)
+		case <-time.After(time.Second):
 		}
-		time.Sleep(time.Second)
 	}
 }
 
