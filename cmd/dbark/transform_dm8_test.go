@@ -208,14 +208,15 @@ INSERT dbo.loss12 VALUES
 	if err := os.Rename(m.file("approved"), m.file("plan")); err != nil {
 		t.Fatal(err)
 	}
-	rejectOverrides("resume", "--run-dir", "run")
 	if injectDrift && prior == "" {
-		// Reverting the value cannot erase an observed change. Only
-		// older binaries still permit the historical recovery below.
+		// A recorded break stops recovery before re-planning, both with
+		// an altered configuration and with the original approval.
+		m.cli(t, 3, "resume", "--run-dir", "run", "--config", "changed.yaml")
 		m.cli(t, 3, "resume", "--run-dir", "run")
 		dest.AssertSQL(t, `NOT EXISTS(SELECT 1 FROM DBARK_PROBE."loss12" WHERE "id" IN (1,2))`)
 		return
 	}
+	rejectOverrides("resume", "--run-dir", "run")
 	m.cli(t, 0, "resume", "--run-dir", "run")
 	dest.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE."loss12")=4
 AND EXISTS(SELECT 1 FROM DBARK_PROBE."loss12" WHERE "id"=1 AND TO_CHAR("tm",'HH24:MI:SS.FF6')='23:59:59.999999'
@@ -250,12 +251,6 @@ AND EXISTS(SELECT 1 FROM DBARK_PROBE."loss12" WHERE "id"=4 AND TO_CHAR("tm",'HH2
 			t.Fatal("v3 transformation contract changed on upgrade")
 		}
 	}
-	m.db.SQL(t, drift)
-	if failed := m.verify(t, 6); failed.Conclusion != "failed" || failed.Tables[index].CaptureMatched ||
-		len(failed.Tables[index].Differences) != 0 {
-		t.Fatal("lossy comparison obscured source drift")
-	}
-	m.db.SQL(t, restore)
 	// Equal instants with distinct offsets would compare equal if verify
 	// incorrectly applied the UTC rule to the target a second time.
 	dest.Admin(t, `UPDATE DBARK_PROBE."loss12" SET "z"=TO_TIMESTAMP_TZ('2024-03-01 14:30:00.1234567 +01:00',
@@ -265,4 +260,14 @@ COMMIT;`)
 		len(failed.Tables[index].Differences) == 0 {
 		t.Fatal("target was re-transformed")
 	}
+	dest.Admin(t, `UPDATE DBARK_PROBE."loss12" SET "z"=TO_TIMESTAMP_TZ('2024-03-01 13:30:00.1234567 +00:00',
+ 'YYYY-MM-DD HH24:MI:SS.FF7 TZH:TZM') WHERE "id"=1;
+COMMIT;`)
+	m.db.SQL(t, drift)
+	if failed := m.verify(t, 6); failed.Conclusion != "failed" || failed.Tables[index].CaptureMatched ||
+		len(failed.Tables[index].Differences) != 0 {
+		t.Fatal("lossy comparison obscured source drift")
+	}
+	m.db.SQL(t, restore)
+	m.cli(t, 3, "verify", "--run-dir", "run")
 }

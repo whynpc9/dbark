@@ -125,6 +125,13 @@ func (r *Reader) MeasureSource(ctx context.Context, root *os.Root, enc value.Enc
 			return raw, false, err
 		}
 		same, peak = t.matchesWhole(raw, observed), raw.Peak
+		// Record an original-value mismatch before a second scan, even
+		// if the approved transformation hides the differing values.
+		if !same {
+			if err := r.recordBreak(); err != nil {
+				return raw, false, err
+			}
+		}
 	}
 	count, err := r.Count(ctx, o)
 	if err != nil {
@@ -149,6 +156,9 @@ func (r *Reader) MeasureSource(ctx context.Context, root *os.Root, enc value.Enc
 	}
 	if r.offline() {
 		same = same && left.Evidence == r.archive.tables[o.StableID].Proof
+	} else if err == nil && (!same || left.ExactCount != t.Rows || left.Scanned != t.Rows) {
+		same = false
+		err = r.recordBreak()
 	}
 	return left, same, err
 }

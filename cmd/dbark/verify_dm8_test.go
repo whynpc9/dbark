@@ -169,21 +169,6 @@ INSERT INTO dbo.check9 VALUES
 			dest.AssertSQL(t, `EXISTS (SELECT 1 FROM DBARK_PROBE.MIGRATION_JOBS WHERE JOB_STATE='BLOCKED')`)
 		})
 	}
-	t.Run("matching edits still violate source epoch", func(t *testing.T) {
-		m.db.SQL(t, `USE dbark8
-UPDATE dbo.check9 SET label=N'changed' WHERE id=3`)
-		dest.Admin(t, `UPDATE DBARK_PROBE."check9" SET "label"='changed' WHERE "id"=3;
-COMMIT;`)
-		changed := m.verify(t, 6).Tables[index]
-		if changed.Source.Digest != changed.Target.Digest || changed.CaptureMatched ||
-			!slices.Contains(changed.Problems, "source_changed_since_capture") {
-			t.Fatal("lost source proof")
-		}
-		m.db.SQL(t, `USE dbark8
-UPDATE dbo.check9 SET label=N'X' WHERE id=3`)
-		dest.Admin(t, `UPDATE DBARK_PROBE."check9" SET "label"='X' WHERE "id"=3;
-COMMIT;`)
-	})
 	t.Run("budget stops before approval", func(t *testing.T) {
 		writeFile(t, m.file("migration.yaml"), []byte(strings.Replace(m.yaml, "limits: {", "limits: {temp_disk_budget_bytes: 487, ", 1)))
 		defer writeFile(t, m.file("migration.yaml"), []byte(m.yaml))
@@ -229,5 +214,22 @@ COMMIT;`)
 		if m.verify(t, 6).Tables[index].TargetShape.Matches {
 			t.Fatal("missed changed shape")
 		}
+		dest.Admin(t, `ALTER TABLE DBARK_PROBE."check9" DROP COLUMN EXTRA;`)
+	})
+	t.Run("matching edits still violate source epoch", func(t *testing.T) {
+		m.db.SQL(t, `USE dbark8
+UPDATE dbo.check9 SET label=N'changed' WHERE id=3`)
+		dest.Admin(t, `UPDATE DBARK_PROBE."check9" SET "label"='changed' WHERE "id"=3;
+COMMIT;`)
+		changed := m.verify(t, 6).Tables[index]
+		if changed.Source.Digest != changed.Target.Digest || changed.CaptureMatched ||
+			!slices.Contains(changed.Problems, "source_changed_since_capture") {
+			t.Fatal("lost source proof")
+		}
+		m.db.SQL(t, `USE dbark8
+UPDATE dbo.check9 SET label=N'X' WHERE id=3`)
+		dest.Admin(t, `UPDATE DBARK_PROBE."check9" SET "label"='X' WHERE "id"=3;
+COMMIT;`)
+		m.cli(t, 3, "verify", "--run-dir", "run")
 	})
 }

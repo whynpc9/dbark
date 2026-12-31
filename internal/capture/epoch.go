@@ -69,7 +69,7 @@ func (r *Reader) CheckFreeze() error {
 		return r.invalidate(err)
 	}
 	if hash != r.Epoch.EvidenceHash {
-		return r.invalidate(ErrFreeze)
+		return r.invalidate(artifact.ErrInvalid)
 	}
 	if err := r.checkAudit(); err != nil {
 		return r.invalidate(err)
@@ -96,20 +96,43 @@ func identity(ctx context.Context, conn *sql.Conn, p plan.Plan) (string, error) 
 // Open repeats discovery and planning against live metadata. An edited plan
 // with a newly computed self hash cannot supply SQL or relax the policy.
 func Open(ctx context.Context, c config.Config, p plan.Plan, path string) (*Reader, error) {
+	return openLive(ctx, c, p, path, "", nil)
+}
+
+// OpenRun checks the existing run's approved evidence before contacting the
+// source. A rejected startup must survive a later restoration of the files.
+// Call only after checking the binding and authenticating the capture.
+func OpenRun(ctx context.Context, c config.Config, p plan.Plan, path, dir string, approved Epoch) (*Reader, error) {
+	return openLive(ctx, c, p, path, dir, &approved)
+}
+
+func openLive(ctx context.Context, c config.Config, p plan.Plan, path, dir string, approved *Epoch) (*Reader, error) {
 	if !p.Executable || p.Source.Kind != source.SQLServer || p.Target.Kind != "dm8" ||
 		c.Source.Kind != p.Source.Kind || c.Target.Kind != p.Target.Kind {
 		return nil, artifact.ErrInvalid
 	}
-	f, sum, err := evidenceAt(path, p, time.Now())
-	if err != nil {
-		return nil, err
+	r := &Reader{path: path, auditPath: c.Source.AuditFile, Plan: p, SpoolDir: c.Security.SpoolDir, Limits: c.Limits}
+	if approved != nil {
+		if sum, err := artifact.Hash(approved.Evidence); err != nil || sum != approved.EvidenceHash {
+			return nil, artifact.ErrInvalid
+		}
+		r.Epoch = *approved
+		if err := r.TrackSource(dir); err != nil {
+			return nil, err
+		}
+	} else {
+		f, sum, err := evidenceAt(path, p, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		audit, err := readAudit(c.Source.AuditFile, f)
+		if err != nil {
+			return nil, err
+		}
+		r.Epoch = Epoch{Evidence: f, EvidenceHash: sum, Audit: audit}
 	}
-	if !f.coversGenerators(p.Generators()) {
+	if !r.Epoch.Evidence.coversGenerators(p.Generators()) {
 		return nil, ErrGenerators
-	}
-	audit, err := readAudit(c.Source.AuditFile, f)
-	if err != nil {
-		return nil, err
 	}
 	report, err := profile.Read(c.Target.ProfileFile)
 	if err != nil || report.Profile.ID != p.Target.ProfileID {
@@ -137,9 +160,14 @@ func Open(ctx context.Context, c config.Config, p plan.Plan, path string) (*Read
 		}
 	}
 	db.SetMaxOpenConns(connections)
-	r := &Reader{db: db, path: path, auditPath: c.Source.AuditFile, SpoolDir: c.Security.SpoolDir, Plan: p, Limits: c.Limits, Profile: report,
-		Epoch: Epoch{Evidence: f, EvidenceHash: sum, DriverSHA256: driver.SHA256, Audit: audit}}
-	if err := r.initialize(ctx, c); err != nil {
+	r.db, r.Profile, r.Epoch.DriverSHA256 = db, report, driver.SHA256
+	err = r.initialize(ctx, c)
+	if err == nil && approved != nil {
+		if err = r.CheckEpoch(*approved); err != nil {
+			err = r.invalidate(err)
+		}
+	}
+	if err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -151,11 +179,15 @@ func (r *Reader) initialize(ctx context.Context, c config.Config) error {
 	if err != nil {
 		return err
 	}
-	r.Epoch.SourceIdentity, err = r.identify(ctx, conn)
+	id, err := r.identify(ctx, conn)
 	conn.Close()
 	if err != nil {
-		return err
+		return r.sourceError(ctx, err)
 	}
+	if r.Epoch.SourceIdentity != "" && r.Epoch.SourceIdentity != id {
+		return r.invalidate(artifact.ErrInvalid)
+	}
+	r.Epoch.SourceIdentity = id
 	var inv catalog.Inventory
 	if r.Plan.FormatVersion < plan.ScopeVersion {
 		inv, err = catalog.InspectLegacySQLServer(ctx, r.db, c.Source.Schemas)

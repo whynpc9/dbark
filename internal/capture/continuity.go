@@ -34,7 +34,11 @@ func (r *Reader) TrackSource(dir string) error {
 	if _, err := root.Lstat(brokenEpoch); !errors.Is(err, os.ErrNotExist) {
 		return failure.ErrContinuity
 	}
-	r.continuity = &continuity{dir: dir}
+	if r.continuity == nil {
+		r.continuity = &continuity{dir: dir}
+	} else if r.continuity.dir != dir {
+		return artifact.ErrInvalid
+	}
 	return r.CheckFreeze()
 }
 
@@ -43,15 +47,29 @@ func (r *Reader) invalidate(err error) error {
 	if c == nil || !c.lost.CompareAndSwap(false, true) {
 		return err
 	}
-	root, openErr := artifact.PrivateRoot(c.dir, false)
-	if openErr != nil {
-		return errors.Join(err, artifact.ErrInvalid)
-	}
-	defer root.Close()
-	if artifact.WriteNewAt(root, brokenEpoch, []byte("source continuity lost\n")) != nil || artifact.SyncDirectory(root) != nil {
-		return errors.Join(err, artifact.ErrInvalid)
+	if markErr := r.recordBreak(); markErr != nil {
+		return errors.Join(err, markErr)
 	}
 	return err
+}
+
+// A completed comparison can prove drift even when the audit still looks
+// valid. Keep that evidence across attempts while letting the read-only
+// verification finish its mismatch report. Writers also stop via invalidate.
+func (r *Reader) recordBreak() error {
+	if r.continuity == nil || r.offline() {
+		return nil
+	}
+	root, err := artifact.PrivateRoot(r.continuity.dir, false)
+	if err != nil {
+		return artifact.ErrInvalid
+	}
+	defer root.Close()
+	err = artifact.WriteNewAt(root, brokenEpoch, []byte("source continuity lost\n"))
+	if err != nil && !errors.Is(err, os.ErrExist) || artifact.SyncDirectory(root) != nil {
+		return artifact.ErrInvalid
+	}
+	return nil
 }
 
 // Only errors from the source driver reach this boundary. In particular a

@@ -468,6 +468,9 @@ func (c recoveryCase) rejectDrift(t *testing.T, before load.Run) {
 		c.db8.AssertSQL(t, c.sql(`(SELECT COUNT(*) FROM SCHEMA10."order""line]s")=2
 			AND NOT EXISTS (SELECT 1 FROM SCHEMA10.CHUNK_RECEIPTS WHERE CHUNK_ID='`+c.chunk+`')`))
 	}
+	// Evidence revocation, epoch changes and source database mismatches
+	// permanently block their run. Test each with a separate paused run
+	// in TestEvidenceSQLServerDM8/startup.
 	for _, tc := range []struct {
 		name, path, old, new string
 		code                 int
@@ -477,8 +480,6 @@ func (c recoveryCase) rejectDrift(t *testing.T, before load.Run) {
 		{"plan_approval", "plan/plan.json", before.PlanHash, strings.Repeat("0", 64), 7},
 		{"capture_approval", "capture.json", before.CaptureHash, strings.Repeat("0", 64), 7},
 		{"external_ddl", "plan/ddl.sql", "CREATE TABLE", "CREATE  TABLE", 7},
-		{"epoch", "freeze.json", "freeze 8", "another freeze", 7},
-		{"withdrawn_freeze", "freeze.json", `"writes_stopped":true`, `"writes_stopped":false`, 3},
 		{"target_namespace", "migration.yaml", c.user, "DBARK_PROBE", 7},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -492,12 +493,6 @@ func (c recoveryCase) rejectDrift(t *testing.T, before load.Run) {
 			block(t, tc.code)
 		})
 	}
-	t.Run("source_database", func(t *testing.T) {
-		bad := *c.migration
-		bad.env = []string{strings.Replace(c.env[0], "database=dbark8", "database=master", 1), c.env[1]}
-		bad.cli(t, 7, "resume", "--run-dir", "run")
-		c.visible(t, false)
-	})
 	t.Run("binding_missing", func(t *testing.T) {
 		path := c.file("run/recovery.json")
 		old := readFile(t, path)

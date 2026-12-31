@@ -103,7 +103,7 @@ func (r *Reader) CheckGenerators(ctx context.Context) error {
 		return err
 	}
 	if !reflect.DeepEqual(got, r.Epoch.Positions) {
-		return artifact.ErrInvalid
+		return r.invalidate(artifact.ErrInvalid)
 	}
 	return nil
 }

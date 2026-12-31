@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -91,6 +92,16 @@ func (c recoveryCase) verifyProgress(t *testing.T, audited bool) {
 	}
 }
 
+func (c *recoveryCase) captureAudited(t *testing.T) string {
+	t.Helper()
+	audit := c.attest(t, "frozen_writes")
+	c.sealed = c.capture(t, "audited.json", 0)
+	if err := os.Rename(c.file("audited.json"), c.file("capture.json")); err != nil {
+		t.Fatal(err)
+	}
+	return audit
+}
+
 func TestEvidenceSQLServerDM8(t *testing.T) {
 	if os.Getenv("DBARK_INTEGRATION") != "1" || os.Getenv("DBARK_DM8_INTEGRATION") != "1" {
 		t.Skip("run make integration-evidence")
@@ -105,11 +116,7 @@ func TestEvidenceSQLServerDM8(t *testing.T) {
 			c := isolated(t, db, source, fmt.Sprintf("DBARK_E%02d", i+1))
 			var audit string
 			if scenario == "reconnect" || scenario == "exhaust" || scenario == "R-T18" || scenario == "R-T19" || scenario == "identity" {
-				audit = c.attest(t, "frozen_writes")
-				c.sealed = c.capture(t, "audited.json", 0)
-				if err := os.Rename(c.file("audited.json"), c.file("capture.json")); err != nil {
-					t.Fatal(err)
-				}
+				audit = c.captureAudited(t)
 			}
 			if scenario == "exhaust" {
 				writeFile(t, c.file("migration.yaml"), []byte(strings.Replace(c.yaml, "limits: {", "limits: {retry_max_attempts: 1, ", 1)))
@@ -177,7 +184,8 @@ func TestEvidenceSQLServerDM8(t *testing.T) {
 				c.db.SQL(t, `ALTER DATABASE dbark8 SET NEW_BROKER WITH ROLLBACK IMMEDIATE`)
 				c.finishChunk(t, p, 7, true)
 				c.visible(t, false)
-				c.cli(t, 7, "resume", "--run-dir", "run")
+				// The recorded loss blocks resume before reopening the source.
+				c.cli(t, 3, "resume", "--run-dir", "run")
 				c.visible(t, false)
 			case "R-T18", "R-T19":
 				if scenario == "R-T18" {
@@ -203,6 +211,63 @@ func TestEvidenceSQLServerDM8(t *testing.T) {
 			}
 		})
 	}
+	t.Run("startup", func(t *testing.T) {
+		for i, why := range []string{"audit", "epoch", "withdrawn_freeze", "source_database", "verify"} {
+			t.Run(why, func(t *testing.T) {
+				c := isolated(t, db, source, fmt.Sprintf("DBARK_START%02d", i+1))
+				var audit string
+				if why == "audit" || why == "verify" {
+					audit = c.captureAudited(t)
+				}
+				cmd := "resume"
+				if why == "verify" {
+					cmd = "verify"
+					c.cli(t, 0, c.applyArgs("run")...)
+					c.approveResume(t)
+				} else {
+					proxy, err := faultproxy.Start(t.Context(), c.addr)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer proxy.Close()
+					ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+					defer cancel()
+					p := c.pauseChunk(t, ctx, instrumented, "after_claim", proxy)
+					c.interrupt(t, p, false)
+					c.finishChunk(t, p, 130, true)
+					c.visible(t, true)
+				}
+				cache := readFile(t, c.file("run/run.json"))
+				before := c.status(t).Target
+				bad := *c.migration
+				code := 3
+				switch why {
+				case "audit", "verify":
+					writeFile(t, c.file("audit.json"), []byte(strings.Replace(audit, "unchanged", "revoked", 1)))
+				case "epoch":
+					code = 7
+					writeFile(t, c.file("freeze.json"), []byte(strings.Replace(c.proof, "freeze 8", "another freeze", 1)))
+				case "withdrawn_freeze":
+					writeFile(t, c.file("freeze.json"), []byte(strings.Replace(c.proof, `"writes_stopped":true`, `"writes_stopped":false`, 1)))
+				case "source_database":
+					code = 7
+					bad.env = []string{strings.Replace(c.env[0], "database=dbark8", "database=master", 1), c.env[1]}
+				}
+				bad.cli(t, code, cmd, "--run-dir", "run")
+				writeFile(t, c.file("freeze.json"), []byte(c.proof))
+				if audit != "" {
+					writeFile(t, c.file("audit.json"), []byte(audit))
+				}
+				c.cli(t, 3, cmd, "--run-dir", "run")
+				if cache != readFile(t, c.file("run/run.json")) || !reflect.DeepEqual(before, c.status(t).Target) {
+					t.Fatal("startup rejection advanced the local cache or target")
+				}
+				if why != "verify" {
+					c.visible(t, true)
+				}
+			})
+		}
+	})
 	t.Run("immutable_source", func(t *testing.T) {
 		c := isolated(t, db, source, "DBARK_FIXED")
 		c.dir = t.TempDir()

@@ -93,13 +93,9 @@ func (paths runFiles) inputs(ctx context.Context, log io.Writer, c config.Config
 		return nil, capture.Manifest{}, Unsafe
 	}
 	fmt.Fprintln(log, "checking source epoch, approved schema and target ownership")
-	src, err := capture.Open(ctx, c, p, paths.proof)
+	src, err := capture.OpenRun(ctx, c, p, paths.proof, paths.dir, m.Epoch)
 	if err != nil {
 		return nil, capture.Manifest{}, transferError(log, err, Blocked)
-	}
-	if err := src.CheckEpoch(m.Epoch); err != nil {
-		src.Close()
-		return nil, capture.Manifest{}, transferError(log, err, Unsafe)
 	}
 	if err := src.AttachSpools(ctx, c, m); err != nil {
 		src.Close()

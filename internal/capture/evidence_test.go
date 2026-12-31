@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/failure"
 )
 
@@ -54,6 +55,56 @@ func TestAuditorMustCoverWholeEpoch(t *testing.T) {
 	if _, err := checkEvidence(f, p, at); err == nil {
 		t.Fatal("unbounded lifecycle accepted")
 	}
+}
+
+func TestOpenRunRecordsRevocationBeforeOpeningDatabases(t *testing.T) {
+	p, m := sample(t, nil, 1)
+	dir := filepath.Join(t.TempDir(), "run")
+	root, err := artifact.NewPrivateRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root.Close()
+	var c config.Config
+	c.Source.Kind, c.Target.Kind = "sqlserver", "dm8"
+	c.Source.AuditFile = filepath.Join(dir, "audit.json")
+	c.Target.ProfileFile = filepath.Join(dir, "missing-profile.json")
+	p.Target.ProfileID = "approved-profile"
+	f := m.Epoch.Evidence
+	p.Source.Kind, p.Target.Kind, p.Policy.Consistency = c.Source.Kind, c.Target.Kind, f.Level
+	p.Source.ServerFingerprint, p.Source.Database = f.ServerFingerprint, f.Database
+	now := time.Now().UTC()
+	until := now.Add(time.Hour)
+	f.FormatVersion, f.AuditID, f.FrozenAt, f.ValidUntil = 2, "grant", now.Add(-time.Hour), &until
+	m.Epoch.Evidence = f
+	m.Epoch.EvidenceHash, _ = artifact.Hash(f)
+	a := Audit{FormatVersion: 1, ID: f.AuditID, Epoch: f.Description, DatabaseGUID: "11111111-2222-3333-4444-555555555555", Since: f.FrozenAt, ValidUntil: until, State: "unchanged"}
+	m.Epoch.Audit = &a
+	proof := filepath.Join(dir, "freeze.json")
+	write := func(path string, v any) {
+		t.Helper()
+		data, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(proof, f)
+	check := func(current Audit, want error) {
+		t.Helper()
+		write(c.Source.AuditFile, current)
+		if _, err := OpenRun(t.Context(), c, p, proof, dir, m.Epoch); !errors.Is(err, want) {
+			t.Fatalf("open run got %v, want %v", err, want)
+		}
+	}
+	// A local profile error must not poison an intact source.
+	check(a, artifact.ErrInvalid)
+	revoked := a
+	revoked.State = "revoked"
+	check(revoked, ErrFreeze)
+	check(a, failure.ErrContinuity)
 }
 
 func TestContinuityLatch(t *testing.T) {

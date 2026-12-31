@@ -400,6 +400,12 @@ func TestKeylessSQLServerDM8Projection(t *testing.T) {
 	if os.Getenv("DBARK_INTEGRATION") != "1" || os.Getenv("DBARK_DM8_INTEGRATION") != "1" {
 		t.Skip("run make integration-keyless")
 	}
+	t.Run("unchanged", func(t *testing.T) { checkHeapProjection(t, false) })
+	t.Run("source_drift", func(t *testing.T) { checkHeapProjection(t, true) })
+}
+
+func checkHeapProjection(t *testing.T, drift bool) {
+	t.Helper()
 	db := testkit.StartDM8(t)
 	dsn, ca := db.Gateway(t)
 	m := prepare(t, testkit.BuildTagged(t, "dbark", "dm8"), dsn, ca)
@@ -441,12 +447,17 @@ INSERT heaps.times17 VALUES ('00:00:00.0000001'),('00:00:00.0000002'),(NULL)`)
 	if err := os.Rename(m.file("approved"), m.file("plan")); err != nil {
 		t.Fatal(err)
 	}
-	// These distinct originals project to the same DM8 value. Changing the
-	// discarded digit preserves the affected count and projected digest.
-	m.db.SQL(t, `UPDATE dbark8.heaps.times17 SET tm='00:00:00.0000003' WHERE tm='00:00:00.0000001'`)
-	m.cli(t, 7, "resume", "--run-dir", "run")
-	db.AssertSQL(t, `NOT EXISTS(SELECT 1 FROM DBA_OBJECTS WHERE OWNER='DBARK_PROBE' AND OBJECT_NAME='times17')`)
-	m.db.SQL(t, `UPDATE dbark8.heaps.times17 SET tm='00:00:00.0000001' WHERE tm='00:00:00.0000003'`)
+	if drift {
+		// These distinct originals project to the same DM8 value. Changing the
+		// discarded digit preserves the affected count and projected digest.
+		m.db.SQL(t, `UPDATE dbark8.heaps.times17 SET tm='00:00:00.0000003' WHERE tm='00:00:00.0000001'`)
+		m.cli(t, 7, "resume", "--run-dir", "run")
+		db.AssertSQL(t, `NOT EXISTS(SELECT 1 FROM DBA_OBJECTS WHERE OWNER='DBARK_PROBE' AND OBJECT_NAME='times17')`)
+		m.db.SQL(t, `UPDATE dbark8.heaps.times17 SET tm='00:00:00.0000001' WHERE tm='00:00:00.0000003'`)
+		m.cli(t, 3, "resume", "--run-dir", "run")
+		db.AssertSQL(t, `NOT EXISTS(SELECT 1 FROM DBA_OBJECTS WHERE OWNER='DBARK_PROBE' AND OBJECT_NAME='times17')`)
+		return
+	}
 	m.cli(t, 0, "resume", "--run-dir", "run")
 	if r := m.verify(t, 0); len(r.LossReport) != 1 || r.LossReport[0].Affected != 2 || r.Tables[0].Target.ExactCount != 3 {
 		t.Fatal("incorrect projected multiplicity or loss evidence")

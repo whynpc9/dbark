@@ -52,7 +52,7 @@
 - `continuous_since` 须不晚于 `frozen_at`。任一有效期到达即失效。审计方发现写入、证据中断、只读状态变化或副本被替换，应立即原子撤销记录，例如将 `state` 置为 `revoked`。写权限、时钟准确性和监视器失效时及时撤销由运维负责。程序信任已配置的本地文件，无法自行确认监视器仍在运行，也无法检测两次检查之间发生又被隐去的变更。
 - 查询 [sys.database_recovery_status](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-database-recovery-status-transact-sql?view=sql-server-ver17) 的 `database_guid`，并核对服务器、库名、版本和 Service Broker GUID。读取 [sys.databases](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-databases-transact-sql?view=sql-server-ver17) 检查固定副本在线、只读、非 standby、无可用性副本和数据库快照标识。部署前确认账号能读取这些元数据。单独的 GUID、只读路由和连接选项均不足以证明数据版本固定。
 - 运行中检查证据文件及已绑定的字段值。替换审计授权或延长有效期需要新审批。每次取用源会话重新设置并核对 READ COMMITTED、无活动事务、隐式事务关闭及 ANSI、标识符、XACT_ABORT 选项，见 [SQL Server 会话选项](https://learn.microsoft.com/en-us/sql/t-sql/functions/options-transact-sql?view=sql-server-ver17)。无键导出和直传保留单一游标，单 worker 时为身份检查预留第二个会话。DM8 每次使用新物理会话，核对主库、命名空间、时区、模式和其他已验证设置。
-- 在线模式需保持证据直至全量校验结束。检测到证据失效、装载时原值与封存摘要冲突、源身份不符或无独立审计的源端断线时，保留现场和 `source-interrupted` 记录，停止接续。不要删除记录或拼接两个版本。核对旧目标事务后，从新的一致源重新迁移到独立空目标，或改用已完成且已校验的[完整包](../package/README.md)。离线导入只依赖封存时刻的证据，无法涵盖此后的业务写入。
+- 在线模式需保持证据直至全量校验结束。检测到证据失效、装载、发布或校验时源值与封存摘要冲突、源身份不符或无独立审计的源端断线时，保留现场和 `source-interrupted` 记录，停止接续。不要删除记录或拼接两个版本。核对旧目标事务后，从新的一致源重新迁移到独立空目标，或改用已完成且已校验的[完整包](../package/README.md)。离线导入只依赖封存时刻的证据，无法涵盖此后的业务写入。
 
 ## 重试和中断
 
@@ -78,5 +78,7 @@
 - [源库测试](../../cmd/dbark/evidence_test.go)拒绝缺少、撤销和 GUID 错误的记录，拒绝可写库冒充固定源。恢复副本设为只读后封存成功，改回可写后新封存失败，已封存完整包仍能重发相同审批。无键表首个文件落盘后撤销审计，第二个数据文件和完整包清单都没有发布。
 - [进程测试](../../cmd/dbark/evidence_dm8_test.go)在第二块已认领时由测试管理员断开真实 SQL Server 会话。有独立审计时整块重试一次，DM8 最终五行、四条块回执。限制一次尝试时返回 4，恢复后正确。无审计时阻断并给出处置，重启仍无法续写。
 - R-T18 撤销冻结，或在一次性测试库中使用 [NEW_BROKER](https://learn.microsoft.com/en-us/sql/t-sql/statements/alter-database-transact-sql-set-options?view=sql-server-ver17) 改变身份，DM8 仅保留第一块的两行。R-T19 只修改第一块中已提交行的非键值，行数和最大主键保持原值，审计撤销后第二块未提交。无审计的校验报告包含保证范围提示。
+- 启动 `resume` 时首次发现审计撤销、冻结撤销、冻结版本改变或源库不符，以及启动 `verify` 时首次发现审计撤销，均写入 `source-interrupted`。恢复原证据或连接后重试仍退出 3，运行缓存与目标进度保持原值。
+- [无键表发布](../keyless/README.md)与[全量校验](../verification/README.md)会记住已经查实的源值变化，即使两端同时修改或转换后的值仍相同。校验会保留当次差异报告并退出 6，改回原值后重试退出 3。仅目标端有差异时，修复目标后仍可重新校验。
 - 第一次中断时放行活动块，四行提交且第三块没有开始。第二次中断在提交前强退，保留两行，无虚构结果。两种运行均能恢复并全量校验。丢失提交响应后在唯一认领等待时中断，退出 130 且保留 UNKNOWN。
 - 设置 `DBARK_V8_ROOT` 为升级前含 `bin/dbark` 和配套 DM8 证据的构建目录，可复测旧版停写记录的状态、恢复和校验。仅此处列出的数据库组合做了实测，其他 SQLSTATE 的单元测试不构成迁移线路验收。
