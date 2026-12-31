@@ -1,0 +1,198 @@
+// Package config reads migration policy without putting credentials into it.
+package config
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+)
+
+type Config struct {
+	FormatVersion int          `yaml:"format_version"`
+	Source        Source       `yaml:"source"`
+	Target        Target       `yaml:"target"`
+	Policy        Policy       `yaml:"policy"`
+	Verification  Verification `yaml:"verification"`
+	Limits        Limits       `yaml:"limits"`
+	Security      Security     `yaml:"security"`
+}
+
+type Source struct {
+	Kind       string `yaml:"kind"`
+	Credential `yaml:",inline"`
+	Schemas    []string `yaml:"schemas"`
+}
+
+type Target struct {
+	Kind        string `yaml:"kind"`
+	Credential  `yaml:",inline"`
+	Namespace   string `yaml:"namespace"`
+	ProfileFile string `yaml:"profile_file"`
+}
+
+type Policy struct {
+	Consistency     string `yaml:"consistency" json:"consistency"`
+	ExistingObjects string `yaml:"existing_objects" json:"existing_objects"`
+	Unsupported     string `yaml:"unsupported" json:"unsupported"`
+	AllowLossy      bool   `yaml:"allow_lossy" json:"allow_lossy"`
+	Views           string `yaml:"views" json:"views"`
+	NoStableKey     string `yaml:"no_stable_key" json:"no_stable_key"`
+	FailFast        bool   `yaml:"fail_fast" json:"fail_fast"`
+	AutoTakeover    bool   `yaml:"auto_takeover" json:"auto_takeover"`
+}
+
+type Verification struct {
+	Level       string `yaml:"level" json:"level"`
+	ContentMode string `yaml:"content_mode" json:"content_mode"`
+	SourceProof string `yaml:"source_proof" json:"source_proof"`
+	BucketBits  int    `yaml:"bucket_bits" json:"bucket_bits"`
+}
+
+type Limits struct {
+	Workers             int   `yaml:"workers"`
+	BatchRows           int   `yaml:"batch_rows"`
+	BatchBytes          int64 `yaml:"batch_bytes"`
+	ChunkTargetRows     int   `yaml:"chunk_target_rows"`
+	MemoryBudgetBytes   int64 `yaml:"memory_budget_bytes"`
+	TempDiskBudgetBytes int64 `yaml:"temp_disk_budget_bytes"`
+	MaxValueBytes       int64 `yaml:"max_value_bytes"`
+	RetryMaxAttempts    int   `yaml:"retry_max_attempts"`
+	RetryBudgetSeconds  int   `yaml:"retry_budget_seconds"`
+}
+
+type Security struct {
+	TLSVerify                    bool   `yaml:"tls_verify"`
+	LogRowValues                 bool   `yaml:"log_row_values"`
+	StateDir                     string `yaml:"state_dir"`
+	SpoolDir                     string `yaml:"spool_dir"`
+	SensitiveArtifactsEncryption string `yaml:"sensitive_artifacts_encryption"`
+	EncryptionKeyEnv             string `yaml:"encryption_key_env"`
+}
+
+func defaults() Config {
+	return Config{
+		Policy: Policy{
+			Consistency: "frozen_writes", ExistingObjects: "fail", Unsupported: "fail",
+			Views: "view_subset_v1", NoStableKey: "table_spool", FailFast: true,
+		},
+		Verification: Verification{
+			Level: "full", ContentMode: "sorted_row_digest_multiset", SourceProof: "independent_scan", BucketBits: 8,
+		},
+		Limits: Limits{
+			Workers: 2, BatchRows: 500, BatchBytes: 4 << 20, ChunkTargetRows: 20000,
+			MemoryBudgetBytes: 512 << 20, TempDiskBudgetBytes: 50 << 30, MaxValueBytes: 8 << 20,
+			RetryMaxAttempts: 5, RetryBudgetSeconds: 120,
+		},
+		Security: Security{
+			TLSVerify: true, StateDir: "./private_state", SpoolDir: "./private_spool",
+			SensitiveArtifactsEncryption: "required", EncryptionKeyEnv: "MIGRATE_ARTIFACT_KEY",
+		},
+	}
+}
+
+// Load accepts exactly one bounded YAML document. Parser errors can contain
+// credential literals, so no raw decoder or filesystem error crosses this API.
+func Load(path string) (Config, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return Config{}, errors.New("cannot open configuration")
+	}
+	defer f.Close()
+	const maxSize = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(f, maxSize+1))
+	if err != nil || len(data) > maxSize {
+		return Config{}, errors.New("cannot read configuration within 1 MiB")
+	}
+	var doc yaml.Node
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	if dec.Decode(&doc) != nil || dec.Decode(new(yaml.Node)) != io.EOF || !validNodes(&doc) {
+		return Config{}, errors.New("expected one YAML document without null, float, alias or merge values")
+	}
+	c := defaults()
+	dec = yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if dec.Decode(&c) != nil {
+		return Config{}, errors.New("invalid, unknown or duplicate configuration field")
+	}
+	if err := c.validate(filepath.Dir(path)); err != nil {
+		return Config{}, err
+	}
+	return c, nil
+}
+
+// YAML otherwise silently truncates fractional values assigned to Go integers
+// and treats explicit null as an omitted field even for safety settings.
+func validNodes(n *yaml.Node) bool {
+	switch n.ShortTag() {
+	case "!!null", "!!float", "!!merge":
+		return false
+	}
+	if n.Kind == yaml.AliasNode {
+		return false
+	}
+	for _, child := range n.Content {
+		if !validNodes(child) {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *Config) validate(dir string) error {
+	if c.FormatVersion != 1 {
+		return errors.New("expected format_version 1")
+	}
+	if c.Source.Kind != "sqlserver" && c.Source.Kind != "postgresql" {
+		return errors.New("invalid source.kind")
+	}
+	for _, name := range c.Source.Schemas {
+		if strings.TrimSpace(name) == "" {
+			return errors.New("empty source schema")
+		}
+	}
+	switch c.Target.Kind {
+	case "dm8", "kingbasees", "oceanbase_mysql":
+	default:
+		return errors.New("invalid target.kind")
+	}
+	if strings.TrimSpace(c.Target.Namespace) == "" {
+		return errors.New("missing target.namespace")
+	}
+	if err := c.Source.Credential.validate(dir); err != nil {
+		return err
+	}
+	if err := c.Target.Credential.validate(dir); err != nil {
+		return err
+	}
+	p := c.Policy
+	if p.AllowLossy {
+		return errors.New("policy.allow_lossy must be false: lossy changes require individual approvals")
+	}
+	if (p.Consistency != "frozen_writes" && p.Consistency != "immutable_source") ||
+		p.ExistingObjects != "fail" || p.Unsupported != "fail" || p.AutoTakeover ||
+		p.Views != "view_subset_v1" || (p.NoStableKey != "table_spool" && p.NoStableKey != "table_generation") {
+		return errors.New("unsupported migration policy")
+	}
+	v := c.Verification
+	if v.Level != "full" || v.ContentMode != "sorted_row_digest_multiset" ||
+		v.SourceProof != "independent_scan" || v.BucketBits < 1 || v.BucketBits > 16 {
+		return errors.New("unsupported verification settings")
+	}
+	l := c.Limits
+	if l.Workers < 1 || l.BatchRows < 1 || l.BatchBytes < 1 || l.ChunkTargetRows < 1 ||
+		l.MemoryBudgetBytes < 1 || l.TempDiskBudgetBytes < 1 || l.MaxValueBytes < 1 ||
+		l.RetryMaxAttempts < 1 || l.RetryBudgetSeconds < 1 {
+		return errors.New("limits must be positive")
+	}
+	s := c.Security
+	if !s.TLSVerify || s.LogRowValues || s.SensitiveArtifactsEncryption != "required" ||
+		!envName.MatchString(s.EncryptionKeyEnv) || strings.TrimSpace(s.StateDir) == "" || strings.TrimSpace(s.SpoolDir) == "" {
+		return errors.New("invalid or unsafe security settings")
+	}
+	return nil
+}

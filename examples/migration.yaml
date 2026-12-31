@@ -1,0 +1,41 @@
+format_version: 1
+source:
+  kind: sqlserver
+  dsn_env: MIGRATE_SOURCE_DSN
+  schemas: [dbo]
+target:
+  kind: dm8
+  dsn_env: MIGRATE_TARGET_DSN
+  namespace: MIGRATION_TARGET
+  profile_file: ./profiles/dm8-verified.json
+policy:
+  consistency: frozen_writes
+  existing_objects: fail
+  unsupported: fail
+  allow_lossy: false
+  views: view_subset_v1
+  no_stable_key: table_spool
+  fail_fast: true
+  auto_takeover: false
+verification:
+  level: full
+  content_mode: sorted_row_digest_multiset
+  source_proof: independent_scan
+  bucket_bits: 8
+limits:
+  workers: 2
+  batch_rows: 500
+  batch_bytes: 4194304
+  chunk_target_rows: 20000
+  memory_budget_bytes: 536870912
+  temp_disk_budget_bytes: 53687091200
+  max_value_bytes: 8388608
+  retry_max_attempts: 5
+  retry_budget_seconds: 120
+security:
+  tls_verify: true
+  log_row_values: false
+  state_dir: ./private_state
+  spool_dir: ./private_spool
+  sensitive_artifacts_encryption: required
+  encryption_key_env: MIGRATE_ARTIFACT_KEY

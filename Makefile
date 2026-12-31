@@ -1,0 +1,19 @@
+export CGO_ENABLED := 0
+
+.PHONY: build test integration cross
+build:
+	go build -trimpath -mod=readonly -o bin/ ./cmd/...
+
+test:
+	go test -mod=readonly ./...
+
+integration:
+	DBARK_INTEGRATION=1 go test -mod=readonly -count=1 -timeout=15m -v ./...
+
+cross:
+	@set -e; for os in linux windows darwin; do \
+		for arch in amd64 arm64; do \
+			echo "Building $$os/$$arch"; \
+			GOOS=$$os GOARCH=$$arch go build -trimpath -mod=readonly -o bin/$$os-$$arch/ ./cmd/...; \
+		done; \
+	done

@@ -1,0 +1,52 @@
+// Package testkit exercises the deployed process boundary, independent of the
+// packages which implement CLI commands or database drivers.
+package testkit
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+)
+
+type Binary string
+
+func Build(t testing.TB, name string) Binary {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if runtime.GOOS == "windows" {
+		path += ".exe"
+	}
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-mod=readonly", "-o", path, "github.com/whynpc9/dbark/cmd/"+name)
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build %s: %v\n%s", name, err, out)
+	}
+	return Binary(path)
+}
+
+type Output struct {
+	Code   int
+	Stdout string
+	Stderr string
+}
+
+func (b Binary) Run(t testing.TB, args ...string) Output {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, string(b), args...)
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if ctx.Err() != nil || (err != nil && !errors.As(err, &exit)) {
+		t.Fatalf("run %s: %v", filepath.Base(string(b)), err)
+	}
+	return Output{cmd.ProcessState.ExitCode(), stdout.String(), stderr.String()}
+}
