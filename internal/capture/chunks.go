@@ -87,7 +87,7 @@ func (b *partition) visit(key int64, row decoded) error {
 func (r *Reader) Capture(ctx context.Context) (Manifest, error) {
 	m := Manifest{FormatVersion: FormatVersion, Encoding: EncodingFor(r.Plan.Rules), PlanHash: r.Plan.PlanHash, Epoch: r.Epoch}
 	budget := maxFile / 256
-	for _, o := range r.Plan.Objects {
+	for _, o := range r.Plan.Tables() {
 		b := partition{table: Table{ID: o.StableID}, target: int64(r.Plan.Chunking.TargetRows), digest: newDigest(o.StableID), budget: &budget}
 		b.table.Preflight = domains(o)
 		if err := r.scan(ctx, o, Chunk{}, b.table.Preflight, b.visit); err != nil {

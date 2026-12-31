@@ -39,6 +39,7 @@ GO
 USE dbark_test
 CREATE USER reader7 FOR LOGIN reader7
 GRANT VIEW DEFINITION TO reader7
+GRANT SELECT ON sys.sql_expression_dependencies TO reader7
 GRANT SELECT ON SCHEMA::dbo TO reader7
 CREATE TABLE dbo.[order"line]]s] (
     [select] nvarchar(20) NULL, [a]]b] bigint NOT NULL PRIMARY KEY,
@@ -68,7 +69,7 @@ N'<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="NEVER
 		t.Helper()
 		y := `format_version: 1
 source: {kind: sqlserver, dsn_env: SRC7, schemas: [` + schema + `], ca_file: ca.pem}
-target: {kind: dm8, dsn_env: DEST7, namespace: DBARK_PROBE, profile_file: '` + profile + `'}
+target: {kind: dm8, dsn_env: DEST7, namespace: DBARK_PROBE, schema_mappings: [{source: dbo}], profile_file: '` + profile + `'}
 `
 		writeFile(t, path, []byte(y+approvals))
 	}
@@ -194,7 +195,7 @@ target: {kind: dm8, dsn_env: DEST7, namespace: DBARK_PROBE, profile_file: '` + p
 		t.Fatal("non-deterministic approval")
 	}
 	for _, replacement := range [][2]string{
-		{`"format_version":1`, `"format_version":1,"format_version":1`},
+		{`"format_version":2`, `"format_version":2,"format_version":2`},
 		{`"precision":38`, `"precision":38,"override":true`},
 		{`"scale":8`, `"scale":8.0`},
 		{`"type":"int"`, `"type":"bigint"`},

@@ -35,7 +35,7 @@ func (s *chunkStore) verify(ctx context.Context, q rowQuerier) error {
         AND J.TARGET_IDENTITY=? AND J.EPOCH_HASH=? AND J.JOB_STATE='LOADING'
         AND G.TABLE_ID=? AND G.GENERATION_NO=? AND G.PHYSICAL_ID=? AND G.SHAPE_HASH=? AND G.LOAD_STATE='LOADING'
         AND O.OBJECT_NAME=? AND O.OBJECT_TYPE='TABLE'`, id.NamespaceKey, id.RunID, id.PlanHash, id.CaptureHash,
-		id.TargetIdentity, id.EpochHash, g.TableID, g.Number, g.PhysicalID, s.work.Entry.Fingerprint, s.work.Entry.Name).Scan(&matched)
+		id.TargetIdentity, id.EpochHash, g.TableID, g.Number, g.PhysicalID, s.work.Entry.Fingerprint, s.work.Entry.PhysicalName()).Scan(&matched)
 	if err != nil {
 		return err
 	}
@@ -118,7 +118,7 @@ func (t *chunkTx) Claim(ctx context.Context, key target.Key) error {
 
 func insertSQL(o plan.Entry) string {
 	var fields, params []string
-	for _, c := range o.Columns {
+	for _, c := range o.Physical().Columns {
 		fields = append(fields, quoteColumn(c.Name))
 		bind := "?"
 		switch c.Type {

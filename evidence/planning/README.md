@@ -2,14 +2,14 @@
 
 对应 #7 和 PRD T101、T102、T103 的普通表子集。2026-12-31 在 Linux amd64、Go 1.27.4、CGO 关闭的环境验证。两端版本、构建和驱动归档见[源端实测](../source/README.md)和 [DM8 实测](../dm8/README.md)。
 
-下文记录 #7 的 v1 基线。新建计划使用 v2，列映射、实测容量、结构收窄和行为审批见[核心类型规则](../types/README.md)。源端 inventory 仍为 v1。
+下文记录 #7 的 v1 基线。新建计划使用 v2 清单和 v4 计划，先阅读[名称与范围审批](../scope/README.md)。列映射、实测容量、结构收窄和行为审批见[核心类型规则](../types/README.md)。
 
 ## 范围和判定
 
 - `inspect` 用 SQL Server 2022 目录，连接固定在同一会话。读取 `sys.objects`、`sys.tables`、`sys.columns`、`sys.types`、`sys.xml_schema_collections`、主键索引、策略与权限，排除系统对象。主键记入表结构，独立列出其他用户对象和辅助索引。只读元数据，不查询业务行、键边界、表达式正文或默认字面量。检查期间应避免并发 DDL，冻结后仍须核对源身份和结构。
 - 权限检查需要数据库级 `VIEW DEFINITION` 和范围内表、视图及列的 `SELECT`。只有 schema 权限无法确认范围外策略的可见性。登录令牌上的显式定义拒绝可能使对象彻底不可见，保守地记为全库缺口。缺少权限、不可见 schema、行级安全策略和加密定义都会使 `inventory_complete=false`。这仅反映已做的目录检查，仍需 DBA 核对预期对象清单。
 - 自动生成普通表的目标 DDL。只接受一个非空整数主键，列为 `tinyint/smallint/int/bigint`、`char/varchar/nchar/nvarchar` 的有限长度声明以及 `decimal/numeric(p,s)`，其中 `1 ≤ p ≤ 38`，`0 ≤ s ≤ p`。无符号 `tinyint` 用 `SMALLINT` 加范围约束。字符宽度取源字节数，Unicode 类型除以二。目标显式使用 `CHAR(n CHAR)` 和 `VARCHAR(n CHAR)`。源端按字节或 UTF-16 单元计长，目标按字符补空格。装载前须逐值检查定长填充、编码、单值和整行大小，无法原样写入时阻断。
-- 列出但阻断用户定义类型（含表类型）、用户 XML 架构集合、视图、sequence、默认值、额外约束或索引、分区表、时态表、生成列、identity、无键表、复合键及其他超出范围的类型或对象。对这些对象记录已读取的结构和阻断原因，指纹不承诺未读取的表达式语义。SQL 标识符分段引用，双引号转义。单个源 schema 映射到 `target.namespace`。跨 schema 需要映射审批，同名表冲突、控制对象名和超长名称阻断。当前没有排除审批入口，不能自动产生 `excluded`。
+- 列出但阻断用户定义类型（含表类型）、用户 XML 架构集合、视图、sequence、默认值、额外约束或索引、分区表、时态表、生成列、identity、无键表、复合键及其他超出范围的类型或对象。对这些对象记录已读取的结构和阻断原因，指纹不承诺未读取的表达式语义。SQL 标识符分段引用，双引号转义。单个源 schema 映射到 `target.namespace`。跨 schema 需要映射审批，同名表冲突、控制对象名和超长名称阻断。v1 没有排除审批入口，不能自动产生 `excluded`。
 - `plan` 读取本地档案和同目录 `evidence.json`，验证档案自身、环境指纹、驱动锁与证据文件的绑定。采用同事务逐行参数写入和目录协调 DDL 路径。`target.required_capabilities` 列出必要条件。缺失、仅有文档或没有对应观察的能力会列在 `target.unverified`，已有实测反例的能力列在 `target.unsupported`。已绑定的档案记录其受测平台和模式，部署时必须核验实际环境。文件摘要只用于完整性比对，审批方须确认档案来源可信。
 - `auto` 表示可按当前规则规划，`override_required` 表示待映射，`blocked` 表示超出范围或明确失败，`unverified` 表示尚缺证据。仅所有对象都是 `auto` 且范围非空时 `executable=true`。报告中的候选 DDL 可供审阅，整份计划的门禁不可分拆。任何阶段均保留 `ready_for_cutover=false`。
 

@@ -39,7 +39,7 @@ func Apply(ctx context.Context, dir string, src *capture.Reader, m capture.Manif
 	if err = dst.Bootstrap(ctx, run.Identity); err != nil {
 		return run, err
 	}
-	for _, entry := range src.Plan.Objects {
+	for _, entry := range src.Plan.Tables() {
 		if err = src.CheckFreeze(); err != nil {
 			return run, err
 		}
@@ -84,11 +84,12 @@ func (r *Run) continueLoad(ctx context.Context, dir string, src *capture.Reader,
 			return err
 		}
 	}
+	entries := src.Plan.Tables()
 	for i, table := range m.Tables {
 		if ledger.Published[table.ID] {
 			continue
 		}
-		if err := r.loadTable(ctx, src, dst, src.Plan.Objects[i], r.Tables[i], table, ledger); err != nil {
+		if err := r.loadTable(ctx, src, dst, entries[i], r.Tables[i], table, ledger); err != nil {
 			return err
 		}
 		if err := r.save(dir, "LOADING"); err != nil {

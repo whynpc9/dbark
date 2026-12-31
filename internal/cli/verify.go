@@ -65,10 +65,12 @@ func verifyRun(args []string, stdout, stderr io.Writer) int {
 			Level          string          `json:"level"`
 			Conclusion     string          `json:"conclusion"`
 			ApprovedLosses int             `json:"approved_loss_count"`
+			ScopeComplete  bool            `json:"scope_complete"`
+			Excluded       int             `json:"excluded_object_count"`
 			Coverage       verify.Coverage `json:"object_coverage"`
 		}{Result: Result{Status: report.Status, ReadyForCutover: report.ReadyForCutover},
 			RunID: report.RunID, Level: report.Level, Conclusion: report.Conclusion,
-			ApprovedLosses: len(report.LossReport), Coverage: report.Coverage}
+			ApprovedLosses: len(report.LossReport), Coverage: report.Coverage, ScopeComplete: report.ScopeComplete, Excluded: len(report.Excluded)}
 		if json.NewEncoder(stdout).Encode(result) != nil && err == nil {
 			return Unsafe
 		}

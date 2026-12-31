@@ -32,6 +32,7 @@ func TestTypesSQLServerDM8Legacy(t *testing.T) {
 	m := prepare(t, current, dsn, ca)
 	oldProfile := filepath.Join(root, "evidence/dm8/gateway/profile.json")
 	yaml, _, _ := strings.Cut(m.yaml, "policy: {type_approvals:")
+	yaml = strings.Replace(yaml, dboMapping, "", 1)
 	path, err := filepath.Abs("../../evidence/dm8/gateway/profile.json")
 	if err != nil {
 		t.Fatal(err)

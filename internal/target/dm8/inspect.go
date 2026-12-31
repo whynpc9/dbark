@@ -75,7 +75,8 @@ func (got columnShape) matches(c catalog.Column) bool {
 
 // Read the live catalog after CREATE and on both sides of the verification
 // window. Hash what was observed, independently of the approved source shape.
-func (m *migration) inspectTable(ctx context.Context, o plan.Entry) (verify.TargetShape, error) {
+func (m *migration) inspectTable(ctx context.Context, entry plan.Entry) (verify.TargetShape, error) {
+	o := entry.Physical()
 	var result verify.TargetShape
 	err := m.control.QueryRowContext(ctx, `SELECT OBJECT_ID FROM USER_OBJECTS
 		WHERE OBJECT_NAME=? AND OBJECT_TYPE='TABLE' AND STATUS='VALID'`, o.Name).Scan(&result.PhysicalID)

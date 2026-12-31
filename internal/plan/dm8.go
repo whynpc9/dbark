@@ -12,7 +12,7 @@ import (
 
 // This route uses prepared inserts and reconciles DDL through the catalog.
 // No native array, transactional DDL or identity capability is assumed.
-func dm8Target(namespace string, r profile.Report, objects []catalog.Object, version int) Target {
+func dm8Target(namespace string, r profile.Report, objects []catalog.Object, version int, rules string) Target {
 	e := r.Profile.Environment
 	t := Target{Kind: "dm8", Namespace: namespace, ProfileID: r.Profile.ID, EnvironmentFingerprint: r.Profile.EnvironmentFingerprint,
 		Required: []string{
@@ -29,8 +29,11 @@ func dm8Target(namespace string, r profile.Report, objects []catalog.Object, ver
 		e.Settings["case_sensitive"] != "1" || e.Settings["page_bytes"] != "16384" {
 		t.Missing = append(t.Missing, "target_environment")
 	}
-	if version == FormatVersion {
+	if rules == TransformRules {
 		t.Required = append(t.Required, "checked_projection")
+	}
+	if version == FormatVersion {
+		t.Required = append(t.Required, "max_identifier_bytes")
 	}
 	if version >= CoreVersion {
 		t.Required = append(t.Required, "max_inline_row_bytes")
@@ -57,6 +60,7 @@ func dm8Target(namespace string, r profile.Report, objects []catalog.Object, ver
 		case c.State == profile.Unsupported && c.Provenance == "tested" && r.Evidence.Observations[name] != "":
 			t.Unsupported = append(t.Unsupported, name)
 		case !r.Tested(name),
+			name == "max_identifier_bytes" && c.VerifiedBytes != identifierBytes,
 			(name == "max_bind_parameters" || name == "max_decimal_precision") && c.VerifiedCount <= 0,
 			(name == "max_statement_bytes" || name == "max_verified_value_bytes" || name == "max_verified_row_bytes" || name == "max_inline_row_bytes") && c.VerifiedBytes <= 0:
 			t.Missing = append(t.Missing, name)

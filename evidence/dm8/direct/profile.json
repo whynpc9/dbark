@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "profile_id": "4def2eafe9e33af275f1c1ca75881f16a949949515b0a307e42ce7eeac94b272",
+  "profile_id": "6d93dbae760aeb720095fef99139d34f6529896e5d6a2dbe9b3da193ba2780f8",
   "environment": {
     "adapter": "dm8",
     "role": "target",
@@ -35,7 +35,7 @@
   },
   "environment_fingerprint": "ae760876f580dc4c1d493cb284df1e264396d9f758ea6f8fb3a0b9bba5bbd8a3",
   "evidence_file": "evidence.json",
-  "evidence_sha256": "5d44f50c6c6adcc1ac632307b7b36167a78a65ac15098934dcd12826400af9cb",
+  "evidence_sha256": "542b808f1c52dff8987ba52f5ffeae3f1f606a317b8268477f976a5b3c9e8298",
   "capabilities": {
     "authentication": {
       "state": "supported",
@@ -199,6 +199,12 @@
       "limitation": "verified digits, scales 0 and 38",
       "verified_count": 38
     },
+    "max_identifier_bytes": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "quoted UTF-8 table and column identifiers on the tested native-mode server",
+      "verified_bytes": 128
+    },
     "max_inline_row_bytes": {
       "state": "supported",
       "provenance": "tested",
@@ -257,7 +263,7 @@
       "state": "supported",
       "provenance": "tested",
       "limitation": "process high-water mark before publication, not a memory bound",
-      "verified_bytes": 92876800
+      "verified_bytes": 93130752
     },
     "query_timeout": {
       "state": "supported",

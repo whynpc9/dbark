@@ -108,8 +108,9 @@ func (m *migration) scope(ctx context.Context, p plan.Plan) (s scope, err error)
 	// and constraints are checked separately from the object name set.
 	expected := map[string]bool{"MIGRATION_JOBS": true, "TABLE_GENERATIONS": true, "CHUNK_RECEIPTS": true,
 		"TABLE_RECEIPTS": true, "DDL_STEPS": true}
-	for _, o := range p.Objects {
-		expected[o.Name] = true
+	entries := p.Tables()
+	for _, o := range entries {
+		expected[o.PhysicalName()] = true
 	}
 	rows, err := m.control.QueryContext(ctx, `SELECT OBJECT_NAME,OBJECT_TYPE,STATUS FROM USER_OBJECTS`)
 	if err != nil {
@@ -157,7 +158,7 @@ func (m *migration) scope(ctx context.Context, p plan.Plan) (s scope, err error)
 	if err != nil {
 		return s, err
 	}
-	n := len(p.Objects)
+	n := len(entries)
 	if jobs != 1 || gens != n || ddl != n || indexes != 0 {
 		s.exact = false
 	}
@@ -176,9 +177,10 @@ func (m *migration) Inventory(ctx context.Context, r load.Run, p plan.Plan, seal
 	if err != nil {
 		return result, err
 	}
-	result.ExactScope = scope.exact && scope.tables == len(p.Objects) && scope.chunks == r.CompletedChunks
+	entries := p.Tables()
+	result.ExactScope = scope.exact && scope.tables == len(entries) && scope.chunks == r.CompletedChunks
 
-	for i, o := range p.Objects {
+	for i, o := range entries {
 		shape, err := m.inspectTable(ctx, o)
 		if err != nil {
 			return result, err
@@ -245,7 +247,7 @@ type queryer interface {
 // either the transactional readback or the independent full scan.
 func scanStored(ctx context.Context, c queryer, o plan.Entry, suffix string, args []any, visit func([]any) error) error {
 	fields := make([]string, len(o.Columns))
-	for i, col := range o.Columns {
+	for i, col := range o.Physical().Columns {
 		q := quoteColumn(col.Name)
 		switch col.Type {
 		case "decimal", "numeric", "money", "smallmoney":

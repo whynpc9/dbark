@@ -45,7 +45,7 @@ func (w *writeCheck) add(row []any) error {
 }
 
 func (w *writeCheck) check(ctx context.Context, tx queryer, o plan.Entry, chunk capture.Chunk) error {
-	key := quoteColumn(o.PrimaryKey[0])
+	key := quoteColumn(o.Physical().PrimaryKey[0])
 	var clauses []string
 	var args []any
 	if chunk.After != nil {

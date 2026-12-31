@@ -146,7 +146,7 @@ func (m *migration) InspectLoad(ctx context.Context, b load.Binding, p plan.Plan
 		return l, err
 	}
 	pending := false
-	for i, o := range p.Objects {
+	for i, o := range p.Tables() {
 		g, t := b.Tables[i], sealed.Tables[i]
 		physical, err := m.confirmTable(ctx, o)
 		if err != nil || physical != g.PhysicalID {

@@ -1,6 +1,6 @@
 # DM8 目标契约实测
 
-对应 #4、#11 和 PRD 的 T001、T002、T003。2026-12-31 在 Linux amd64 上用 Go 1.27.4 实测 DM8 单机，服务端构建号 `1-4-6-2024.10.09-244896-20119-ENT`，NORMAL、OPEN、兼容模式 0、UTF-8、16 KiB 页。两种写入路径都通过了认领、同事务回执、并发等待和丢失提交响应后的协调。
+对应 #4、#11、#12、#13 和 PRD 的 T001、T002、T003。2026-12-31 在 Linux amd64 上用 Go 1.27.4 实测 DM8 单机，服务端构建号 `1-4-6-2024.10.09-244896-20119-ENT`，NORMAL、OPEN、兼容模式 0、UTF-8、16 KiB 页。两种写入路径都通过了认领、同事务回执、并发等待和丢失提交响应后的协调。
 
 | 连接 | 结果 | 档案与观察记录 |
 | --- | --- | --- |
@@ -11,7 +11,9 @@
 
 [核心类型](../types/README.md)的 `core_types_v2` 覆盖 BIT、浮点位模式、日期、六位时钟和七位时间戳及原始偏移。`max_decimal_precision` 记录实测的 38 位十进制精度。`max_inline_row_bytes` 分别用固定和变长二进制列回读 7,900 字节，独立于 LOB 实验。连接时复核 `IFUN_DATETIME_MODE` 和 `TIME_MODE`。
 
-本次重测新增 `checked_projection`。[同一事务内的回读实验](../../internal/target/dm8/readback.go)向 `DECIMAL(38,8)` 写入两个九位小数，两个写入均报告影响一行。回读确认 `1.200000000` 精确保留，并检测到 `1.200000001` 被改变。回滚后独立会话确认两行都未提交。带[逐列转换](../transformations/README.md)的 v3 计划要求这项证据。
+`checked_projection` 用于检验目标隐式转换。[同一事务内的回读实验](../../internal/target/dm8/readback.go)向 `DECIMAL(38,8)` 写入两个九位小数，两个写入均报告影响一行。回读确认 `1.200000000` 精确保留，并检测到 `1.200000001` 被改变。回滚后独立会话确认两行都未提交。带[逐列转换](../transformations/README.md)的计划要求这项证据。
+
+本次重测增加 `max_identifier_bytes`。[探测器](../../internal/target/dm8/schema.go)对带引号的 UTF-8 表名和列名分别实测，128 字节可在系统目录原样读回，129 字节返回 -2051。带引号的 `SELECT` 和内嵌双引号可读回，`ROWID` 作为列名返回 -2111。[v4 计划](../scope/README.md)要求这项证据。
 
 ## DBA 运行条件
 

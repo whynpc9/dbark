@@ -1,8 +1,8 @@
 {
   "format_version": 1,
-  "observed_at": "2026-12-31T15:59:59.46330599Z",
+  "observed_at": "2026-12-31T16:57:07.595658833Z",
   "environment_fingerprint": "964c1b8279b72a3835792f3542636fa09e0de9fafc22b403ae63b44241595d6b",
-  "executable_sha256": "d08257c2bf3d75fdd819590c934580aa9e25627d0a0db57e453240d7bb27d426",
+  "executable_sha256": "e7254654a0eff51014a982ad8cb6ec220349a714da9b3781d248ebe3160f192c",
   "observations": {
     "authentication": "password login succeeded",
     "auto_commit": "claim, writes and receipt shared session and transaction stamps; rollback removed both",
@@ -36,6 +36,7 @@
     "local_timestamp": "independent native SQL formatting, byte and NULL checks matched all golden values",
     "max_bind_parameters": "last of 1024 parameters changed the result",
     "max_decimal_precision": "negative DECIMAL(38,0) and least positive DECIMAL(38,38) exact via text",
+    "max_identifier_bytes": "128 bytes preserved, 129 rejected, quoted keyword and embedded quote round-tripped, ROWID refused as a column",
     "max_inline_row_bytes": "7900 bytes matched for both BINARY and VARBINARY on separate rows",
     "max_rows_unlimited": "4097 ordered rows, no gaps and clean EOF",
     "max_statement_bytes": "64 KiB statement with final bound operand executed",

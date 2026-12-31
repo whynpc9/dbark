@@ -194,7 +194,7 @@ func TestScopeAndDDLRefusals(t *testing.T) {
 	b = basicTable("no_integer_key")
 	b.Columns[0].Type = "varchar"
 	b.Columns[0].MaxBytes = 12
-	p = build(t, []catalog.Object{a, b, basicTable("chunk_receipts"), basicTable(strings.Repeat("表", 43))}, nil)
+	p = build(t, []catalog.Object{a, b, basicTable("chunk_receipts"), basicTable("bad\nname")}, nil)
 	ddl, err := p.DDL()
 	if p.Executable || err != nil || len(ddl) != 0 {
 		t.Fatal("unsafe DDL emitted")

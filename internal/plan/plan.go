@@ -17,7 +17,8 @@ import (
 	"github.com/whynpc9/dbark/internal/profile"
 )
 
-const FormatVersion = 3
+const FormatVersion = 4
+const TransformVersion = 3
 const CoreVersion = 2
 const TransformRules = "sqlserver_dm8_transform_v3"
 const Rules = "sqlserver_dm8_core_v2"
@@ -47,12 +48,15 @@ type Target struct {
 
 type Entry struct {
 	catalog.Object
-	TargetName       string    `json:"target_name,omitempty"`
-	Decision         Decision  `json:"decision"`
-	Reasons          []string  `json:"reasons,omitempty"`
-	Mappings         []Mapping `json:"type_mappings,omitempty"`
-	BehaviorChanged  bool      `json:"behavior_changed,omitempty"`
-	TypeApprovalHash string    `json:"type_approval_hash,omitempty"`
+	TargetName       string     `json:"target_name,omitempty"`
+	Names            *NameMap   `json:"name_mapping,omitempty"`
+	Bindings         []Binding  `json:"bindings,omitempty"`
+	Exclusion        *Exclusion `json:"exclusion,omitempty"`
+	Decision         Decision   `json:"decision"`
+	Reasons          []string   `json:"reasons,omitempty"`
+	Mappings         []Mapping  `json:"type_mappings,omitempty"`
+	BehaviorChanged  bool       `json:"behavior_changed,omitempty"`
+	TypeApprovalHash string     `json:"type_approval_hash,omitempty"`
 }
 
 type Chunking struct {
@@ -72,6 +76,7 @@ type Contract struct {
 	InventoryComplete bool                `json:"inventory_complete"`
 	Gaps              []catalog.Gap       `json:"permission_gaps"`
 	Target            Target              `json:"target"`
+	Scope             *Scope              `json:"scope,omitempty"`
 	Policy            config.Policy       `json:"policy"`
 	Verification      config.Verification `json:"verification"`
 	Chunking          Chunking            `json:"chunking"`
@@ -91,11 +96,7 @@ type Plan struct {
 }
 
 func Build(inv catalog.Inventory, c config.Config, r profile.Report) (Plan, error) {
-	version := CoreVersion
-	if len(c.Policy.Transformations) > 0 {
-		version = FormatVersion
-	}
-	return build(inv, c, r, version)
+	return build(inv, c, r, FormatVersion)
 }
 
 // Rebuild never upgrades a previously approved plan during capture,
@@ -108,7 +109,8 @@ func (p Plan) Rebuild(inv catalog.Inventory, c config.Config, r profile.Report) 
 }
 
 func (p Plan) knownVersion() bool {
-	return p.FormatVersion == FormatVersion && p.Rules == TransformRules ||
+	return p.FormatVersion == FormatVersion && (p.Rules == Rules || p.Rules == TransformRules) ||
+		p.FormatVersion == TransformVersion && p.Rules == TransformRules ||
 		p.FormatVersion == CoreVersion && p.Rules == Rules || p.FormatVersion == 1 && p.Rules == LegacyRules
 }
 
@@ -116,12 +118,22 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 	rules := Rules
 	if version == 1 {
 		rules = LegacyRules
-	} else if version == FormatVersion {
+	} else if version == TransformVersion || version == FormatVersion && len(c.Policy.Transformations) > 0 {
 		rules = TransformRules
+	}
+	c.Source.ExpectedObjects = slices.Clone(c.Source.ExpectedObjects)
+	c.Target.SchemaMappings = slices.Clone(c.Target.SchemaMappings)
+	c.Policy.Exclusions = slices.Clone(c.Policy.Exclusions)
+	if c.Policy.PrefixApproval != nil {
+		approval := *c.Policy.PrefixApproval
+		c.Policy.PrefixApproval = &approval
+	}
+	if c.NormalizeScope() != nil || version < FormatVersion && (c.Source.ExpectedObjects != nil || len(c.Target.SchemaMappings) > 0 || len(c.Policy.Exclusions) > 0 || c.Policy.PrefixApproval != nil) {
+		return Plan{}, artifact.ErrInvalid
 	}
 	c.Policy.Transformations = slices.Clone(c.Policy.Transformations)
 	if c.Policy.AllowLossy || version == 1 && len(c.Policy.TypeApprovals) != 0 ||
-		(version == FormatVersion) != (len(c.Policy.Transformations) != 0) || c.Policy.NormalizeTransformations() != nil {
+		(rules == TransformRules) != (len(c.Policy.Transformations) != 0) || c.Policy.NormalizeTransformations() != nil {
 		return Plan{}, artifact.ErrInvalid
 	}
 	c.Policy.TypeApprovals = slices.Clone(c.Policy.TypeApprovals)
@@ -132,41 +144,75 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 		!slices.Equal(inv.Source.Schemas, schemas) {
 		return Plan{}, artifact.ErrInvalid
 	}
-	target := dm8Target(c.Target.Namespace, r, inv.Objects, version)
 	p := Plan{Status: "planned", CreatedAt: time.Now().UTC(), Contract: Contract{
 		FormatVersion: version, Rules: rules, Executable: len(inv.Objects) > 0,
 		InventoryHash: inv.InventoryHash, Source: inv.Source, InventoryComplete: inv.Complete, Gaps: inv.Gaps,
-		Target: target, Policy: c.Policy, Verification: c.Verification, Chunking: Chunking{"integer_key_ranges", c.Limits.ChunkTargetRows},
+		Target: Target{Namespace: c.Target.Namespace, ProfileID: r.Profile.ID}, Policy: c.Policy, Verification: c.Verification, Chunking: Chunking{"integer_key_ranges", c.Limits.ChunkTargetRows},
 		DAG: []string{"approve", "capture", "namespace_guard", "control_tables", "create_tables", "load", "verify"},
 		Preconditions: []string{"recheck_source_identity_and_schema", "freeze_source", "empty_target_namespace",
 			"recheck_target_profile", "exact_value_and_row_sizes", "fixed_character_width_matches"},
 		Objects: make([]Entry, 0, len(inv.Objects)),
 	}}
-	if len(inv.Objects) == 0 {
-		p.Blockers = []string{"empty_scope"}
-	}
 	if version >= CoreVersion {
 		p.Preconditions = append(p.Preconditions, "capture_all_column_domains")
 	}
-	if version == FormatVersion {
+	if rules == TransformRules {
 		p.Preconditions = append(p.Preconditions, "approved_source_transformations", "verify_stored_projection")
 	}
 	requests := indexTransformations(c.Policy.Transformations)
 	usedApprovals := 0
 	byName := map[string]int{}
 	from := map[string]bool{}
-	for _, o := range inv.Objects {
-		if o.Kind == "table" {
-			byName[o.Name]++
-			from[o.Schema] = true
+	var entries []Entry
+	if version == FormatVersion {
+		if inv.FormatVersion != catalog.FormatVersion || inv.Discovery == nil ||
+			(c.Source.ExpectedObjects == nil) != (inv.Discovery.Expected == nil) || !slices.Equal(c.Source.ExpectedObjects, inv.Discovery.Expected) {
+			return Plan{}, artifact.ErrInvalid
+		}
+		p.Scope = newScope(inv, c.Target.SchemaMappings, r)
+		var err error
+		entries, p.Scope.Prefix, p.Blockers, err = p.decideScope(inv.Objects)
+		if err != nil {
+			return Plan{}, err
+		}
+	} else {
+		for _, o := range inv.Objects {
+			entry := Entry{Object: o, Decision: Auto}
+			if o.Kind == "table" {
+				entry.TargetName = quote(c.Target.Namespace) + "." + quote(o.Name)
+				byName[o.Name]++
+				from[o.Schema] = true
+			}
+			entries = append(entries, entry)
 		}
 	}
-	for _, o := range inv.Objects {
-		entry := Entry{Object: o, Decision: Auto}
-		if o.Kind == "table" {
-			entry.TargetName = quote(target.Namespace) + "." + quote(o.Name)
+	var included []catalog.Object
+	for _, o := range entries {
+		if o.Decision != Excluded {
+			included = append(included, o.Object)
 		}
-		ddl, reasons := tableDDL(target.Namespace, o, version)
+	}
+	if len(included) == 0 {
+		p.Blockers = append(p.Blockers, "empty_scope")
+	}
+	if len(p.Blockers) > 0 || !inv.Complete {
+		p.Executable = false
+	}
+	target := dm8Target(c.Target.Namespace, r, included, version, rules)
+	p.Target = target
+	for _, entry := range entries {
+		if entry.Decision == Excluded {
+			p.Objects = append(p.Objects, entry)
+			continue
+		}
+		o := entry.Object
+		ddl, reasons := tableDDL(target.Namespace, entry.Physical(), version)
+		for _, reason := range entry.Reasons {
+			if !slices.Contains(reasons, reason) {
+				reasons = append(reasons, reason)
+			}
+		}
+		entry.Reasons = nil
 		var pending, pendingLoss bool
 		if version >= CoreVersion && o.Kind == "table" {
 			var err error
@@ -209,10 +255,14 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 			reasons = append(reasons, "unsupported_capability")
 		}
 		switch {
+		case entry.Exclusion != nil:
+			entry.Decision, entry.Reasons = OverrideRequired, append(reasons, "exclusion_approval_required")
 		case len(reasons) > 0:
 			entry.Decision, entry.Reasons = Blocked, reasons
 		case len(from) > 1:
 			entry.Decision, entry.Reasons = OverrideRequired, []string{"schema_mapping_required"}
+		case slices.Contains(p.Blockers, "schema_mapping_required") || slices.Contains(p.Blockers, "prefix_approval_required"):
+			entry.Decision, entry.Reasons = OverrideRequired, slices.Clone(p.Blockers)
 		case !inv.Complete || len(target.Missing) > 0:
 			entry.Decision = Unverified
 			if !inv.Complete {
@@ -232,8 +282,13 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 		}
 		if entry.Decision != Auto {
 			p.Executable = false
+		} else if p.Scope != nil {
+			p.Scope.Coverage.Approved = append(p.Scope.Coverage.Approved, entry.StableID)
 		}
 		p.Objects = append(p.Objects, entry)
+	}
+	if p.Scope != nil {
+		slices.Sort(p.Scope.Coverage.Approved)
 	}
 	if usedApprovals != len(c.Policy.TypeApprovals) {
 		p.Executable = false
@@ -262,6 +317,11 @@ func (c Contract) ordered() []Entry {
 }
 
 func (c Contract) Hash() (string, error) {
+	if c.Scope != nil {
+		scope := *c.Scope
+		scope.Environment = scope.Environment.ForHash()
+		c.Scope = &scope
+	}
 	c.Objects = c.ordered()
 	for i, o := range c.Objects {
 		if o.StableID == "" || (i > 0 && o.StableID == c.Objects[i-1].StableID) {
@@ -273,10 +333,11 @@ func (c Contract) Hash() (string, error) {
 
 // CreateTable renders exactly one statement, even for names containing semicolons.
 func (c Contract) CreateTable(o Entry) (string, error) {
-	if o.TargetName != quote(c.Target.Namespace)+"."+quote(o.Name) || (o.Decision != Auto && o.Decision != Unverified) {
+	if o.TargetName != quote(c.Target.Namespace)+"."+quote(o.PhysicalName()) || (o.Decision != Auto && o.Decision != Unverified) ||
+		o.Names != nil && len(o.Names.Columns) != len(o.Columns) {
 		return "", artifact.ErrInvalid
 	}
-	sql, reasons := tableDDL(c.Target.Namespace, o.Object, c.FormatVersion)
+	sql, reasons := tableDDL(c.Target.Namespace, o.Physical(), c.FormatVersion)
 	if len(reasons) > 0 {
 		return "", artifact.ErrInvalid
 	}
@@ -289,6 +350,11 @@ func (c Contract) DDL() ([]byte, error) {
 	var ddl strings.Builder
 	for _, o := range c.ordered() {
 		switch o.Decision {
+		case Excluded:
+			if o.Exclusion == nil || !o.Exclusion.Approved {
+				return nil, artifact.ErrInvalid
+			}
+			continue
 		case Blocked, OverrideRequired:
 			continue
 		case Auto, Unverified:
@@ -298,7 +364,7 @@ func (c Contract) DDL() ([]byte, error) {
 			}
 			ddl.WriteString(sql)
 		default:
-			return nil, artifact.ErrInvalid // No exclusion approvals in v1.
+			return nil, artifact.ErrInvalid
 		}
 	}
 	return []byte(ddl.String()), nil
@@ -311,7 +377,7 @@ func (p Plan) verify(expected string, ddl []byte) error {
 		p.DDLSHA256 != artifact.SHA256(ddl) {
 		return artifact.ErrInvalid
 	}
-	if !p.validTransformations() {
+	if !p.validScope() || !p.validTransformations() {
 		return artifact.ErrInvalid
 	}
 	if p.FormatVersion == 1 {
@@ -330,7 +396,7 @@ func (p Plan) verify(expected string, ddl []byte) error {
 			p.Target.ProfileID == "" || len(p.Target.Missing) > 0 || len(p.Target.Unsupported) > 0 {
 			return artifact.ErrInvalid
 		}
-		for _, o := range p.Objects {
+		for _, o := range p.Tables() {
 			if o.Decision != Auto || len(o.Reasons) > 0 {
 				return artifact.ErrInvalid
 			}

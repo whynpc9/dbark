@@ -117,8 +117,8 @@ func (p Plan) validTransformations() bool {
 		return true
 	}
 	requests := indexTransformations(policy.Transformations)
-	for _, o := range p.Objects {
-		check := Entry{Object: o.Object, TargetName: o.TargetName}
+	for _, o := range p.Tables() {
+		check := Entry{Object: o.Object, TargetName: o.TargetName, Names: o.Names}
 		if pending, err := check.mapTypes(p.Target, policy.TypeApprovals, p.Rules); err != nil || pending || check.TypeApprovalHash != o.TypeApprovalHash {
 			return false
 		}

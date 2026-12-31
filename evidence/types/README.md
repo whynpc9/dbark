@@ -44,7 +44,7 @@
 
 ## 编码及恢复兼容
 
-没有逐列转换的计划使用 `plan=2`、`sqlserver_dm8_core_v2` 和 `sqlserver_core_v2` 传输编码。规范编码为 `dbark-canonical-v2`，行摘要域为 `dbark-row-v2`。沿用[字段框架和多重集合算法](../verification/README.md)，列契约新增文本长度单位。标签 1–4 仍为无符号整数、有符号整数、定标十进制和原样 UTF-8 文本。十进制只可去除额外的零或补零，`1.0` 和 `1.00` 在同一尺度下等价。SQL NULL 与任意非空标记的零长度载荷分开。
+没有逐列转换的[新计划](../scope/README.md)使用 `plan=4`，保留 v2 的 `sqlserver_dm8_core_v2` 和 `sqlserver_core_v2` 传输编码。规范编码为 `dbark-canonical-v2`，行摘要域为 `dbark-row-v2`。沿用[字段框架和多重集合算法](../verification/README.md)，列契约新增文本长度单位。标签 1–4 仍为无符号整数、有符号整数、定标十进制和原样 UTF-8 文本。十进制只可去除额外的零或补零，`1.0` 和 `1.00` 在同一尺度下等价。SQL NULL 与任意非空标记的零长度载荷分开。
 
 | 标签 | 规范载荷 |
 | --- | --- |
@@ -54,7 +54,7 @@
 | 11、12、13 | 日历日期、独立时钟、本地日期时间。使用四位年份和七位小数秒，日期时间用 T 分隔 |
 | 14、15 | UTC 日期时间加 Z，或再附加原始 `±HH:MM`。标签 14 为通用瞬间语义，当前 SQL Server 的带偏移类型使用 15 |
 
-`capture` 外层、`run`、`recovery`、块边界和桶沿用 v1 格式。v1 和 v2 计划的旧运行可读取 v1 校验报告，重新全量校验后写出带结论和损失清单的 v2 报告。v1 计划只能使用 `sqlserver_dm8_basic_v1`、`sqlserver_basic_v1` 和 `dbark-canonical-v1` 组合，需保留原配置和原 profile。旧版不会获得新增类型能力。升级计划需重新规划、批准并封存，不可混用摘要。v1 和 v2 的手写向量分别见[基础列](../../internal/value/canonical_test.go)与[核心类型](../../internal/value/core_test.go)。
+`capture` 外层、`run`、`recovery`、块边界和桶沿用 v1 格式。v1 和 v2 计划的旧运行可读取 v1 校验报告，重新全量校验后写出带范围、结论和损失清单的 v3 报告。v1 计划只能使用 `sqlserver_dm8_basic_v1`、`sqlserver_basic_v1` 和 `dbark-canonical-v1` 组合，需保留原配置和原 profile。旧版不会获得新增类型能力。升级计划需重新规划、批准并封存，不可混用摘要。v1 和 v2 的手写向量分别见[基础列](../../internal/value/canonical_test.go)与[核心类型](../../internal/value/core_test.go)。
 
 ## 复现实验
 

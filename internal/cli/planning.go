@@ -94,7 +94,7 @@ func inspect(c config.Config, out string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	fmt.Fprintln(stderr, "reading SQL Server catalog and effective permissions")
-	inv, err := catalog.InspectSQLServer(ctx, db, c.Source.Schemas)
+	inv, err := catalog.InspectSQLServer(ctx, db, c.Source.Schemas, c.Source.ExpectedObjects)
 	if ctx.Err() == context.Canceled {
 		return Interrupted
 	}

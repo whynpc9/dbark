@@ -7,6 +7,8 @@ target:
   kind: dm8
   dsn_env: MIGRATE_TARGET_DSN
   namespace: MIGRATION_TARGET
+  schema_mappings:
+    - source: dbo
   profile_file: ./profiles/dm8-verified.json
 policy:
   consistency: frozen_writes
