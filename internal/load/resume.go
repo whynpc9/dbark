@@ -8,6 +8,7 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
+	"github.com/whynpc9/dbark/internal/operation"
 	"github.com/whynpc9/dbark/internal/target"
 )
 
@@ -44,6 +45,9 @@ func Resume(ctx context.Context, dir string, b Binding, src *capture.Reader, m c
 	previous, state, err := b.cache(dir)
 	if err != nil || state == "identity_mismatch" {
 		return Run{}, artifact.ErrInvalid
+	}
+	if err := reader.TrackSource(dir); err != nil {
+		return Run{}, err
 	}
 	if b.Preparing {
 		b, err = run.prepare(ctx, dir, &reader, m, dst)
@@ -93,7 +97,8 @@ func Resume(ctx context.Context, dir string, b Binding, src *capture.Reader, m c
 	if err := dst.Check(ctx); err != nil {
 		return Run{}, err
 	}
-	if err := reader.CheckFreeze(); err != nil {
+	operation.Confirmed(ctx, run.LoadedRows)
+	if err := reader.CheckSource(ctx); err != nil {
 		return Run{}, err
 	}
 	if ledger.Status == "DATA_LOADED" {
@@ -159,6 +164,7 @@ func (r *Run) reconcile(ctx context.Context, src *capture.Reader, m capture.Mani
 				ledger.Completed[c.ID] = true
 				r.CompletedChunks++
 				r.LoadedRows += c.Rows
+				operation.Confirmed(ctx, r.LoadedRows)
 			case outcome.State != target.RolledBack:
 				return target.ErrReceipt
 			}

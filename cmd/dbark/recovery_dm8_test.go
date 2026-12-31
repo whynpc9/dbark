@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -87,13 +88,16 @@ func (c recoveryCase) visible(t *testing.T, committed bool) {
 		AND NOT EXISTS (SELECT 1 FROM SCHEMA10.CHUNK_RECEIPTS WHERE COMPLETED<>1)`, rows, c.chunk, want)))
 }
 
-// The child pauses only at the requested point of the second, two-row
-// chunk. The parent kills the process, cancels it, or disrupts the actual
-// worker socket. No fake DB or driver outcome is used.
-func (c recoveryCase) disrupt(t *testing.T, instrumented testkit.Binary, point, action string, proxy *faultproxy.Proxy) load.Run {
+type pausedChunk struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	scan   *bufio.Scanner
+	out    *bytes.Buffer
+	before load.Run
+}
+
+func (c recoveryCase) pauseChunk(t *testing.T, ctx context.Context, instrumented testkit.Binary, point string, proxy *faultproxy.Proxy) pausedChunk {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-	defer cancel()
 	cmd := exec.CommandContext(ctx, string(instrumented), c.applyArgs("run")...)
 	cmd.Dir = c.dir
 	cmd.Env = append(append(os.Environ(), c.env...), "DBARK_TEST_POINT="+point,
@@ -111,12 +115,12 @@ func (c recoveryCase) disrupt(t *testing.T, instrumented testkit.Binary, point, 
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		if cmd.ProcessState == nil {
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
 		}
-	}()
+	})
 	scan := bufio.NewScanner(logs)
 	hit := false
 	for scan.Scan() {
@@ -133,6 +137,19 @@ func (c recoveryCase) disrupt(t *testing.T, instrumented testkit.Binary, point, 
 	if err != nil || before.Status != "LOADING" {
 		t.Fatal("no resumable run before interruption")
 	}
+	return pausedChunk{cmd, stdin, scan, &out, before}
+}
+
+// The child pauses only at the requested point of the second, two-row
+// chunk. The parent kills the process, cancels it, or disrupts the actual
+// worker socket. No fake DB or driver outcome is used.
+func (c recoveryCase) disrupt(t *testing.T, instrumented testkit.Binary, point, action string, proxy *faultproxy.Proxy) load.Run {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	p := c.pauseChunk(t, ctx, instrumented, point, proxy)
+	cmd, stdin, scan, out, before := p.cmd, p.stdin, p.scan, p.out, p.before
+	var err error
 	direct := c.chunk == "direct_second"
 	if direct {
 		if len(before.Tables) != 1 {
@@ -193,7 +210,7 @@ func (c recoveryCase) disrupt(t *testing.T, instrumented testkit.Binary, point, 
 			t.Fatal("process did not die by signal")
 		}
 	case action == "cancel":
-		if code != 130 && code != 5 {
+		if code != 130 {
 			t.Fatalf("cancellation exit %d", code)
 		}
 	case point == "before_receipt":
@@ -262,7 +279,7 @@ func (c recoveryCase) resume(t *testing.T, proxy *faultproxy.Proxy, interrupt bo
 			if err := cmd.Process.Signal(os.Interrupt); err != nil {
 				t.Fatal(err)
 			}
-			if err := cmd.Wait(); err == nil || cmd.ProcessState.ExitCode() != 5 {
+			if err := cmd.Wait(); err == nil || cmd.ProcessState.ExitCode() != 130 {
 				t.Fatal("cancelled claim decided the old outcome")
 			}
 			c.safe(t, out.String()+log.String())

@@ -7,8 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"os/signal"
 
 	"github.com/whynpc9/dbark/internal/capture"
 	"github.com/whynpc9/dbark/internal/config"
@@ -20,7 +18,7 @@ import (
 
 var openVerifier func(context.Context, config.Target, profile.Report) (verify.Target, error)
 
-func verifyRun(args []string, stdout, stderr io.Writer) int {
+func verifyRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	f := flag.NewFlagSet("verify", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	var paths runFiles
@@ -44,8 +42,6 @@ func verifyRun(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "invalid run identity")
 		return Unsafe
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
 	src, m, code := paths.inputs(ctx, stderr, c, run.Identity)
 	if code != OK {
 		return code

@@ -14,6 +14,7 @@ import (
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/multiset"
+	"github.com/whynpc9/dbark/internal/operation"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/source"
 	"github.com/whynpc9/dbark/internal/target"
@@ -40,6 +41,9 @@ func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *c
 		return Report{}, artifact.ErrInvalid
 	}
 	if err := src.CheckInput(m, dir); err != nil {
+		return Report{}, err
+	}
+	if err := src.TrackSource(dir); err != nil {
 		return Report{}, err
 	}
 	root, err := multiset.OpenSpool(c.Security.SpoolDir)
@@ -92,7 +96,7 @@ func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *c
 		report.Constraints == "validated" && len(report.Unverified) == 0 {
 		status = "READY_FOR_CUTOVER"
 	}
-	if err := src.CheckFreeze(); err != nil {
+	if err := src.CheckSource(ctx); err != nil {
 		return report, err
 	}
 	if err := dst.FinishVerification(ctx, status); err != nil {
@@ -132,6 +136,15 @@ func (r *Report) check(ctx context.Context, root *os.Root, run load.Run, c confi
 	if len(before.Tables) != len(entries) {
 		return artifact.ErrInvalid
 	}
+	// Only independently inspected receipts from the bound generations
+	// count toward committed progress. Ignore the local run cache.
+	var confirmed int64
+	for i, shape := range before.Tables {
+		if shape.Receipts && shape.Matches && shape.PhysicalID == run.Tables[i].PhysicalID {
+			confirmed += m.Tables[i].Rows
+		}
+	}
+	operation.Confirmed(ctx, confirmed)
 	r.Coverage.ExactTargetScope = before.ExactScope
 	r.Constraints = "validated"
 	r.Unverified = []string{}
@@ -188,6 +201,7 @@ func (r *Report) check(ctx context.Context, root *os.Root, run load.Run, c confi
 		if err != nil {
 			return err
 		}
+		operation.Read(ctx, left.Scanned)
 		targetCount, err := dst.Count(ctx, o)
 		if err != nil {
 			return err
@@ -203,6 +217,7 @@ func (r *Report) check(ctx context.Context, root *os.Root, run load.Run, c confi
 		r.Coverage.Scanned++
 		if len(t.Problems) == 0 {
 			r.Coverage.Matched++
+			operation.Verified(ctx, left.Scanned)
 		}
 		r.Tables = append(r.Tables, t)
 	}

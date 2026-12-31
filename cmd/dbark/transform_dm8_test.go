@@ -62,7 +62,8 @@ func TestTransformSQLServerDM8(t *testing.T) {
 	if os.Getenv("DBARK_INTEGRATION") != "1" || os.Getenv("DBARK_DM8_INTEGRATION") != "1" {
 		t.Skip("run make integration-transform")
 	}
-	runTransform(t, "")
+	t.Run("drift_breaks_freeze", func(t *testing.T) { runTransform(t, "", true) })
+	t.Run("recover_approved_projection", func(t *testing.T) { runTransform(t, "", false) })
 }
 
 func TestScopeSQLServerDM8PriorRun(t *testing.T) {
@@ -74,10 +75,10 @@ func TestScopeSQLServerDM8PriorRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runTransform(t, dir)
+	runTransform(t, dir, true)
 }
 
-func runTransform(t *testing.T, prior string) {
+func runTransform(t *testing.T, prior string, injectDrift bool) {
 	t.Helper()
 	dest := testkit.StartDM8(t)
 	dsn, root := dest.Gateway(t)
@@ -195,14 +196,26 @@ INSERT dbo.loss12 VALUES
 	// stop the claim and prevent publication of a successful receipt.
 	drift := "UPDATE dbark8.dbo.loss12 SET tm='23:59:59.9999998' WHERE id=1"
 	restore := "UPDATE dbark8.dbo.loss12 SET tm='23:59:59.9999999' WHERE id=1"
-	m.db.SQL(t, drift)
-	m.cli(t, 7, m.applyArgs("run")...)
-	dest.AssertSQL(t, `NOT EXISTS(SELECT 1 FROM DBARK_PROBE."loss12" WHERE "id" IN (1,2))`)
-	m.db.SQL(t, restore)
+	if injectDrift {
+		m.db.SQL(t, drift)
+		m.cli(t, 7, m.applyArgs("run")...)
+		dest.AssertSQL(t, `NOT EXISTS(SELECT 1 FROM DBARK_PROBE."loss12" WHERE "id" IN (1,2))`)
+		m.db.SQL(t, restore)
+	} else {
+		// Test successful recovery under the original unbroken freeze.
+		m.stopDDL(t, testkit.BuildTagged(t, "dbark", "dm8,dbarkfaults"), "before_activation", m.applyArgs("run")...)
+	}
 	if err := os.Rename(m.file("approved"), m.file("plan")); err != nil {
 		t.Fatal(err)
 	}
 	rejectOverrides("resume", "--run-dir", "run")
+	if injectDrift && prior == "" {
+		// Reverting the value cannot erase an observed change. Only
+		// older binaries still permit the historical recovery below.
+		m.cli(t, 3, "resume", "--run-dir", "run")
+		dest.AssertSQL(t, `NOT EXISTS(SELECT 1 FROM DBARK_PROBE."loss12" WHERE "id" IN (1,2))`)
+		return
+	}
 	m.cli(t, 0, "resume", "--run-dir", "run")
 	dest.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE."loss12")=4
 AND EXISTS(SELECT 1 FROM DBARK_PROBE."loss12" WHERE "id"=1 AND TO_CHAR("tm",'HH24:MI:SS.FF6')='23:59:59.999999'

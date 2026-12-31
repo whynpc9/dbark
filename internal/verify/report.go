@@ -207,6 +207,9 @@ func newReport(r load.Run, p plan.Plan, m capture.Manifest) Report {
 		report.SourceProof = "sealed_independent_scan"
 		report.Pending = append(report.Pending, "source_changes_since_package_seal")
 	}
+	if m.Epoch.Evidence.Level == "frozen_writes" && m.Epoch.Audit == nil {
+		report.Pending = append(report.Pending, "source_unchanged_not_guaranteed_without_independent_audit")
+	}
 	if p.Scope != nil {
 		report.EnvironmentUnverified = p.Scope.Unverified
 	}

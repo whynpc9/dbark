@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 
-	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
 	"github.com/whynpc9/dbark/internal/config"
+	"github.com/whynpc9/dbark/internal/failure"
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/multiset"
+	"github.com/whynpc9/dbark/internal/operation"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/profile"
 	"github.com/whynpc9/dbark/internal/source"
@@ -25,7 +25,7 @@ import (
 // The untagged CLI can capture without linking any target database driver.
 var openDestination func(context.Context, config.Target, profile.Report, plan.Plan) (load.Destination, error)
 
-func transfer(args []string, stdout, stderr io.Writer) int {
+func transfer(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	apply := args[0] == "apply"
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	f.SetOutput(io.Discard)
@@ -53,8 +53,6 @@ func transfer(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "expected capture --plan --expected-plan-hash --freeze-evidence with --out or --package-out, or apply --expected-plan-hash --expected-capture-hash --run-dir --yes with --package or --plan and --capture")
 		return Usage
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
 	recovering := !apply && archive != "" && capture.HasSeal(archive)
 	if apply && archive != "" {
 		if !capture.SeparatePaths(archive, dir) {
@@ -83,8 +81,8 @@ func transfer(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "plan or DDL approval mismatch")
 		return Unsafe
 	}
-	if !p.Executable || p.Policy.Consistency != "frozen_writes" {
-		fmt.Fprintln(stderr, "requires an executable frozen_writes plan")
+	if !p.Executable || !capture.SupportedEvidence(p.Policy.Consistency) {
+		fmt.Fprintln(stderr, "requires an executable plan with frozen_writes or immutable_source evidence")
 		return Blocked
 	}
 	loadConfig := config.Load
@@ -187,19 +185,26 @@ func applyCapture(ctx context.Context, stdout, stderr io.Writer, c config.Config
 }
 
 func loadResult(stdout, stderr io.Writer, run load.Run, err error) int {
+	if err != nil && len(run.UnknownChunks) > 0 {
+		err = errors.Join(load.ErrUnknown, err)
+	}
 	if run.RunID != "" {
 		result := struct {
 			Result
-			RunID         string   `json:"run_id"`
-			AttemptID     string   `json:"attempt_id"`
-			Completed     int      `json:"completed_chunks"`
-			Rows          int64    `json:"loaded_rows"`
-			ChunkOutcome  string   `json:"chunk_outcome,omitempty"`
-			UnknownChunks []string `json:"unknown_chunks,omitempty"`
+			RunID         string        `json:"run_id"`
+			AttemptID     string        `json:"attempt_id"`
+			Completed     int           `json:"completed_chunks"`
+			Rows          int64         `json:"loaded_rows"`
+			ChunkOutcome  string        `json:"chunk_outcome,omitempty"`
+			UnknownChunks []string      `json:"unknown_chunks,omitempty"`
+			ErrorClass    failure.Class `json:"error_class,omitempty"`
 		}{Result: Result{Status: run.Status}, RunID: run.RunID, AttemptID: run.AttemptID,
 			Completed: run.CompletedChunks, Rows: run.LoadedRows, UnknownChunks: run.UnknownChunks}
 		if len(run.UnknownChunks) > 0 {
 			result.ChunkOutcome = "UNKNOWN"
+		}
+		if err != nil && (!interrupted(err) || failure.Classify(err) == failure.Uncertain) {
+			result.ErrorClass = failure.Classify(err)
 		}
 		if json.NewEncoder(stdout).Encode(result) != nil && err == nil {
 			return Unsafe
@@ -211,17 +216,25 @@ func loadResult(stdout, stderr io.Writer, run load.Run, err error) int {
 	return OK
 }
 
+func interrupted(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, operation.ErrStopping)
+}
+
 // Never pass driver, filesystem or decoder messages through to the operator.
 func transferError(log io.Writer, err error, fallback int) int {
 	code, msg := fallback, "unable to complete database operation"
+	kind := failure.Classify(err)
+	if errors.Is(err, failure.ErrContinuity) {
+		fmt.Fprintln(log, "source continuity lost. Restart from a new consistent source or use a completed verified package.")
+	}
 	var preflight *capture.PreflightError
 	switch {
-	case errors.Is(err, load.ErrUnknown), errors.Is(err, load.ErrGuard):
+	case kind == failure.Uncertain:
 		code, msg = Unknown, "target outcome or controller ownership requires reconciliation"
-	case errors.Is(err, artifact.ErrInvalid), errors.Is(err, target.ErrReceipt), source.IsCertificateError(source.SQLServer, err):
+	case kind == failure.Integrity:
 		code, msg = Unsafe, "artifact, identity, receipt, source content or approval mismatch"
-	case errors.Is(err, context.Canceled):
-		code, msg = Interrupted, "interrupted"
+	case errors.Is(err, failure.ErrContinuity):
+		code, msg = Blocked, "direct transfer stopped"
 	case errors.As(err, &preflight):
 		code, msg = Blocked, preflight.Error()
 	case errors.Is(err, spool.ErrLimit):
@@ -244,7 +257,12 @@ func transferError(log io.Writer, err error, fallback int) int {
 				break
 			}
 		}
+	case kind == failure.Resource:
+		code, msg = Blocked, "insufficient resources for this operation"
+	case interrupted(err):
+		fmt.Fprintln(log, "interrupted")
+		return Interrupted
 	}
-	fmt.Fprintln(log, msg)
+	fmt.Fprintln(log, "class="+string(kind), msg)
 	return code
 }

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"sync/atomic"
 
 	"github.com/whynpc9/dbark/internal/capture"
 	"github.com/whynpc9/dbark/internal/load"
@@ -28,7 +29,14 @@ func (m *migration) Store(w load.Work) target.Store[capture.Row] {
 
 type faultStore struct{ *chunkStore }
 
+// The relay accepts one connection. A retry must use a newly initialized
+// physical session, without faulting the same chunk a second time.
+var proxyUsed atomic.Bool
+
 func (s *faultStore) Begin(ctx context.Context) (target.Tx[capture.Row], error) {
+	if proxyUsed.Swap(true) {
+		return s.chunkStore.Begin(ctx)
+	}
 	e := s.endpoint
 	addr, err := netip.ParseAddrPort(os.Getenv("DBARK_TEST_PROXY"))
 	if err != nil || !addr.Addr().IsLoopback() || addr.Port() == 0 {

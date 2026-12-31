@@ -21,7 +21,7 @@ func (m migration) verify(t *testing.T, code int) verify.Report {
 	m.safe(t, doc)
 	var r verify.Report
 	if artifact.Decode([]byte(doc), &r) != nil || r.RunID == "" || r.PlanHash != m.plan.PlanHash || r.CaptureHash != m.hash ||
-		r.ReadyForCutover != (code == 0) || r.EvidenceLevel != "frozen_writes" || r.BucketBits != m.plan.Verification.BucketBits {
+		r.ReadyForCutover != (code == 0) || r.EvidenceLevel != m.plan.Policy.Consistency || r.BucketBits != m.plan.Verification.BucketBits {
 		t.Fatal("invalid verification report")
 	}
 	run, err := load.Read(m.file("run"))

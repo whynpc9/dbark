@@ -28,7 +28,7 @@ func (r *Reader) Count(ctx context.Context, o plan.Entry) (int64, error) {
 	ctx, check := source.CheckMessages(ctx)
 	err = conn.QueryRowContext(ctx, "SELECT COUNT_BIG(*) FROM "+o.Qualified()).Scan(&n)
 	if err != nil {
-		return 0, err
+		return 0, r.sourceError(ctx, err)
 	}
 	return n, check()
 }
@@ -79,7 +79,7 @@ func (r *Reader) Recheck(ctx context.Context, c config.Config) error {
 	}
 	fresh := *r
 	if err := fresh.initialize(ctx, c); err != nil {
-		return err
+		return r.sourceError(ctx, err)
 	}
-	return fresh.CheckEpoch(r.Epoch)
+	return r.sourceError(ctx, fresh.CheckEpoch(r.Epoch))
 }

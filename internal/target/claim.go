@@ -12,6 +12,7 @@ import (
 type State string
 
 const (
+	NotStarted  State = "not_started"
 	Committed   State = "committed"
 	AlreadyDone State = "already_done"
 	RolledBack  State = "rolled_back"
@@ -89,11 +90,17 @@ func Reconcile[T any](ctx context.Context, store Store[T], key Key) (Result, err
 
 func claimed[T any](ctx context.Context, store Store[T], key Key, load func(Writer[T]) (Draft, error)) (Result, error) {
 	unknown := Result{State: Unknown}
+	before := unknown
+	if load != nil {
+		// A failed read or Begin cannot have written this attempt's data.
+		// A reconciliation probe still has an earlier unknown to resolve.
+		before.State = NotStarted
+	}
 	if err := ctx.Err(); err != nil {
-		return unknown, err
+		return before, err
 	}
 	if key.ID == "" || key.Descriptor == "" {
-		return unknown, ErrIncomplete
+		return before, ErrIncomplete
 	}
 	read := func() (Result, bool, error) {
 		r, found, err := store.Read(ctx, key.ID)
@@ -106,11 +113,14 @@ func claimed[T any](ctx context.Context, store Store[T], key Key, load func(Writ
 		return Result{State: AlreadyDone, Receipt: r}, true, nil
 	}
 	if result, found, err := read(); err != nil || found {
+		if !found {
+			return before, err
+		}
 		return result, err
 	}
 	tx, err := store.Begin(ctx)
 	if err != nil {
-		return unknown, err
+		return before, err
 	}
 	finished := false
 	defer func() {
@@ -125,6 +135,11 @@ func claimed[T any](ctx context.Context, store Store[T], key Key, load func(Writ
 			return unknown, errors.Join(err, rb)
 		}
 		if !errors.Is(err, ErrClaimConflict) {
+			// Rolling back our waiter proves nothing about an older
+			// owner. Keep a cancelled wait unresolved.
+			if ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+				return before, err
+			}
 			return unknown, err
 		}
 		result, found, err := read()

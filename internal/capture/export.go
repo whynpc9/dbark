@@ -103,6 +103,9 @@ func (r *Reader) Export(ctx context.Context, c config.Config, dir, out string) (
 		return Manifest{}, err
 	}
 	defer s.Close()
+	if err := r.TrackSource(dir); err != nil {
+		return Manifest{}, err
+	}
 	begin := startFile{Version: spool.Version, ID: s.ID, Mode: mode, Folder: folder}
 	var first spool.Ref
 	if s.Has(spool.Start) {
@@ -129,7 +132,7 @@ func (r *Reader) Export(ctx context.Context, c config.Config, dir, out string) (
 		if mode == tablesOnly && !o.Spool {
 			continue
 		}
-		if err := r.CheckFreeze(); err != nil {
+		if err := r.CheckSource(ctx); err != nil {
 			return Manifest{}, err
 		}
 		record, ref, err := r.exportTable(ctx, s, first, o, m.Tables[i])
@@ -267,6 +270,13 @@ func (r *Reader) exportBlocks(ctx context.Context, s *spool.Store, o plan.Entry,
 		}
 		block := t.block(r, o, n)
 		name := dataName(o.StableID, n)
+		// A heap retains a single cursor. Reused files need no cursor.
+		// Neither path pins a fresh source session for every block.
+		if heap || s.Has(name) {
+			if err := r.CheckSource(ctx); err != nil {
+				return err
+			}
+		}
 		if !heap && s.Has(name) {
 			// Reuse only under the authenticated start epoch. Readback
 			// below checks the exact range, order and original digest.

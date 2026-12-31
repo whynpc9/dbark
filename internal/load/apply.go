@@ -8,6 +8,7 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
+	"github.com/whynpc9/dbark/internal/operation"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/target"
 )
@@ -36,6 +37,9 @@ func Apply(ctx context.Context, dir string, src *capture.Reader, m capture.Manif
 		return Run{}, err
 	}
 	defer func() { err = run.recordFailure(dir, err) }()
+	if err := reader.TrackSource(dir); err != nil {
+		return run, err
+	}
 	b, err := run.prepare(ctx, dir, &reader, m, dst)
 	if err != nil {
 		return run, err
@@ -116,7 +120,7 @@ func (r *Run) continueLoad(ctx context.Context, dir string, src *capture.Reader,
 			if !foreign && entry.Direct == nil {
 				continue
 			}
-			if err := src.CheckFreeze(); err != nil {
+			if err := src.CheckSource(ctx); err != nil {
 				return err
 			}
 			if err := dst.Finalize(ctx, entry, r.Tables[i], foreign, src.CheckFreeze); err != nil {
@@ -124,7 +128,7 @@ func (r *Run) continueLoad(ctx context.Context, dir string, src *capture.Reader,
 			}
 		}
 	}
-	if err := src.CheckFreeze(); err != nil {
+	if err := src.CheckSource(ctx); err != nil {
 		return err
 	}
 	if len(m.Generators) > 0 {
@@ -199,6 +203,7 @@ func (r *Run) loadTable(parent context.Context, src *capture.Reader, dst Loader,
 			if err == nil {
 				r.CompletedChunks++
 				r.LoadedRows += c.Rows
+				operation.Confirmed(ctx, r.LoadedRows)
 			} else if errors.Is(err, ErrUnknown) {
 				r.UnknownChunks = append(r.UnknownChunks, c.ID)
 			}
@@ -208,7 +213,7 @@ func (r *Run) loadTable(parent context.Context, src *capture.Reader, dst Loader,
 	if err != nil {
 		return err
 	}
-	if err := src.CheckFreeze(); err != nil {
+	if err := src.CheckSource(parent); err != nil {
 		return err
 	}
 	return dst.CompleteTable(parent, g, table)
@@ -233,6 +238,9 @@ func dispatch(parent context.Context, limit int, chunks []capture.Chunk, write f
 					return
 				}
 				if err := write(ctx, c); err != nil {
+					if errors.Is(err, operation.ErrStopping) {
+						return
+					}
 					if errors.Is(err, ErrUnknown) || errors.Is(err, ErrGuard) {
 						unknown.Do(func() { ambiguous = err })
 					}
@@ -245,6 +253,8 @@ func dispatch(parent context.Context, limit int, chunks []capture.Chunk, write f
 send:
 	for _, c := range chunks {
 		select {
+		case <-operation.Stopping(ctx):
+			break send
 		case <-ctx.Done():
 			break send
 		case jobs <- c:
@@ -253,20 +263,25 @@ send:
 	close(jobs)
 	workers.Wait()
 	if ambiguous != nil {
-		return ambiguous
+		return errors.Join(ambiguous, context.Cause(ctx))
 	}
-	return context.Cause(ctx)
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	select {
+	case <-operation.Stopping(ctx):
+		return operation.ErrStopping
+	default:
+		return nil
+	}
 }
 
 func (id Identity) write(ctx context.Context, src *capture.Reader, dst Loader, entry plan.Entry, g Generation, c capture.Chunk) error {
-	if err := src.CheckFreeze(); err != nil {
-		return err
-	}
 	work, err := id.Work(entry, g, c)
 	if err != nil {
 		return err
 	}
-	result, err := target.WriteClaimed(ctx, dst.Store(work), work.Key, func(write target.Writer[capture.Row]) (target.Draft, error) {
+	result, err := writeChunk(ctx, src, dst, work, func(ctx context.Context, write target.Writer[capture.Row]) (target.Draft, error) {
 		return src.Transfer(ctx, entry, c, write)
 	})
 	if err != nil {

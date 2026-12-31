@@ -11,6 +11,7 @@ import (
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/config"
+	"github.com/whynpc9/dbark/internal/failure"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/profile"
 	"github.com/whynpc9/dbark/internal/source"
@@ -19,14 +20,16 @@ import (
 // Reader verifies the operator's freeze assertion and the database identity
 // on every new read. It never changes a source setting or claims a snapshot.
 type Reader struct {
-	db       *sql.DB
-	archive  *archiveReader
-	path     string
-	SpoolDir string
-	Plan     plan.Plan
-	Epoch    Epoch
-	Limits   config.Limits
-	Profile  profile.Report
+	db         *sql.DB
+	continuity *continuity
+	archive    *archiveReader
+	path       string
+	auditPath  string
+	SpoolDir   string
+	Plan       plan.Plan
+	Epoch      Epoch
+	Limits     config.Limits
+	Profile    profile.Report
 }
 
 func evidenceAt(path string, p plan.Plan, at time.Time) (Freeze, string, error) {
@@ -40,7 +43,10 @@ func evidenceAt(path string, p plan.Plan, at time.Time) (Freeze, string, error) 
 }
 
 func checkEvidence(f Freeze, p plan.Plan, now time.Time) (string, error) {
-	if f.FormatVersion != 1 || f.Level != "frozen_writes" || p.Policy.Consistency != f.Level ||
+	if !SupportedEvidence(f.Level) || p.Policy.Consistency != f.Level ||
+		(f.FormatVersion != 1 && f.FormatVersion != 2) ||
+		f.FormatVersion == 1 && (f.Level != "frozen_writes" || f.AuditID != "") ||
+		f.FormatVersion == 2 && (strings.TrimSpace(f.AuditID) == "" || f.ValidUntil == nil) ||
 		!f.WritesStopped || !f.Drained || !f.SchemaFrozen || strings.TrimSpace(f.Description) == "" ||
 		f.FrozenAt.IsZero() || f.FrozenAt.After(now) || f.ValidUntil != nil && !now.Before(*f.ValidUntil) {
 		return "", ErrFreeze
@@ -55,12 +61,18 @@ func (r *Reader) CheckFreeze() error {
 	if r.offline() {
 		return nil
 	}
+	if r.continuity != nil && r.continuity.lost.Load() {
+		return failure.ErrContinuity
+	}
 	_, hash, err := evidenceAt(r.path, r.Plan, time.Now())
 	if err != nil {
-		return err
+		return r.invalidate(err)
 	}
 	if hash != r.Epoch.EvidenceHash {
-		return ErrFreeze
+		return r.invalidate(ErrFreeze)
+	}
+	if err := r.checkAudit(); err != nil {
+		return r.invalidate(err)
 	}
 	return nil
 }
@@ -95,6 +107,10 @@ func Open(ctx context.Context, c config.Config, p plan.Plan, path string) (*Read
 	if !f.coversGenerators(p.Generators()) {
 		return nil, ErrGenerators
 	}
+	audit, err := readAudit(c.Source.AuditFile, f)
+	if err != nil {
+		return nil, err
+	}
 	report, err := profile.Read(c.Target.ProfileFile)
 	if err != nil || report.Profile.ID != p.Target.ProfileID {
 		return nil, artifact.ErrInvalid
@@ -111,9 +127,18 @@ func Open(ctx context.Context, c config.Config, p plan.Plan, path string) (*Read
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(c.Limits.Workers)
-	r := &Reader{db: db, path: path, SpoolDir: c.Security.SpoolDir, Plan: p, Limits: c.Limits, Profile: report,
-		Epoch: Epoch{Evidence: f, EvidenceHash: sum, DriverSHA256: driver.SHA256}}
+	// A heap keeps its cursor pinned across file or transaction boundaries.
+	// Reserve a second session for identity checks even with one worker.
+	connections := c.Limits.Workers
+	for _, entry := range p.Tables() {
+		if entry.Direct != nil || entry.Spool {
+			connections = max(connections, 2)
+			break
+		}
+	}
+	db.SetMaxOpenConns(connections)
+	r := &Reader{db: db, path: path, auditPath: c.Source.AuditFile, SpoolDir: c.Security.SpoolDir, Plan: p, Limits: c.Limits, Profile: report,
+		Epoch: Epoch{Evidence: f, EvidenceHash: sum, DriverSHA256: driver.SHA256, Audit: audit}}
 	if err := r.initialize(ctx, c); err != nil {
 		db.Close()
 		return nil, err
@@ -126,7 +151,7 @@ func (r *Reader) initialize(ctx context.Context, c config.Config) error {
 	if err != nil {
 		return err
 	}
-	r.Epoch.SourceIdentity, err = identity(ctx, conn, r.Plan)
+	r.Epoch.SourceIdentity, err = r.identify(ctx, conn)
 	conn.Close()
 	if err != nil {
 		return err
@@ -179,20 +204,29 @@ func (r *Reader) CheckEpoch(want Epoch) error {
 }
 
 func (r *Reader) pin(ctx context.Context) (*sql.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := r.CheckFreeze(); err != nil {
 		return nil, err
 	}
 	c, err := r.db.Conn(ctx)
 	if err != nil {
-		return nil, err
+		return nil, r.sourceError(ctx, err)
 	}
-	id, err := identity(ctx, c, r.Plan)
+	id, err := r.identify(ctx, c)
 	if err != nil || id != r.Epoch.SourceIdentity {
 		c.Close()
 		if err != nil {
-			return nil, err
+			return nil, r.sourceError(ctx, err)
 		}
-		return nil, artifact.ErrInvalid
+		return nil, r.invalidate(artifact.ErrInvalid)
+	}
+	// Connection acquisition and session initialization can outlive
+	// the evidence checked at entry, especially while reconnecting.
+	if err := r.CheckFreeze(); err != nil {
+		c.Close()
+		return nil, err
 	}
 	return c, nil
 }

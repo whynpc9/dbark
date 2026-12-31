@@ -84,7 +84,7 @@ func (r *Reader) positions(ctx context.Context) ([]Position, error) {
 				sql.Named("name", o.Qualified()), sql.Named("ordinal", o.Counter.Column)).Scan(&p.Current, &p.LastUsed)
 		}
 		if err != nil {
-			return nil, err
+			return nil, r.sourceError(ctx, err)
 		}
 		if err = check(); err != nil {
 			return nil, err

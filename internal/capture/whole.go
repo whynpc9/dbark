@@ -7,6 +7,7 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/multiset"
+	"github.com/whynpc9/dbark/internal/operation"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/value"
 )
@@ -60,12 +61,15 @@ func (r Reader) TransferWhole(ctx context.Context, o plan.Entry, t Table, commit
 	r.Limits.MemoryBudgetBytes -= limit
 	maxRows := min(r.Limits.BatchRows, r.Plan.Chunking.TargetRows)
 	var batch []Row
+	read, report := operation.RowCounter(ctx)
+	defer report()
 	var used, seen int64
 	d := newDigest(t.ID)
 	flush := func() error {
 		if err := r.CheckFreeze(); err != nil {
 			return err
 		}
+		report()
 		if err := commit(batch, d.sum()); err != nil {
 			return err
 		}
@@ -75,8 +79,9 @@ func (r Reader) TransferWhole(ctx context.Context, o plan.Entry, t Table, commit
 	}
 	observed := domains(o)
 	full, err := r.whole(ctx, o, observed, func(row decoded) error {
+		read()
 		if seen >= t.Rows {
-			return artifact.ErrInvalid
+			return r.invalidate(artifact.ErrInvalid)
 		}
 		charge := row.size + int64(32+32*len(row.projected))
 		if charge > limit {
@@ -99,7 +104,7 @@ func (r Reader) TransferWhole(ctx context.Context, o plan.Entry, t Table, commit
 		return err
 	}
 	if !t.matchesWhole(full, observed) {
-		return artifact.ErrInvalid
+		return r.invalidate(artifact.ErrInvalid)
 	}
 	// Also commit an explicit zero-row receipt for an empty heap.
 	return flush()

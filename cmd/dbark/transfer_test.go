@@ -94,6 +94,11 @@ security: {encryption_key_env: KEY8}
 
 func (m *migration) approve(t *testing.T) {
 	t.Helper()
+	m.approveMode(t, "frozen_writes")
+}
+
+func (m *migration) approveMode(t *testing.T, mode string) {
+	t.Helper()
 	// Replanning against a different schema or target needs fresh approvals.
 	m.yaml, _, _ = strings.Cut(m.yaml, "policy: {type_approvals:")
 	writeFile(t, m.file("migration.yaml"), []byte(m.yaml))
@@ -111,7 +116,11 @@ func (m *migration) approve(t *testing.T) {
 	if json.Unmarshal([]byte(readFile(t, m.file("review/plan.json"))), &review) != nil {
 		t.Fatal("invalid review")
 	}
-	m.yaml += approveFixtureTypes(t, review)
+	policy := approveFixtureTypes(t, review)
+	if mode != "frozen_writes" {
+		policy = strings.Replace(policy, "]}", "], consistency: "+mode+"}", 1)
+	}
+	m.yaml += policy
 	writeFile(t, m.file("migration.yaml"), []byte(m.yaml))
 	result := m.cli(t, 0, "plan", "--config", "migration.yaml", "--inventory", "inv.json", "--out", "approved")
 	var summary struct {
@@ -155,7 +164,7 @@ func (m *migration) capture(t *testing.T, name string, code int) capture.Manifes
 	m.safe(t, readFile(t, m.file(name)))
 	var h capture.Header
 	if json.Unmarshal([]byte(out), &h) != nil || h.Status != "captured" || h.ReadyForCutover || h.PlanHash != m.plan.PlanHash ||
-		h.Level != "frozen_writes" || len(h.SourceIdentity) != 64 || len(h.EvidenceHash) != 64 || len(h.CaptureHash) != 64 {
+		h.Level != m.plan.Policy.Consistency || len(h.SourceIdentity) != 64 || len(h.EvidenceHash) != 64 || len(h.CaptureHash) != 64 {
 		t.Fatal("invalid capture summary")
 	}
 	m.hash = h.CaptureHash

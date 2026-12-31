@@ -6,8 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"os/signal"
 	"path/filepath"
 
 	"github.com/whynpc9/dbark/internal/capture"
@@ -110,7 +108,7 @@ func (paths runFiles) inputs(ctx context.Context, log io.Writer, c config.Config
 	return src, m, OK
 }
 
-func recovery(args []string, stdout, stderr io.Writer) int {
+func recovery(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	resume := args[0] == "resume"
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	f.SetOutput(io.Discard)
@@ -136,8 +134,6 @@ func recovery(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "invalid recovery binding or target")
 		return Unsafe
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
 	if !resume {
 		report, err := profile.Read(c.Target.ProfileFile)
 		if err != nil || report.Profile.ID != b.ProfileID {

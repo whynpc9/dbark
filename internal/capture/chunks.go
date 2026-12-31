@@ -9,6 +9,7 @@ import (
 	"hash"
 
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/operation"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/target"
 )
@@ -93,6 +94,8 @@ func (r *Reader) Capture(ctx context.Context) (Manifest, error) {
 }
 
 func (r *Reader) initial(ctx context.Context) (Manifest, error) {
+	read, report := operation.RowCounter(ctx)
+	defer report()
 	m := Manifest{FormatVersion: versionFor(r.Plan), Encoding: EncodingFor(r.Plan.Rules), PlanHash: r.Plan.PlanHash, Epoch: r.Epoch}
 	gens, tables := r.Plan.Generators(), r.Plan.Tables()
 	m.Tables = make([]Table, 0, len(tables))
@@ -103,6 +106,7 @@ func (r *Reader) initial(ctx context.Context) (Manifest, error) {
 		b.table.Preflight = domains(o)
 		bound := columns[o.StableID]
 		observe := func(row decoded) error {
+			read()
 			for _, c := range bound {
 				if err := m.Generators[c.index].observe(row.projected[c.field]); err != nil {
 					return err
@@ -151,7 +155,7 @@ func (r *Reader) initial(ctx context.Context) (Manifest, error) {
 	if err := r.CheckGenerators(ctx); err != nil {
 		return Manifest{}, err
 	}
-	if err := r.CheckFreeze(); err != nil {
+	if err := r.CheckSource(ctx); err != nil {
 		return Manifest{}, err
 	}
 	return m, m.validate(r.Plan, true)
@@ -160,6 +164,8 @@ func (r *Reader) initial(ctx context.Context) (Manifest, error) {
 // Transfer is called only by WriteClaimed after the unique claim succeeds.
 // A mismatch, cancellation or non-EOF error rolls back the entire chunk.
 func (r *Reader) Transfer(ctx context.Context, o plan.Entry, c Chunk, write target.Writer[Row]) (target.Draft, error) {
+	read, report := operation.RowCounter(ctx)
+	defer report()
 	d := newDigest(o.StableID)
 	limit := min(r.Limits.BatchBytes, r.Limits.MemoryBudgetBytes/int64(r.Limits.Workers))
 	var batch []Row
@@ -177,8 +183,9 @@ func (r *Reader) Transfer(ctx context.Context, o plan.Entry, c Chunk, write targ
 		return nil
 	}
 	err := r.transferScan(ctx, o, c, func(_ int64, row decoded) error {
+		read()
 		if d.rows >= c.Rows {
-			return artifact.ErrInvalid
+			return r.invalidate(artifact.ErrInvalid)
 		}
 		// Charge the owned slice and interfaces even for all-NULL values.
 		charge := row.size + int64(32+32*len(row.projected))
@@ -201,7 +208,7 @@ func (r *Reader) Transfer(ctx context.Context, o plan.Entry, c Chunk, write targ
 		return target.Draft{}, err
 	}
 	if d.rows != c.Rows || d.sum() != c.Digest {
-		return target.Draft{}, artifact.ErrInvalid
+		return target.Draft{}, r.invalidate(artifact.ErrInvalid)
 	}
 	if err := flush(); err != nil {
 		return target.Draft{}, err

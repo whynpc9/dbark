@@ -370,7 +370,8 @@ func openArchive(ctx context.Context, c config.Config, path, mode, approved stri
 	}
 	ep := m.Epoch
 	sum, err := checkEvidence(ep.Evidence, p, sealed.SealedAt)
-	if err != nil || sum != ep.EvidenceHash || !isHex(ep.SourceIdentity, 64) || !isHex(ep.DriverSHA256, 64) {
+	if err != nil || sum != ep.EvidenceHash || !ep.Audit.covers(ep.Evidence, sealed.SealedAt) ||
+		!isHex(ep.SourceIdentity, 64) || !isHex(ep.DriverSHA256, 64) {
 		return nil, Manifest{}, artifact.ErrInvalid
 	}
 	report, err := profile.Read(c.Target.ProfileFile)

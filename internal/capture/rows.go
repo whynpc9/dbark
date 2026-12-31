@@ -358,7 +358,7 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, observati
 	ctx, check := source.CheckMessages(ctx)
 	rows, err := conn.QueryContext(ctx, q, args...)
 	if err != nil {
-		return err
+		return r.sourceError(ctx, err)
 	}
 	stream := source.NewStream(rows, len(o.Columns))
 	defer stream.Close()
@@ -387,7 +387,7 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, observati
 		}
 	}
 	if err = stream.Err(); err != nil {
-		return err
+		return r.sourceError(ctx, err)
 	}
 	if err := check(); err != nil {
 		return err
