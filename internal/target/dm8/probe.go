@@ -83,7 +83,7 @@ func Run(ctx context.Context, dsn, caFile string, n int) (*profile.Report, bool,
 	}
 	f := &fixture{db: db, endpoint: e, base: base, control: c}
 	f.run(ctx, r, n)
-	if n := peakRSS(); n > 0 {
+	if n := target.PeakRSS(); n > 0 {
 		r.Record("process_peak_rss", profile.Supported, "process high-water mark before publication, not a memory bound", "Linux getrusage RUSAGE_SELF")
 		r.VerifiedBytes("process_peak_rss", n)
 	} else {

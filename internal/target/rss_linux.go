@@ -1,10 +1,10 @@
-//go:build dm8 && linux
+//go:build linux
 
-package dm8
+package target
 
 import "golang.org/x/sys/unix"
 
-func peakRSS() int64 {
+func PeakRSS() int64 {
 	var u unix.Rusage
 	if unix.Getrusage(unix.RUSAGE_SELF, &u) != nil {
 		return 0
