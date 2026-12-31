@@ -20,12 +20,19 @@ func (m *migration) CompleteTable(ctx context.Context, g load.Generation, t capt
 	if err := m.Check(ctx); err != nil {
 		return err
 	}
+	if err := m.checkChunks(ctx, g, t); err != nil {
+		return err
+	}
+	return m.publishTable(ctx, g, t)
+}
+
+func (m *migration) checkChunks(ctx context.Context, g load.Generation, t capture.Table) error {
 	id := m.owner
 	remaining := make(map[string]capture.Chunk, len(t.Chunks))
 	for _, chunk := range t.Chunks {
 		remaining[chunk.ID] = chunk
 	}
-	rows, err := m.control.QueryContext(ctx, `SELECT CHUNK_ID,DESCRIPTOR_HASH,ROW_QTY,DATA_DIGEST,
+	rows, err := m.control.QueryContext(ctx, `SELECT CHUNK_ID,DESCRIPTOR_HASH,COALESCE(ROW_QTY,-1),COALESCE(DATA_DIGEST,'-'),
         CASE WHEN COMPLETED=1 AND CLAIM_SID=FINAL_SID AND CLAIM_XID=FINAL_XID
             AND PLAN_HASH=? AND CAPTURE_HASH=? AND PHYSICAL_ID=? THEN 1 ELSE 0 END
         FROM CHUNK_RECEIPTS WHERE RUN_ID=? AND TABLE_ID=? AND GENERATION_NO=?`,
@@ -57,6 +64,11 @@ func (m *migration) CompleteTable(ctx context.Context, g load.Generation, t capt
 	if len(remaining) != 0 {
 		return target.ErrReceipt
 	}
+	return nil
+}
+
+func (m *migration) publishTable(ctx context.Context, g load.Generation, t capture.Table) error {
+	id := m.owner
 	sum, err := artifact.Hash(t)
 	if err != nil {
 		return err
