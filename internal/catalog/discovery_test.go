@@ -7,7 +7,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/catalog"
 )
 
@@ -76,7 +75,7 @@ func TestDatabaseChecklistAndSelectedInventory(t *testing.T) {
 	} {
 		inv := seal(snapshot([]catalog.Key{inside, outside}))
 		edit(&inv)
-		inv.InventoryHash, _ = artifact.Hash(inv.Snapshot)
+		inv.InventoryHash, _ = inv.Snapshot.Hash()
 		if _, err := read(inv); err == nil {
 			t.Fatal("accepted inconsistent self-hashed inventory")
 		}

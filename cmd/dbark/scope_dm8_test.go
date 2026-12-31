@@ -87,9 +87,21 @@ CREATE VIEW archive.v AS SELECT a.id FROM archive.[select] a JOIN sales.[select]
 	if err != nil || !inv.Complete || len(inv.Objects) != 8 {
 		t.Fatal("unexpected inventory", err, inv.Gaps)
 	}
+	// Simulate a different inspection host while keeping the actual target
+	// profile. Capture, apply, resume and verify will re-inspect locally.
+	platform := "windows/amd64"
+	if inv.Discovery.Environment.ClientPlatform == platform {
+		platform = "linux/amd64"
+	}
+	inv.Discovery.Environment.ClientPlatform = platform
+	remote, err := catalog.Seal(inv.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, m.file("remote.json"), []byte(encode(remote)))
 	makePlan := func(dir string, code int) plan.Plan {
 		t.Helper()
-		out := m.cli(t, code, "plan", "--config", "migration.yaml", "--inventory", "inv.json", "--out", dir)
+		out := m.cli(t, code, "plan", "--config", "migration.yaml", "--inventory", "remote.json", "--out", dir)
 		var h struct {
 			Hash string `json:"plan_hash"`
 		}
@@ -99,6 +111,9 @@ CREATE VIEW archive.v AS SELECT a.id FROM archive.[select] a JOIN sales.[select]
 		p, err := plan.Read(m.file(dir+"/plan.json"), h.Hash)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if p.Scope.Environment.ClientPlatform != platform {
+			t.Fatal("inspection platform disclosure lost")
 		}
 		return p
 	}

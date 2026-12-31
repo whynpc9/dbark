@@ -183,7 +183,7 @@ func (i *Inventory) normalize(verify bool) error {
 			return artifact.ErrInvalid
 		}
 	}
-	hash, err := artifact.Hash(i.Snapshot)
+	hash, err := i.Snapshot.Hash()
 	if err != nil {
 		return err
 	}
@@ -192,6 +192,17 @@ func (i *Inventory) normalize(verify bool) error {
 	}
 	i.InventoryHash = hash
 	return nil
+}
+
+// Hash expects a normalized snapshot. Copy the disclosure before omitting
+// the inspector's platform so the published inventory still records it.
+func (s Snapshot) Hash() (string, error) {
+	if s.Discovery != nil {
+		d := *s.Discovery
+		d.Environment = d.Environment.ForHash()
+		s.Discovery = &d
+	}
+	return artifact.Hash(s)
 }
 
 func Read(path string) (Inventory, error) {

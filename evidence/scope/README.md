@@ -69,6 +69,8 @@ policy:
 
 `discovery.environment` 记录源端版本类型、兼容级别、排序规则、代码页、时区、表和视图数量、客户端平台及能从构建信息核对的驱动。源版本见 `source.product_version`，目标版本、模式、驱动和会话设置见绑定的目标档案。`scope.unverified` 汇总尚未核实的启动条件，例如最大表、行和单值，冻结责任与窗口，磁盘、日志、临时空间，专用 schema、控制表与暂存权限，网络及 TLS 细节。配置预算不能证明实际容量。校验报告沿用 `environment_unverified` 披露这些项，另用 `unverified` 标记本轮校验本身的缺口。操作员仍需核实环境并决定切换。
 
+检查端平台仅用于披露。`inventory.json` 的 `discovery.environment.client_platform` 和 `plan.json` 的 `scope.source_environment.client_platform` 保留运行 `inspect` 的客户端平台。计算 `inventory_hash` 和 `plan_hash` 时将副本中的该值置为空字符串。换一台客户端复查相同的源目录时，前缀和排除审批仍然有效。源驱动、排序规则等信息仍参与摘要。DM8 执行端仍须匹配目标档案已实测的平台、工具链和驱动。
+
 ## 复现和兼容性
 
 2026-12-31 使用 Go 1.27.4、Linux amd64、CGO 关闭、SQL Server 2022 CU27 和 DM8 244896，在获授权的隔离环境运行。准备要求见[源端](../source/README.md)和[目标端](../dm8/README.md)。
@@ -76,6 +78,7 @@ policy:
 - `make test` 覆盖[配置校验](../../internal/config/config_test.go)、[整库清单一致性](../../internal/catalog/discovery_test.go)、[名称冲突与审批](../../internal/plan/names_test.go)和[排除边界](../../internal/plan/scope_test.go)。
 - `make integration-scope` 运行[受限 SQL Server 账号测试](../../internal/catalog/sqlserver_test.go)。覆盖不可读的目录和表达式依赖、被隐藏的视图、加密定义、跨 schema 行过滤与历史表。
 - 同一命令的[双库测试](../../cmd/dbark/scope_dm8_test.go)核对整库十项、所选八项、批准三项、排除五项。未映射同名表时无 DDL。批准后分别读回 11 和 22，长中文表名、主键和经批准的时间转换均通过恢复及校验。更改排除原因后装载与恢复均返回 7。向目标加一行后校验返回 6，`scope_complete=false`，五项排除记录仍在。
+- 双库测试将检查端平台模拟为 `windows/amd64`，由 `linux/amd64` 执行封存、装载、恢复和校验。该实验只验证跨客户端重查时的摘要一致性，Windows 实机连接仍需另行验证。[审批回归测试](../../internal/plan/scope_test.go)还验证了改变源库排序规则会使旧审批失效。
 
 既有 v1–v3 计划保留原清单、配置、审批、目标档案和编码。重验时识别匹配的旧报告，生成 v3 报告，标明 `legacy_selected_only`，不补造整库范围。旧程序不能读取新报告，升级前请归档旧报告。需要新映射、预期清单或排除时，重新检查、审批和封存。v1 和 v2 的复现见[类型](../types/README.md)与[转换](../transformations/README.md)实验。以下命令增加从 #59 创建的 v3 运行复验。
 

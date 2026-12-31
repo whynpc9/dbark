@@ -122,3 +122,66 @@ func TestExclusionCannotHideVisibilityGapsOrDependencies(t *testing.T) {
 		t.Fatal("dangling reference allowed")
 	}
 }
+
+func TestInspectionPlatformDoesNotInvalidateApprovals(t *testing.T) {
+	c, err := config.Load("../../examples/migration.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := profile.Read("../../evidence/dm8/gateway/profile.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory := func(platform, collation string) catalog.Inventory {
+		t.Helper()
+		table := basicTable("keep")
+		view := catalog.Object{Schema: "dbo", Kind: "view", Name: "skip"}
+		inv, err := catalog.Seal(catalog.Snapshot{
+			Source:  catalog.Source{Kind: "sqlserver", Database: "db", ProductVersion: "16", ServerFingerprint: "fp", Schemas: c.Source.Schemas},
+			Objects: []catalog.Object{table, view},
+			Discovery: &catalog.Discovery{
+				Database:    []catalog.Key{table.Key(), view.Key()},
+				Environment: catalog.Environment{ClientPlatform: platform, Collation: collation},
+			},
+		})
+		if err != nil || inv.Discovery.Environment.ClientPlatform != platform {
+			t.Fatal("sealing lost platform disclosure", err)
+		}
+		return inv
+	}
+	linux := inventory("linux/amd64", "Latin1_General_100_CS_AS")
+	windows := inventory("windows/amd64", "Latin1_General_100_CS_AS")
+	if linux.InventoryHash != windows.InventoryHash {
+		t.Error("inspection platform changed inventory hash")
+	}
+	c.Target.SchemaMappings[0].Prefix = "d_"
+	c.Policy.PrefixApproval = &config.Approval{Ref: "MAP-13"}
+	viewID := (catalog.Key{Schema: "dbo", Kind: "view", Name: "skip"}).ID(linux.Source)
+	c.Policy.Exclusions = []config.Exclusion{{ObjectID: viewID, Reason: "manual deployment", Approval: config.Approval{Ref: "EXC-13"}}}
+	draft, err := plan.Build(linux, c, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Policy.PrefixApproval.Hash = draft.Scope.Prefix.Hash
+	for _, o := range draft.Objects {
+		if o.Exclusion != nil {
+			c.Policy.Exclusions[0].Hash = o.Exclusion.Hash
+		}
+	}
+	p, err := plan.Build(linux, c, r)
+	if err != nil || !p.Executable || p.Scope.Environment.ClientPlatform != "linux/amd64" {
+		t.Fatal("expected executable plan with platform disclosure", err)
+	}
+	q, err := p.Rebuild(windows, c, r)
+	if err != nil || !q.Executable || q.PlanHash != p.PlanHash || q.Scope.Environment.ClientPlatform != "windows/amd64" {
+		t.Fatal("another inspection client invalidated the approved plan", err)
+	}
+	q.Scope.Environment.Collation = "Latin1_General_100_CI_AS"
+	if hash, err := q.Hash(); err != nil || hash == p.PlanHash {
+		t.Fatal("plan hash ignored a source collation edit", err)
+	}
+	changed := inventory("windows/amd64", "Latin1_General_100_CI_AS")
+	if q, err := p.Rebuild(changed, c, r); err != nil || q.Executable || q.PlanHash == p.PlanHash || q.InventoryHash == p.InventoryHash {
+		t.Fatal("source collation change failed to invalidate approval", err)
+	}
+}

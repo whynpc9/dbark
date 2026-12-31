@@ -317,6 +317,11 @@ func (c Contract) ordered() []Entry {
 }
 
 func (c Contract) Hash() (string, error) {
+	if c.Scope != nil {
+		scope := *c.Scope
+		scope.Environment = scope.Environment.ForHash()
+		c.Scope = &scope
+	}
 	c.Objects = c.ordered()
 	for i, o := range c.Objects {
 		if o.StableID == "" || (i > 0 && o.StableID == c.Objects[i-1].StableID) {

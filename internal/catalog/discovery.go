@@ -68,6 +68,14 @@ type Environment struct {
 	Unverified     []string        `json:"unverified"`
 }
 
+// ForHash retains source properties and driver provenance, but the host
+// that inspected the catalog is only a disclosure. The target profile
+// independently binds the tested execution platform.
+func (e Environment) ForHash() Environment {
+	e.ClientPlatform = ""
+	return e
+}
+
 type Discovery struct {
 	Database []Key `json:"database_objects"`
 	// An explicitly empty expectation is distinct from no checklist.
