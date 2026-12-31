@@ -3,23 +3,24 @@
 package capture
 
 import (
-	"crypto/aes"
 	"crypto/cipher"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/spool"
 )
 
 const (
-	FormatVersion     = 3
+	FormatVersion     = 4
+	directVersion     = 3
 	generatorVersion  = 2
 	LegacyEncoding    = "sqlserver_basic_v1"
 	Encoding          = "sqlserver_core_v2"
@@ -62,15 +63,23 @@ type Manifest struct {
 	PlanHash      string         `json:"plan_hash"`
 	Epoch         Epoch          `json:"source_epoch"`
 	Tables        []Table        `json:"tables"`
+	Archive       *Archive       `json:"archive,omitempty"`
 	Generators    []Continuation `json:"generators,omitempty"`
+
+	// The package authenticates this timestamp outside the capture hash.
+	// Preserve it when reissuing the public header after a lost response.
+	sealedAt time.Time
 }
 
 func versionFor(p plan.Plan) int {
 	if p.FormatVersion < plan.GeneratorVersion {
 		return 1
 	}
-	if p.FormatVersion < plan.FormatVersion {
+	if p.FormatVersion < plan.DirectVersion {
 		return generatorVersion
+	}
+	if p.FormatVersion < plan.FormatVersion {
+		return directVersion
 	}
 	return FormatVersion
 }
@@ -83,11 +92,12 @@ type Whole struct {
 }
 
 type Table struct {
-	ID        string   `json:"table_id"`
-	Rows      int64    `json:"rows"`
-	Chunks    []Chunk  `json:"chunks,omitempty"`
-	Whole     *Whole   `json:"whole_table,omitempty"`
-	Preflight []Domain `json:"value_preflight,omitempty"`
+	ID          string   `json:"table_id"`
+	Rows        int64    `json:"rows"`
+	Chunks      []Chunk  `json:"chunks,omitempty"`
+	Whole       *Whole   `json:"whole_table,omitempty"`
+	SpoolDigest string   `json:"source_spool_digest,omitempty"`
+	Preflight   []Domain `json:"value_preflight,omitempty"`
 }
 
 // Domain records the exhaustive value check in the sealed manifest. It
@@ -174,9 +184,18 @@ func (m Manifest) Hash() (string, error) {
 // Validate checks the table order, coverage and chunk identities against
 // the approved plan. The reader separately compares the live source epoch.
 func (m Manifest) Validate(p plan.Plan) error {
+	return m.validate(p, false)
+}
+
+func (m Manifest) validate(p plan.Plan, initial bool) error {
 	entries := p.Tables()
+	needsSpool := slices.ContainsFunc(entries, func(o plan.Entry) bool { return o.Spool })
+	if initial && m.Archive != nil || !initial && needsSpool && m.Archive == nil ||
+		m.Archive != nil && (m.FormatVersion != FormatVersion || !m.Archive.valid(needsSpool)) {
+		return artifact.ErrInvalid
+	}
 	strategy := "integer_key_ranges"
-	if slices.ContainsFunc(entries, func(o plan.Entry) bool { return o.Direct != nil }) {
+	if slices.ContainsFunc(entries, func(o plan.Entry) bool { return o.Direct != nil || o.Spool }) {
 		strategy = "per_table"
 	}
 	if !p.Executable || p.Chunking.Strategy != strategy || p.Chunking.TargetRows < 1 ||
@@ -188,8 +207,21 @@ func (m Manifest) Validate(p plan.Plan) error {
 		if t.ID != entries[i].StableID || t.Rows < 0 || !t.checked(entries[i]) {
 			return artifact.ErrInvalid
 		}
-		if o := entries[i]; o.Direct != nil {
-			if m.FormatVersion < FormatVersion || p.Policy.NoStableKey != "table_generation" ||
+		o := entries[i]
+		if o.Spool {
+			digest, err := hex.DecodeString(t.SpoolDigest)
+			if err != nil || len(digest) != 32 || m.FormatVersion != FormatVersion || t.Whole != nil || o.Direct != nil ||
+				len(o.PrimaryKey) != 0 || p.Policy.NoStableKey != "table_spool" || initial && t.Chunks != nil {
+				return artifact.ErrInvalid
+			}
+			if initial {
+				continue
+			}
+		} else if t.SpoolDigest != "" {
+			return artifact.ErrInvalid
+		}
+		if o.Direct != nil {
+			if m.FormatVersion < directVersion || p.Policy.NoStableKey != "table_generation" ||
 				len(o.PrimaryKey) != 0 || t.Chunks != nil || t.Whole == nil || t.Whole.Strategy != "table_generation" ||
 				o.Direct.Strategy != t.Whole.Strategy || o.Direct.OnInterruption != "restart_whole_table" || o.Direct.Publication != "full_verify_then_rename" {
 				return artifact.ErrInvalid
@@ -209,10 +241,11 @@ func (m Manifest) Validate(p plan.Plan) error {
 			last := n == len(t.Chunks)-1
 			if err != nil || id != c.ID || de != nil || len(digest) != 32 || c.Rows < 0 || c.Rows > remaining ||
 				c.Rows > int64(p.Chunking.TargetRows) || (!last && c.Rows != int64(p.Chunking.TargetRows)) ||
-				(c.Rows == 0 && len(t.Chunks) != 1) || (c.After == nil) != (n == 0) || (c.Through == nil) != last {
+				(c.Rows == 0 && len(t.Chunks) != 1) || o.Spool && (c.After != nil || c.Through != nil) ||
+				!o.Spool && ((c.After == nil) != (n == 0) || (c.Through == nil) != last) {
 				return artifact.ErrInvalid
 			}
-			if n > 0 && (*t.Chunks[n-1].Through != *c.After || (c.Through != nil && *c.After >= *c.Through)) {
+			if !o.Spool && n > 0 && (*t.Chunks[n-1].Through != *c.After || (c.Through != nil && *c.After >= *c.Through)) {
 				return artifact.ErrInvalid
 			}
 			remaining -= c.Rows
@@ -233,6 +266,7 @@ type Header struct {
 	CreatedAt       time.Time `json:"created_at"`
 	PlanHash        string    `json:"plan_hash"`
 	CaptureHash     string    `json:"capture_hash"`
+	PackageHash     string    `json:"package_hash,omitempty"`
 	Level           string    `json:"evidence_level"`
 	SourceIdentity  string    `json:"source_identity"`
 	EvidenceHash    string    `json:"evidence_hash"`
@@ -244,19 +278,10 @@ type envelope struct {
 }
 
 func Key(name string) (cipher.AEAD, error) {
-	key, err := base64.StdEncoding.Strict().DecodeString(os.Getenv(name))
-	if err != nil || len(key) != 32 {
-		return nil, artifact.ErrInvalid
-	}
-	block, err := aes.NewCipher(key)
-	clear(key)
-	if err != nil {
-		return nil, artifact.ErrInvalid
-	}
-	return cipher.NewGCMWithRandomNonce(block)
+	return artifact.Encryption(name, "", "")
 }
 
-func (m Manifest) Publish(path string, p plan.Plan, key cipher.AEAD) (Header, error) {
+func (m Manifest) Header(p plan.Plan) (Header, error) {
 	if err := m.Validate(p); err != nil {
 		return Header{}, err
 	}
@@ -264,8 +289,20 @@ func (m Manifest) Publish(path string, p plan.Plan, key cipher.AEAD) (Header, er
 	if err != nil {
 		return Header{}, err
 	}
-	h := Header{FormatVersion: m.FormatVersion, Status: "captured", CreatedAt: time.Now().UTC(), PlanHash: p.PlanHash,
-		CaptureHash: sum, Level: m.Epoch.Evidence.Level, SourceIdentity: m.Epoch.SourceIdentity, EvidenceHash: m.Epoch.EvidenceHash}
+	created := m.sealedAt
+	if created.IsZero() {
+		created = time.Now().UTC()
+	}
+	h := Header{FormatVersion: m.FormatVersion, Status: "captured", CreatedAt: created, PlanHash: p.PlanHash,
+		CaptureHash: sum, PackageHash: m.PackageHash(), Level: m.Epoch.Evidence.Level, SourceIdentity: m.Epoch.SourceIdentity, EvidenceHash: m.Epoch.EvidenceHash}
+	return h, nil
+}
+
+func (m Manifest) Publish(path string, p plan.Plan, key cipher.AEAD) (Header, error) {
+	h, err := m.Header(p)
+	if err != nil {
+		return Header{}, err
+	}
 	aad, err := json.Marshal(h)
 	if err != nil {
 		return Header{}, err
@@ -278,7 +315,17 @@ func (m Manifest) Publish(path string, p plan.Plan, key cipher.AEAD) (Header, er
 	if err != nil || len(data) >= maxFile {
 		return Header{}, ErrLimit
 	}
-	if err := artifact.WriteNew(path, append(data, '\n')); err != nil {
+	// A symlink alias of a package must not let --out add an extra file
+	// after preflight. Check the same directory we will write into.
+	parent, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return Header{}, err
+	}
+	defer parent.Close()
+	if _, err := parent.Lstat(spool.Manifest); !errors.Is(err, os.ErrNotExist) {
+		return Header{}, artifact.ErrInvalid
+	}
+	if err := artifact.WriteNewAt(parent, filepath.Base(path), append(data, '\n')); err != nil {
 		return Header{}, err
 	}
 	return h, nil
@@ -298,7 +345,7 @@ func Read(path string, p plan.Plan, expected string, key cipher.AEAD) (Manifest,
 	plain, err := key.Open(nil, nil, e.Data, aad)
 	var m Manifest
 	if err != nil || artifact.Decode(plain, &m) != nil || m.Epoch.Evidence.Level != e.Level ||
-		m.Epoch.SourceIdentity != e.SourceIdentity || m.Epoch.EvidenceHash != e.EvidenceHash {
+		m.Epoch.SourceIdentity != e.SourceIdentity || m.Epoch.EvidenceHash != e.EvidenceHash || m.PackageHash() != e.PackageHash {
 		return Manifest{}, artifact.ErrInvalid
 	}
 	slices.SortFunc(m.Tables, func(a, b Table) int { return strings.Compare(a.ID, b.ID) })

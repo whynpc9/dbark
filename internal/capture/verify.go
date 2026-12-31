@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/source"
@@ -11,6 +12,13 @@ import (
 
 // Count is independent of range discovery, transfer receipts and row iteration.
 func (r *Reader) Count(ctx context.Context, o plan.Entry) (int64, error) {
+	if r.offline() {
+		t, ok := r.archive.tables[o.StableID]
+		if !ok {
+			return 0, artifact.ErrInvalid
+		}
+		return t.Proof.ExactCount, nil
+	}
 	conn, err := r.pin(ctx)
 	if err != nil {
 		return 0, err
@@ -66,6 +74,9 @@ func (r *Reader) FullScan(ctx context.Context, o plan.Entry, sealed Table, visit
 
 // Recheck the epoch, source identity and approved schema after verification.
 func (r *Reader) Recheck(ctx context.Context, c config.Config) error {
+	if err := r.recheckArchive(ctx); err != nil || r.offline() {
+		return err
+	}
 	fresh := *r
 	if err := fresh.initialize(ctx, c); err != nil {
 		return err

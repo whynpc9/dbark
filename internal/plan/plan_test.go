@@ -212,7 +212,8 @@ func TestKeylessRequiresExplicitWholeTableRecovery(t *testing.T) {
 	heap.Columns[0].Nullable = true
 	input := []catalog.Object{basicTable("orders"), heap}
 	defaults := build(t, input, nil)
-	if defaults.Executable || find(t, defaults, heap.Name).Decision != plan.Blocked {
+	if !defaults.Executable || !find(t, defaults, heap.Name).Spool || find(t, defaults, heap.Name).Direct != nil ||
+		!slices.Contains(defaults.DAG, "seal_table_spools") || find(t, defaults, "orders").Spool {
 		t.Fatal("silently switched a spool request to direct transfer")
 	}
 	direct := func(c *config.Config, _ *profile.Report) { c.Policy.NoStableKey = "table_generation" }

@@ -18,6 +18,7 @@ import (
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/profile"
 	"github.com/whynpc9/dbark/internal/source"
+	"github.com/whynpc9/dbark/internal/spool"
 	"github.com/whynpc9/dbark/internal/target"
 )
 
@@ -32,8 +33,9 @@ func transfer(args []string, stdout, stderr io.Writer) int {
 	planFile := f.String("plan", "", "plan.json")
 	approved := f.String("expected-plan-hash", "", "approved plan digest")
 	var yes bool
-	var proof, captureFile, captureHash, dir string
+	var proof, captureFile, captureHash, dir, archive string
 	if apply {
+		f.StringVar(&archive, "package", "", "sealed offline package")
 		f.StringVar(&captureFile, "capture", "", "sealed capture")
 		f.StringVar(&captureHash, "expected-capture-hash", "", "approved capture digest")
 		f.StringVar(&proof, "freeze-evidence", "freeze.json", "current freeze evidence")
@@ -41,12 +43,40 @@ func transfer(args []string, stdout, stderr io.Writer) int {
 		f.BoolVar(&yes, "yes", false, "confirm target writes")
 	} else {
 		f.StringVar(&proof, "freeze-evidence", "", "DBA freeze evidence")
+		f.StringVar(&archive, "package-out", "", "new or interrupted migration package")
 		f.StringVar(&captureFile, "out", "", "new capture file")
 	}
-	if f.Parse(args[1:]) != nil || f.NArg() != 0 || *planFile == "" || *approved == "" || *configFile == "" || proof == "" || captureFile == "" ||
-		apply && (!yes || captureHash == "" || dir == "") {
-		fmt.Fprintln(stderr, "expected --plan, --expected-plan-hash and either capture --freeze-evidence --out or apply --capture --expected-capture-hash --run-dir --yes")
+	if f.Parse(args[1:]) != nil || f.NArg() != 0 || *approved == "" || *configFile == "" ||
+		apply && (!yes || captureHash == "" || dir == "") ||
+		apply && !validSourceFlags(f, archive, *planFile, captureFile, proof) ||
+		(!apply || archive == "") && (*planFile == "" || proof == "" || captureFile == "" && archive == "") {
+		fmt.Fprintln(stderr, "expected capture --plan --expected-plan-hash --freeze-evidence with --out or --package-out, or apply --expected-plan-hash --expected-capture-hash --run-dir --yes with --package or --plan and --capture")
 		return Usage
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	recovering := !apply && archive != "" && capture.HasSeal(archive)
+	if apply && archive != "" {
+		if !capture.SeparatePaths(archive, dir) {
+			fmt.Fprintln(stderr, "run directory must be outside the package")
+			return Usage
+		}
+		if openDestination == nil {
+			fmt.Fprintln(stderr, "apply requires a dm8 build")
+			return Blocked
+		}
+		c, err := config.LoadOffline(*configFile)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return Usage
+		}
+		fmt.Fprintln(stderr, "verifying sealed package, source proof and approved contract")
+		src, m, err := capture.OpenPackage(ctx, c, archive, *approved, captureHash)
+		if err != nil {
+			return transferError(stderr, err, Unsafe)
+		}
+		defer src.Close()
+		return applyCapture(ctx, stdout, stderr, c, src, m, dir)
 	}
 	p, err := plan.Read(*planFile, *approved)
 	if err != nil {
@@ -57,10 +87,27 @@ func transfer(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "requires an executable frozen_writes plan")
 		return Blocked
 	}
-	c, err := config.Load(*configFile)
+	loadConfig := config.Load
+	if recovering {
+		loadConfig = config.LoadOffline
+	}
+	c, err := loadConfig(*configFile)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return Usage
+	}
+	existing := false
+	if !apply && captureFile != "" {
+		_, err := os.Lstat(captureFile)
+		existing = !errors.Is(err, os.ErrNotExist)
+		if archive != "" && !capture.SeparatePaths(archive, captureFile) {
+			fmt.Fprintln(stderr, "capture output must be outside the package")
+			return Unsafe
+		}
+		if existing && !recovering && (archive != "" || !capture.HasSealedSpool(c, p, captureFile)) {
+			fmt.Fprintln(stderr, "capture output must be new or match an existing sealed export")
+			return Unsafe
+		}
 	}
 	key, err := capture.Key(c.Security.EncryptionKeyEnv)
 	if err != nil {
@@ -70,8 +117,8 @@ func transfer(args []string, stdout, stderr io.Writer) int {
 	var m capture.Manifest
 	if apply {
 		m, err = capture.Read(captureFile, p, captureHash, key)
-		if err != nil {
-			fmt.Fprintln(stderr, "invalid capture, key or approval")
+		if err != nil || m.Offline() {
+			fmt.Fprintln(stderr, "invalid standalone capture, key or approval")
 			return Unsafe
 		}
 		if openDestination == nil {
@@ -79,35 +126,56 @@ func transfer(args []string, stdout, stderr io.Writer) int {
 			return Blocked
 		}
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	fmt.Fprintln(stderr, "checking freeze evidence, source identity and approved metadata")
-	src, err := capture.Open(ctx, c, p, proof)
-	if err != nil {
-		return transferError(stderr, err, Blocked)
-	}
-	defer src.Close()
-	if !apply {
-		m, err = src.Capture(ctx)
+	if recovering {
+		fmt.Fprintln(stderr, "verifying sealed package to recover the original capture approval")
+		m, err = capture.RecoverPackage(ctx, c, p, archive, proof)
+		if err != nil {
+			return transferError(stderr, err, Unsafe)
+		}
+	} else {
+		fmt.Fprintln(stderr, "checking freeze evidence, source identity and approved metadata")
+		src, err := capture.Open(ctx, c, p, proof)
 		if err != nil {
 			return transferError(stderr, err, Blocked)
 		}
-		if err := ctx.Err(); err != nil {
-			return transferError(stderr, err, Interrupted)
+		defer src.Close()
+		if apply {
+			if err := src.CheckEpoch(m.Epoch); err != nil {
+				return transferError(stderr, err, Unsafe)
+			}
+			if err := src.AttachSpools(ctx, c, m); err != nil {
+				return transferError(stderr, err, Unsafe)
+			}
+			return applyCapture(ctx, stdout, stderr, c, src, m, dir)
 		}
-		h, err := m.Publish(captureFile, p, key)
+		m, err = src.Export(ctx, c, archive, captureFile)
 		if err != nil {
-			fmt.Fprintln(stderr, "cannot seal a new capture")
-			return Unsafe
+			return transferError(stderr, err, Blocked)
 		}
-		if json.NewEncoder(stdout).Encode(h) != nil {
-			return Unsafe
+	}
+	if err := ctx.Err(); err != nil {
+		return transferError(stderr, err, Interrupted)
+	}
+	var h capture.Header
+	if captureFile != "" && !existing {
+		h, err = m.Publish(captureFile, p, key)
+	} else {
+		h, err = m.Header(p)
+		if err == nil && existing {
+			_, err = capture.Read(captureFile, p, h.CaptureHash, key)
 		}
-		return OK
 	}
-	if err := src.CheckEpoch(m.Epoch); err != nil {
-		return transferError(stderr, err, Unsafe)
+	if err != nil {
+		fmt.Fprintln(stderr, "cannot publish or authenticate the capture output")
+		return Unsafe
 	}
+	if json.NewEncoder(stdout).Encode(h) != nil {
+		return Unsafe
+	}
+	return OK
+}
+
+func applyCapture(ctx context.Context, stdout, stderr io.Writer, c config.Config, src *capture.Reader, m capture.Manifest, dir string) int {
 	fmt.Fprintln(stderr, "checking target identity, controller locks and empty namespace")
 	dst, err := openDestination(ctx, c.Target, src.Profile, src.Plan)
 	if err != nil {
@@ -156,6 +224,8 @@ func transferError(log io.Writer, err error, fallback int) int {
 		code, msg = Interrupted, "interrupted"
 	case errors.As(err, &preflight):
 		code, msg = Blocked, preflight.Error()
+	case errors.Is(err, spool.ErrLimit):
+		code, msg = Blocked, spool.ErrLimit.Error()
 	case errors.Is(err, multiset.ErrBudget):
 		code, msg = Blocked, multiset.ErrBudget.Error()
 	case errors.Is(err, load.ErrIndexPrivilege):

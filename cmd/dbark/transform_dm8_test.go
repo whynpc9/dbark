@@ -51,7 +51,7 @@ func TestTransformSQLServerDM8PriorRun(t *testing.T) {
 		len(after.LossReport) != 0 || after.Conclusion != "passed" || len(before.Tables) != len(after.Tables) {
 		t.Fatal("v2 run changed during upgrade")
 	}
-	for i, table := range after.Tables {
+	for i, table := range m.details(t, "run").Tables {
 		if table.SchemaHash != before.Tables[i].SchemaHash || *table.Source != *before.Tables[i].Source || *table.Target != *before.Tables[i].Target {
 			t.Fatal("v2 content contract changed")
 		}

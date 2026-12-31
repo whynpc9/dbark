@@ -12,7 +12,8 @@ import (
 	"github.com/whynpc9/dbark/internal/value"
 )
 
-const FormatVersion = 5
+const FormatVersion = 6
+const generatorVersion = 5
 
 type Evidence = multiset.Evidence
 
@@ -79,9 +80,10 @@ func (g Generator) validated() bool {
 }
 
 type Difference struct {
-	ID         int   `json:"bucket_id"`
-	SourceRows int64 `json:"source_rows"`
-	TargetRows int64 `json:"target_rows"`
+	ID          *int   `json:"bucket_id,omitempty"`
+	Fingerprint string `json:"bucket_fingerprint,omitempty"`
+	SourceRows  int64  `json:"source_rows"`
+	TargetRows  int64  `json:"target_rows"`
 }
 
 type Table struct {
@@ -132,6 +134,7 @@ type Report struct {
 	PlanHash        string    `json:"plan_hash"`
 	CaptureHash     string    `json:"capture_hash"`
 	PackageHash     string    `json:"package_hash"`
+	Fingerprints    string    `json:"fingerprint_scheme,omitempty"`
 	SourceIdentity  string    `json:"source_identity"`
 	TargetIdentity  string    `json:"target_identity"`
 	EpochHash       string    `json:"epoch_hash"`
@@ -162,7 +165,7 @@ type Report struct {
 // A v1 report predates both fields. Omit only their zero values so strict
 // artifact decoding preserves v1 while a v2 no-loss report still writes [].
 func (r Report) compatibleWith(p plan.Plan) bool {
-	if r.FormatVersion < 4 && r.StructureChanges != nil || r.FormatVersion < FormatVersion && r.Generators != nil {
+	if r.FormatVersion < 4 && r.StructureChanges != nil || r.FormatVersion < generatorVersion && r.Generators != nil || r.FormatVersion < FormatVersion && r.Fingerprints != "" {
 		return false
 	}
 	switch r.FormatVersion {
@@ -174,7 +177,10 @@ func (r Report) compatibleWith(p plan.Plan) bool {
 		return p.FormatVersion < plan.StructureVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil
 	case 4:
 		return p.FormatVersion < plan.GeneratorVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil && r.StructureChanges != nil
-	case FormatVersion:
+	case generatorVersion, FormatVersion:
+		if r.FormatVersion == generatorVersion && p.FormatVersion >= plan.FormatVersion || r.FormatVersion == FormatVersion && r.Fingerprints != fingerprintScheme {
+			return false
+		}
 		return r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil && r.StructureChanges != nil && r.Generators != nil
 	default:
 		return false
@@ -188,7 +194,7 @@ func newReport(r load.Run, p plan.Plan, m capture.Manifest) Report {
 		encoding = value.LegacyVersion
 	}
 	report := Report{FormatVersion: FormatVersion, Status: "VERIFYING", Conclusion: "incomplete", CreatedAt: time.Now().UTC(),
-		RunID: r.RunID, AttemptID: r.AttemptID, IdentityHash: r.IdentityHash, PlanHash: r.PlanHash, CaptureHash: r.CaptureHash,
+		RunID: r.RunID, AttemptID: r.AttemptID, IdentityHash: r.IdentityHash, PlanHash: r.PlanHash, CaptureHash: r.CaptureHash, PackageHash: m.PackageHash(),
 		SourceIdentity: r.SourceIdentity, TargetIdentity: r.TargetIdentity, EpochHash: r.EpochHash, EvidenceLevel: m.Epoch.Evidence.Level,
 		Level: p.Verification.Level, Mode: p.Verification.ContentMode, SourceProof: p.Verification.SourceProof,
 		Encoding: encoding, Mapping: p.Rules, BucketBits: p.Verification.BucketBits, Coverage: Coverage{Approved: len(entries)},
@@ -197,6 +203,10 @@ func newReport(r load.Run, p plan.Plan, m capture.Manifest) Report {
 		Views: ViewStatus{"not_applicable", "not_applicable"}, ApprovedLosses: []string{}, LossReport: []Loss{}, Excluded: []string{},
 		Unverified: []string{"full_verification_pending"},
 		Pending:    []string{"permissions", "functions_and_triggers", "application_sql_and_transactions", "manual_cutover_decision"}}
+	if m.Offline() {
+		report.SourceProof = "sealed_independent_scan"
+		report.Pending = append(report.Pending, "source_changes_since_package_seal")
+	}
 	if p.Scope != nil {
 		report.EnvironmentUnverified = p.Scope.Unverified
 	}
@@ -268,7 +278,7 @@ func (t *Table) compare(a, b multiset.Summary) {
 	}
 	for id, x := range a.Buckets {
 		if y := b.Buckets[id]; x != y {
-			t.Differences = append(t.Differences, Difference{id, x.Count, y.Count})
+			t.Differences = append(t.Differences, Difference{ID: &id, SourceRows: x.Count, TargetRows: y.Count})
 		}
 	}
 	if a.Digest != b.Digest || len(t.Differences) > 0 {

@@ -26,15 +26,15 @@ func verifyRun(args []string, stdout, stderr io.Writer) int {
 	var paths runFiles
 	paths.flags(f, true)
 	level := f.String("level", "full", "verification level")
-	if f.Parse(args) != nil || f.NArg() != 0 || paths.dir == "" || *level != "full" || paths.config == "" || paths.proof == "" {
-		fmt.Fprintln(stderr, "usage: dbark verify --run-dir DIR --level full [--config FILE] [--plan FILE] [--capture FILE] [--freeze-evidence FILE]")
+	if f.Parse(args) != nil || f.NArg() != 0 || paths.dir == "" || *level != "full" || paths.config == "" || !paths.valid(f) {
+		fmt.Fprintln(stderr, "usage: dbark verify --run-dir DIR --level full [--config FILE] [--package DIR | --plan FILE --capture FILE --freeze-evidence FILE]")
 		return Usage
 	}
 	if openVerifier == nil {
 		fmt.Fprintln(stderr, "verify requires a dm8 build")
 		return Blocked
 	}
-	c, err := config.Load(paths.config)
+	c, err := paths.loadConfig(false)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return Usage

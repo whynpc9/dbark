@@ -195,3 +195,21 @@ policy: {prefix_approval: {` + prefix + `}, exclusions: [` + exclusions + `]}
 		}
 	}
 }
+
+func TestOfflineOnlySkipsTheSourceSecret(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "offline.yaml")
+	for _, cred := range []string{"", ", dsn_file: missing-source"} {
+		write(t, path, strings.Replace(minimal, ", dsn_env: DBARK_TEST_SOURCE", cred, 1))
+		if _, err := config.Load(path); err == nil {
+			t.Fatal("online config lost credential enforcement")
+		}
+		c, err := config.LoadOffline(path)
+		if err != nil || c.Source.Credential != (config.Credential{}) || c.Target.Env != "DBARK_TEST_TARGET" {
+			t.Fatal("offline credential handling", err)
+		}
+	}
+	write(t, path, strings.Replace(minimal, "dsn_env: DBARK_TEST_TARGET", "dsn_file: missing-target", 1))
+	if _, err := config.LoadOffline(path); err == nil {
+		t.Fatal("accepted an invalid target secret")
+	}
+}

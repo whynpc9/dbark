@@ -29,9 +29,9 @@ bin/dbark plan --config migration.yaml --inventory work/inventory.json --out wor
 
 - `inspect` 读取 SQL Server 2022 系统目录，先记录整库可见对象，再按 `source.schemas` 原名选择范围。可用 `source.expected_objects` 核对整库清单。需要数据库级 `VIEW DEFINITION` 和范围内的 `SELECT`，有表达式依赖时还需读取 `sys.sql_expression_dependencies`。权限缺口、行过滤或清单差异会使 `inventory_complete=false`，返回 3。
 - `plan` 离线读取清单和目标能力证据，不连接源库或目标库。它在新目录生成 `plan.json` 和 `ddl.sql`。审批时请单独保存 `plan_hash`，检查每个对象的裁决、目标映射和数据前提。工件和目录均拒绝覆盖，stdout 输出阶段摘要。
-- 新建 v7 计划需要 v4 清单和含 `max_identifier_bytes` 的实测档案。在 `target.schema_mappings` 中逐个列出源 schema，包括 `dbo`。多个 schema 迁入同一命名空间还要分别指定前缀并批准整套映射。排除对象需填写原因及逐项审批。见[整库清单、名称规则与审批示例](evidence/scope/README.md)。
+- 新建 v8 计划需要 v4 清单和含 `max_identifier_bytes` 的实测档案。在 `target.schema_mappings` 中逐个列出源 schema，包括 `dbo`。多个 schema 迁入同一命名空间还要分别指定前缀并批准整套映射。排除对象需填写原因及逐项审批。见[整库清单、名称规则与审批示例](evidence/scope/README.md)。
 - 有单列整数主键的表按键范围装载。当前的列映射覆盖整数、布尔、精确十进制、金额、浮点、有限长文本和二进制、日期时间、UUID 及 rowversion 历史值。缺少关键实测证据、名称冲突或未处理的不支持项返回 3。工件格式、摘要或配置范围不符返回 7。
-- 无主键表默认要求 `table_spool`，当前直传路径会阻断并列出 `restart_whole_table_if_direct`。如能接受**表回执前中断就整表重读、旧副本占用目标空间**，可显式设置 `policy.no_stable_key: table_generation` 后重新生成计划。按 `restart_whole_table` 逐表核对成本。复合主键或非整数主键仍会阻断。详见[无键表代次和发布](evidence/keyless/README.md)。
+- 无主键表默认使用 `table_spool`，封存时按表写入加密数据块，保留重复行。请为 `security.spool_dir` 预留空间并保留这些文件直到校验完成。计划会用 `restart_whole_table_if_direct` 提示改用直传时的代价。如能接受**表回执前中断就整表重读、旧副本占用目标空间**，可显式设置 `policy.no_stable_key: table_generation` 后重新生成计划。按 `restart_whole_table` 逐表核对成本。复合主键或非整数主键仍会阻断。详见[无键表代次和发布](evidence/keyless/README.md)。
 - 整数唯一约束、普通及唯一索引、外键、整数默认值、CHECK 和生成列需要 `integer_structure` 实测证据。可空唯一键放宽、约束重新验证、生成列物化或改为虚拟列均须逐项批准。请核对[结构规则及审批示例](evidence/structure/README.md)。
 - SQL Server 的 `INT`、`BIGINT` 自增列和序列仅支持非循环、正向步长 1。含自增列须批准续接种子，含缓存序列须批准目标 `NOCACHE`。封存前还要暂停取号、预留号段和重设操作，在冻结证据中说明序列用途。对应实测能力、权限与范例见[自增列与序列续接](evidence/generators/README.md)。
 - 若返回 `type_behavior_approval_required`，逐表审阅 `type_mappings` 中的字符长度单位、时间范围和历史版本机制等变化，把同意的 `type_approval_hash` 加入 `policy.type_approvals`，再用新目录生成最终计划。该审批不能放行现有值的精度损失。见[类型规则与审批示例](evidence/types/README.md)。
@@ -39,7 +39,7 @@ bin/dbark plan --config migration.yaml --inventory work/inventory.json --out wor
 
 ## SQL Server → DM8 封存与装载
 
-仅在授权的隔离环境中预演。先核对[目标权限、冻结证据格式和实测范围](evidence/transfer/README.md)，确认源端已经停写、在途事务已排空、结构已冻结。保持冻结和审计直到独立校验结束。准备专用空 schema 和同名 DM8 账号，使用已验证的本机 `dm+tls` 网关。可通过 `target.ca_file` 指定私有 CA。
+仅在授权的隔离环境中预演。先核对[目标权限、冻结证据格式和实测范围](evidence/transfer/README.md)，确认源端已经停写、在途事务已排空、结构已冻结。在线装载保持冻结和审计直到独立校验结束。完整包流程须保持冻结到封存成功，并单独处理此后的源端变化。准备专用空 schema 和同名 DM8 账号，使用已验证的本机 `dm+tls` 网关。可通过 `target.ca_file` 指定私有 CA。
 
 通过 `security.encryption_key_env` 指定的环境变量提供 32 字节随机密钥的标准 Base64 编码，默认为 `MIGRATE_ARTIFACT_KEY`。请在受控环境生成并安全保管，封存、装载与校验需要同一把密钥。下例的 `PLAN_SHA256` 和 `CAPTURE_SHA256` 分别使用审批方独立保存的摘要。
 
@@ -55,11 +55,32 @@ bin/dbark apply --config migration.yaml --plan work/plan/plan.json \
   --run-dir work/run --yes
 ```
 
-`apply` 会创建控制表和所需的序列、业务表，按块提交。有显式索引或序列时，分别预检 `CREATE INDEX` 或 `CREATE SEQUENCE` 权限。有主键表在装载前建立主键、唯一约束、CHECK 和索引。无键表先装入独占暂存表，逐表全量校验通过后才改为正式名称。所有表发布后再补齐无键表的唯一约束、CHECK 和索引，然后建立外键、核对自增列和调整序列。目标命名空间必须由本次运行独占。已有对象时停止，`--yes` 仅确认执行。输出目录必须是新路径。成功时 `work/run/run.json` 记录 `DATA_LOADED`，`ready_for_cutover` 仍为 `false`。失败时保留目标与工件供核对，不要清空对象或以新 run 接管。
+`apply` 会创建控制表和所需的序列、业务表，按块提交。有显式索引或序列时，分别预检 `CREATE INDEX` 或 `CREATE SEQUENCE` 权限。键范围和单表 spool 路径在装载前创建适用的本地约束与索引。显式选择 `table_generation` 的无键表先装入独占暂存表，逐表全量校验后才改为正式名称。所有表发布后再补齐延期的约束与索引，建立外键、核对自增列和调整序列。目标命名空间必须由本次运行独占。已有对象时停止，`--yes` 仅确认执行。输出目录必须是新路径。成功时 `work/run/run.json` 记录 `DATA_LOADED`，`ready_for_cutover` 仍为 `false`。失败时保留目标与工件供核对，不要清空对象或以新 run 接管。
+
+## 导出完整包与离线导入
+
+使用 v8 计划时，`capture --package-out` 将批准的计划、捕获记录、全部表和独立源证明一起封存。保存命令返回的 `capture_hash`，连同 `plan_hash` 通过独立渠道交给导入端。密钥与包分开保管。目标端仍需同一份已验证的 DM8 能力档案和相同的迁移契约。详见[文件格式、恢复和故障验证](evidence/package/README.md)。
+
+如果封存后丢失终端输出或 `--out` 写入失败，保留原计划和冻结证据，修正输出路径后重试同一条 `capture` 命令。程序会只读校验整个包并返回原审批摘要，无需连接源库。需要新快照时请另选包目录。
+
+```sh
+bin/dbark capture --config migration.yaml --plan work/plan/plan.json \
+  --expected-plan-hash "$PLAN_SHA256" --freeze-evidence freeze.json --package-out work/package
+
+# 将完整包复制到导入端，保留受限权限
+bin/dbark apply --config offline.yaml --package work/package \
+  --expected-plan-hash "$PLAN_SHA256" --expected-capture-hash "$CAPTURE_SHA256" \
+  --run-dir work/run --yes
+# 仅在原目标装载中断时执行
+bin/dbark resume --config offline.yaml --package work/package --run-dir work/run
+bin/dbark verify --config offline.yaml --package work/package --run-dir work/run --level full
+```
+
+离线命令不读取源凭据或连接源库。导入另一台空目标要新建运行目录。`verify` 核对目标当前内容和封存时的独立源证明，无法发现封存后的源端写入。不要将运行目录、密钥、配置或临时目录放进包目录。
 
 ## SQL Server → DM8 装载中断与恢复
 
-`apply` 在建表前写入 `preparation.json`，用 `bootstrap.json` 记录控制表身份，在首次认领前写入 `recovery.json`。无键表换代时还会写入 `generations.json`，保留初始凭据和历代物理编号。连同审批工件一起保护和备份整个运行目录。`run.json` 是本地进度缓存。使用装载时的配置和原运行目录执行以下命令。
+`apply` 在建表前写入 `preparation.json`，用 `bootstrap.json` 记录控制表身份，在首次认领前写入 `recovery.json`。`table_generation` 换代时还会写入 `generations.json`，保留初始凭据和历代物理编号。连同审批工件一起保护和备份整个运行目录。`run.json` 是本地进度缓存。使用装载时的配置和原运行目录执行以下命令。
 
 ```sh
 bin/dbark status --run-dir work/run --format json
@@ -67,13 +88,13 @@ bin/dbark resume --run-dir work/run
 ```
 
 - `status` 在目标归属确认后可查看 `PREPARING` 和后续进度，不连接源库、不修改缓存。查看 `target` 中的已提交块数和行数、`cache_state`、`cache` 以及 `differences`。进行中的块可能还没有可见回执。
-- `current_generations` 和 `retired_generations` 分别列出当前和已废弃的代次。进度不累计旧副本。无键表的批次回执只说明本代提交情况，不能用来跳过源端行。重跑前先确保旧事务已结束，并为新副本预留空间。
-- 若提交响应丢失，进程返回 5，报告 `RECOVERY_REQUIRED` 和 `chunk_outcome=UNKNOWN`。确认旧控制器已停止、源持续停写且目标仍独占后运行 `resume`。它核对版本、审批、冻结证据与目标归属，先协调未决块，再用新的 `attempt_id` 继续原 `run_id`。若协调仍未完成，保留现场核查旧事务。
+- `current_generations` 和 `retired_generations` 分别列出当前和已废弃的代次。进度不累计旧副本。`table_generation` 的批次回执只说明本代提交情况，不能用来跳过源端行。重跑前先确保旧事务已结束，并为新副本预留空间。
+- 若提交响应丢失，进程返回 5，报告 `RECOVERY_REQUIRED` 和 `chunk_outcome=UNKNOWN`。确认旧控制器已停止、源证据仍有效且目标仍独占后运行 `resume`。它核对版本、审批、冻结证据与目标归属，先协调未决块，再用新的 `attempt_id` 继续原 `run_id`。若协调仍未完成，保留现场核查旧事务。
 - `resume` 使用与下方 `verify` 相同的工件路径参数和默认值。建表中断时按已记录意图、目标目录和物理编号协调。同名对象归属不明、编号或结构变化时停止。缺失或损坏的进度缓存可重建。进入装载后必须保留正式恢复凭据。旧版缺少建表阶段凭据的运行不能接续建表。详见[目标归属与 DDL 恢复](evidence/ownership/README.md)和[块级恢复](evidence/recovery/README.md)。
 
 ## SQL Server → DM8 独立全量校验
 
-保持源端冻结和目标端独占，使用装载时的审批工件、冻结记录、密钥及配置。默认从运行目录的上一级读取 `plan/plan.json`、`plan/ddl.sql` 和 `capture.json`。自定义布局可用 `--plan`、`--capture` 指定文件。配置和冻结记录分别默认为当前目录下的 `migration.yaml` 和 `freeze.json`。
+在线校验需保持源端冻结和目标端独占，使用装载时的审批工件、冻结记录、密钥及配置。默认从运行目录的上一级读取 `plan/plan.json`、`plan/ddl.sql` 和 `capture.json`。自定义布局可用 `--plan`、`--capture` 指定文件。配置和冻结记录分别默认为当前目录下的 `migration.yaml` 和 `freeze.json`。
 
 ```sh
 bin/dbark verify --run-dir work/run --level full
@@ -81,7 +102,7 @@ bin/dbark verify --run-dir work/run --level full
 
 - 该命令核对目标归属和目录，在两端各执行独立精确计数和全表扫描。按计划的 `verification.bucket_bits` 对规范行摘要分桶、外部排序并保留重复次数。所需时间和临时空间应纳入停写窗口。
 - `security.spool_dir` 相对配置文件所在目录解析。请指定本次运行专用的本地路径，禁止符号链接。临时文件加密存放，受 `limits.temp_disk_budget_bytes` 控制，超限时退出 3，不能降低校验等级。
-- 结果保存在 `work/run/verify.json`。差异返回 6，报告标明表和差异桶，不修复业务数据。重新校验会更新该 run 的校验报告，请先归档需要保留的历史报告。
+- 结果保存在 `work/run/verify.json`。差异返回 6，报告以运行专属 HMAC 标识内容、结构和差异桶。原始摘要与桶编号加密保存在同目录的 `verify-details.enc`。工具不修复业务数据。重新校验会更新该 run 的校验报告，请先归档需要保留的历史报告。
 - `scope_complete=true` 仅表示本次批准范围通过全量校验。请对照 `scope` 中的整库预期、实际可见对象、未选 schema 和批准范围，逐项检查 `exclusions` 的原因与审批记录，并核实 `environment_unverified` 中的启动条件。
 - 复核 `constraint_status`、各表 `target_structure.members` 中的期望和实际指纹，以及 `structure_changes` 中的未来行为变化。通过且存在结构变更审批或逐列转换时，`conclusion` 为 `passed_with_approved_changes`。逐列转换的影响行数和审批哈希见 `loss_report`，stdout 的 `approved_loss_count` 只统计转换列。
 - 全部通过才将目标作业和本地运行清单置为 `READY_FOR_CUTOVER`。这代表本次批准范围已通过工具校验。程序不切换应用，权限、业务函数和触发器替代方案、应用 SQL 与事务行为仍需人工确认。详见[校验算法、实测结果与适用边界](evidence/verification/README.md)。
@@ -191,6 +212,7 @@ make integration-structure   # 整数键、约束、生成列、外键恢复与�
 make integration-generators  # 自增值、序列预留、续接中断和首次插入
 make integration-ownership   # 控制器失锁、所有权和 DDL 中断恢复
 make integration-keyless    # 无键表整表重跑、改名协调与重复行核验
+make integration-package    # 单表 spool、完整包恢复、离线导入与敏感工件保护
 make cross TAGS=dm8    # 六个平台的 DM8 探测构建与导入检查
 make integration-kingbasees  # 还需 GOKB_ZIP 和 DBARK_TEST_KINGBASE_SERVER
 make integration-oceanbase   # 要求已有锁定版本的 OceanBase CE 镜像

@@ -288,12 +288,22 @@ CREATE VIEW dbo.projection AS SELECT 'NEVER_COPY_VIEW' AS label`)
 	if len(changes) != 0 {
 		t.Errorf("missing generator approval requests %v", changes)
 	}
-	for _, name := range []string{"bad_type", "wide_char", "wide_binary", "no_key", "with_default", "ix_tag", "projection", "composite"} {
+	for _, name := range []string{"bad_type", "wide_char", "wide_binary", "with_default", "ix_tag", "projection", "composite"} {
 		if !decisions[name] {
 			t.Errorf("missing blocking decision for %s", name)
 		}
 	}
-	if len(blocked.Objects) != len(unsupported.Objects) || ddl != sql {
+	for _, o := range blocked.Tables() {
+		if o.Name != "no_key" {
+			continue
+		}
+		extra, err := blocked.CreateTable(o)
+		if err != nil || !o.Spool || !strings.Contains(sql, extra) {
+			t.Fatal("missing spool DDL", err)
+		}
+		sql = strings.Replace(sql, extra, "", 1)
+	}
+	if len(blocked.Objects) != len(unsupported.Objects) || !strings.Contains(sql, strings.TrimSpace(ddl)) {
 		t.Fatal("ignored object or partial DDL")
 	}
 	db.SQL(t, `USE dbark_test

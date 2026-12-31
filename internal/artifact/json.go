@@ -131,6 +131,19 @@ func WriteNew(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
+	return writeDocument(f, data)
+}
+
+// WriteNewAt keeps the caller's checked parent pinned through publication.
+func WriteNewAt(root *os.Root, name string, data []byte) error {
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	return writeDocument(f, data)
+}
+
+func writeDocument(f *os.File, data []byte) error {
 	if _, err := f.Write(data); err != nil {
 		f.Close()
 		return err
@@ -149,8 +162,13 @@ func ReplaceJSON(path string, v any) error {
 	if err != nil {
 		return ErrInvalid
 	}
+	return Replace(path, append(doc, '\n'))
+}
+
+// Replace atomically publishes a mutable file in a private run directory.
+func Replace(path string, data []byte) error {
 	temp := filepath.Join(filepath.Dir(path), ".dbark-"+rand.Text())
-	if err := WriteNew(temp, append(doc, '\n')); err != nil {
+	if err := WriteNew(temp, data); err != nil {
 		return ErrInvalid
 	}
 	if err := os.Rename(temp, path); err != nil {

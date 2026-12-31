@@ -96,7 +96,7 @@ func reserved(name string) bool {
 	return false
 }
 
-func tableDDL(namespace string, o catalog.Object, layout *Layout, counter *Counter, seed *int64, version int, direct bool) (string, []string) {
+func tableDDL(namespace string, o catalog.Object, layout *Layout, counter *Counter, seed *int64, version int, direct, spool bool) (string, []string) {
 	if o.Kind != "table" {
 		return "", []string{"unsupported_object"}
 	}
@@ -140,13 +140,17 @@ func tableDDL(namespace string, o catalog.Object, layout *Layout, counter *Count
 		columns = append(columns, "    "+quote(c.Name)+" "+typ)
 	}
 	if direct {
-		if version < FormatVersion || len(o.PrimaryKey) != 0 || o.PrimaryIndex != nil {
+		if version < DirectVersion || spool || len(o.PrimaryKey) != 0 || o.PrimaryIndex != nil {
 			reasons = append(reasons, "invalid_whole_table_strategy")
 		}
 		// Named members are installed after publication. A retired
 		// generation must not occupy any of their approved names.
 		members = nil
-	} else if version >= FormatVersion && len(o.PrimaryKey) == 0 {
+	} else if spool {
+		if version < FormatVersion || len(o.PrimaryKey) != 0 || o.PrimaryIndex != nil {
+			reasons = append(reasons, "invalid_table_spool")
+		}
+	} else if version >= DirectVersion && len(o.PrimaryKey) == 0 {
 		reasons = append(reasons, "table_spool_required")
 	} else if !validKey {
 		reasons = append(reasons, "single_integer_primary_key_required")

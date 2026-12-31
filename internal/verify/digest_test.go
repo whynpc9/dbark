@@ -3,6 +3,7 @@ package verify
 import (
 	"errors"
 	"io"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -18,7 +19,7 @@ func TestIndependentCountAndUnorderedContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := multiset.OpenSpool(t.TempDir())
+	root, err := multiset.OpenSpool(filepath.Join(t.TempDir(), "spool"))
 	if err != nil {
 		t.Fatal(err)
 	}

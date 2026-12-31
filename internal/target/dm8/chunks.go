@@ -115,7 +115,7 @@ func (s *chunkStore) begin(ctx context.Context, db *sql.DB) (*chunkTx, error) {
 	t.tx = tx
 	// Unordered batches have no range predicate. Check the complete
 	// stored projection independently before publishing the stage.
-	if s.owner.Rules == plan.TransformRules && s.work.Entry.Direct == nil {
+	if s.owner.Rules == plan.TransformRules && s.work.Entry.Direct == nil && !s.work.Entry.Spool {
 		t.projection, err = newWriteCheck(s.work.Entry)
 		if err != nil {
 			return nil, errors.Join(err, t.Rollback())

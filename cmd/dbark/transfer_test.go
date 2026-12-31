@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
 	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/plan"
@@ -30,7 +33,7 @@ func (m migration) file(name string) string { return filepath.Join(m.dir, name) 
 
 func (m migration) safe(t *testing.T, s string) {
 	t.Helper()
-	for _, marker := range []string{"sqlserver://", "dm+tls://", "9223372036854775808", "NEVER_LOG", "123456789012345678901234567890", m.db.Password} {
+	for _, marker := range []string{"sqlserver://", "dm+tls://", "9223372036854775808", "NEVER_LOG", "NEVER_COPY_DEFAULT", "708824913", "123456789012345678901234567890", m.db.Password} {
 		if strings.Contains(s, marker) {
 			t.Fatal("sensitive value in output")
 		}
@@ -220,4 +223,127 @@ UPDATE dbo.[order"line]]s] SET nfixed=N'🧪' WHERE [a]]b]=0`)
 	if got := m.db.SQL(t, `SELECT COUNT_BIG(*) FROM dbark8.dbo.[order"line]]s] WHERE [a]]b] IN (-9223372036854775808,9223372036854775807)`); got != "2" {
 		t.Fatal("source extremes changed")
 	}
+}
+
+func (m migration) exportArgs(name string) []string {
+	return []string{"capture", "--plan", "approved/plan.json", "--expected-plan-hash", m.plan.PlanHash, "--freeze-evidence", "freeze.json", "--package-out", name}
+}
+
+// A fixture table fits on one encrypted sort page. Reserve its row hashes
+// and the GCM nonce and tag in addition to the actual sealed file sizes.
+func (m migration) limitPackageScratch(t *testing.T, dir string, scratch int64) {
+	t.Helper()
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget := scratch
+	for _, f := range files {
+		info, err := f.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		budget += info.Size()
+	}
+	limits := fmt.Sprintf("limits: {temp_disk_budget_bytes: %d, ", budget)
+	writeFile(t, m.file("migration.yaml"), []byte(strings.Replace(m.yaml, "limits: {", limits, 1)))
+}
+
+func TestCaptureSQLServerRecoverApproval(t *testing.T) {
+	if os.Getenv("DBARK_INTEGRATION") != "1" {
+		t.Skip("requires SQL Server")
+	}
+	m := prepare(t, testkit.Build(t, "dbark"), "", "")
+	other := append(m.exportArgs("other"), "--out", "other.json")
+	if first := m.cli(t, 0, other...); first == "" || m.cli(t, 0, other...) != first {
+		t.Fatal("retry did not reproduce the original header")
+	}
+	args := m.exportArgs("package")
+	withOutput := append(m.exportArgs("package"), "--out", "missing/approval.json")
+	if out := m.cli(t, 7, withOutput...); out != "" {
+		t.Fatal("premature approval")
+	}
+	snapshot := func() map[string]string {
+		t.Helper()
+		files, err := os.ReadDir(m.file("package"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sums := make(map[string]string)
+		for _, file := range files {
+			sums[file.Name()] = artifact.SHA256([]byte(readFile(t, m.file("package/"+file.Name()))))
+		}
+		return sums
+	}
+	before := snapshot()
+	if before["manifest.dbk"] == "" {
+		t.Fatal("failure did not occur after sealing")
+	}
+	writeFile(t, m.file("freeze.json"), []byte(strings.Replace(m.proof, "freeze 8", "freeze 18", 1)))
+	if m.cli(t, 7, args...) != "" {
+		t.Fatal("recovered an unrelated freeze epoch")
+	}
+	writeFile(t, m.file("freeze.json"), []byte(m.proof))
+	if err := os.Symlink(m.file("package"), m.file("alias")); err != nil {
+		t.Fatal(err)
+	}
+	for _, dest := range []string{"package/extra", "alias/extra", "other.json"} {
+		m.cli(t, 7, append(args, "--out", dest)...)
+	}
+	if !maps.Equal(before, snapshot()) {
+		t.Fatal("wrote inside the sealed package")
+	}
+	if err := os.Mkdir(m.file("missing"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m.env = []string{"SRC8=", m.env[1]}
+	m.yaml = strings.Replace(m.yaml, "dsn_env: SRC8, ", "", 1)
+	const page = 5*32 + 28
+	m.limitPackageScratch(t, m.file("package"), page-1)
+	if m.cli(t, 3, withOutput...) != "" {
+		t.Fatal("approved an over-budget package")
+	}
+	if _, err := os.Lstat(m.file("missing/approval.json")); !os.IsNotExist(err) {
+		t.Fatal("published before the bounded sort completed")
+	}
+	m.limitPackageScratch(t, m.file("package"), page)
+	result := m.cli(t, 0, withOutput...)
+	var h capture.Header
+	if json.Unmarshal([]byte(result), &h) != nil || h.PlanHash != m.plan.PlanHash || len(h.CaptureHash) != 64 || h.PackageHash == "" {
+		t.Fatal("missing recovered approval")
+	}
+	key, err := capture.Key("KEY8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := m.file("missing/approval.json")
+	if _, err := capture.Read(path, m.plan, h.CaptureHash, key); err != nil {
+		t.Fatal(err)
+	}
+	external := readFile(t, path)
+	// Retrying after --out succeeded but stdout was lost must not
+	// regenerate a nonce, a timestamp or any of the package files.
+	if m.cli(t, 0, withOutput...) != result || m.cli(t, 0, args...) != result || readFile(t, path) != external || !maps.Equal(before, snapshot()) {
+		t.Fatal("recovery modified a sealed approval")
+	}
+	writeFile(t, path, []byte("unrelated"))
+	m.cli(t, 7, withOutput...)
+	if readFile(t, path) != "unrelated" {
+		t.Fatal("overwrote an unrelated file")
+	}
+	wrong := *m
+	wrong.env = append(wrong.env, "KEY8="+base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{88}, 32)))
+	if wrong.cli(t, 7, args...) != "" {
+		t.Fatal("published approval with bad key")
+	}
+	for file := range before {
+		if strings.HasSuffix(file, ".data") {
+			writeFile(t, m.file("package/"+file), []byte("truncated"))
+			if m.cli(t, 7, args...) != "" {
+				t.Fatal("published approval for broken data")
+			}
+			return
+		}
+	}
+	t.Fatal("missing data file")
 }

@@ -39,7 +39,7 @@ func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *c
 	if err != nil || binding.Identity != run.Identity || !slices.Equal(binding.Tables, run.Tables) {
 		return Report{}, artifact.ErrInvalid
 	}
-	if err := src.CheckEpoch(m.Epoch); err != nil {
+	if err := src.CheckInput(m, dir); err != nil {
 		return Report{}, err
 	}
 	root, err := multiset.OpenSpool(c.Security.SpoolDir)
@@ -50,10 +50,15 @@ func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *c
 	path := filepath.Join(dir, "verify.json")
 	// A new attempt may replace its own status, never unrelated files.
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-		old, err := artifact.ReadFile(path, 64<<20)
+		old, err := artifact.ReadPrivate(dir, "verify.json", 64<<20)
 		var prior Report
 		if err != nil || artifact.Decode(old, &prior) != nil || !prior.compatibleWith(src.Plan) ||
 			prior.RunID != run.RunID || prior.IdentityHash != run.IdentityHash {
+			return Report{}, artifact.ErrInvalid
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, detailsFile)); !errors.Is(err, os.ErrNotExist) {
+		if _, err := ReadDetails(dir, c.Security.EncryptionKeyEnv, run); err != nil {
 			return Report{}, artifact.ErrInvalid
 		}
 	}
@@ -66,7 +71,7 @@ func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *c
 	if err := run.VerificationState(dir, "VERIFYING"); err != nil {
 		return Report{}, err
 	}
-	if err := artifact.ReplaceJSON(path, report); err != nil {
+	if err := report.publish(dir, c.Security.EncryptionKeyEnv); err != nil {
 		return Report{}, err
 	}
 	checkErr := report.check(ctx, root, run, c, src, m, dst)
@@ -80,7 +85,7 @@ func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *c
 		report.Unverified = append(report.Unverified, "invalid_comparison_value")
 	case checkErr != nil:
 		report.Unverified = append(report.Unverified, "verification_interrupted")
-		return report, errors.Join(checkErr, artifact.ReplaceJSON(path, report))
+		return report, errors.Join(checkErr, report.publish(dir, c.Security.EncryptionKeyEnv))
 	}
 	status := "BLOCKED"
 	if checkErr == nil && report.Coverage.ExactTargetScope && report.Coverage.Matched == report.Coverage.Approved &&
@@ -103,7 +108,7 @@ func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *c
 			report.Conclusion = "passed_with_approved_changes"
 		}
 	}
-	if err := artifact.ReplaceJSON(path, report); err != nil {
+	if err := report.publish(dir, c.Security.EncryptionKeyEnv); err != nil {
 		return Report{}, errors.Join(load.ErrUnknown, err)
 	}
 	if err := run.VerificationState(dir, status); err != nil {
@@ -187,7 +192,7 @@ func (r *Report) check(ctx context.Context, root *os.Root, run load.Run, c confi
 		if err != nil {
 			return err
 		}
-		right, err := multiset.Measure(ctx, root, c.Limits, r.BucketBits, enc, targetCount, func(visit func([]any) error) error {
+		right, err := multiset.Measure(ctx, root, src.Limits, r.BucketBits, enc, targetCount, func(visit func([]any) error) error {
 			return dst.Scan(ctx, o, visit)
 		})
 		r.PeakBytes = max(r.PeakBytes, right.Peak)

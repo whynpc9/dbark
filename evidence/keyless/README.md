@@ -4,7 +4,7 @@
 
 ## 选择前估算成本
 
-默认 `policy.no_stable_key: table_spool`。本版本尚不执行单表包，遇到这种表会返回 3，计划给出 `table_spool_required` 和 `restart_whole_table_if_direct`。查看对应的表 ID、规模、冻结窗口和目标剩余空间后，再决定是否显式选择直传。
+默认 `policy.no_stable_key: table_spool`。v8 起可使用[加密单表 spool](../package/README.md)。v7 对该配置返回 3。`restart_whole_table_if_direct` 用于提示切换到直传时的重跑成本。查看对应的表 ID、规模、冻结窗口和目标剩余空间后，再决定是否显式选择直传。
 
 ```yaml
 policy:

@@ -34,6 +34,19 @@ func (m migration) verify(t *testing.T, code int) verify.Report {
 	return r
 }
 
+func (m migration) details(t *testing.T, dir string) verify.Report {
+	t.Helper()
+	run, err := load.Read(m.file(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := verify.ReadDetails(m.file(dir), "KEY8", run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
 func TestVerifySQLServerDM8(t *testing.T) {
 	if os.Getenv("DBARK_INTEGRATION") != "1" || os.Getenv("DBARK_DM8_INTEGRATION") != "1" {
 		t.Skip("run make integration-verify")
