@@ -1,0 +1,16 @@
+github.com/bytebase/omni v0.0.0-20261231092601-e5ae4bea633d h1:5xhw165KmydUuQRFkA1KTkMfsnr9cOpxDWSDiDJtPRk=
+github.com/bytebase/omni v0.0.0-20261231092601-e5ae4bea633d/go.mod h1:DkZ+JTRT+YeM0jsB97y4ckcUUfALmb9pG5P+ft6z4LU=
+github.com/ha1tch/tsqlparser v0.6.1 h1:vItZfwpU3o5zI2hastQrcJG08OR/YpxH7QJIEWJ5xdk=
+github.com/ha1tch/tsqlparser v0.6.1/go.mod h1:kPeb5IvtnMF8LVo1ablWbQyLBBwJnGOAhDuZm9ZIPpM=
+github.com/pganalyze/pg_query_go/v6 v6.2.5 h1:i7dvkA5167th3rXtk0jv9+r5DeJd4GqeGOVKuMTda8s=
+github.com/pganalyze/pg_query_go/v6 v6.2.5/go.mod h1:JZoURQupTV7G8lS6OzKakgvp+xpwu7+dH5kA5WrikzM=
+github.com/tetratelabs/wazero v1.12.0 h1:DuWcpNu/FzgEXgGBDp8J1Spc+CWOvvtvVyjKlaZopYU=
+github.com/tetratelabs/wazero v1.12.0/go.mod h1:LvKtzl2RqO4gyF27BiXU+nKAjcV8f38U+kP/q2vgxh0=
+github.com/wasilibs/go-pgquery v0.0.0-20261224024513-1076f2164d90 h1:WBIq1GCE1Ic3vNtiKQlmtomJ310vX5fgXDOnKJRP4KI=
+github.com/wasilibs/go-pgquery v0.0.0-20261224024513-1076f2164d90/go.mod h1:auER1w6QcyFjF76OeugnhccT6GiHiMHjp2KUpg7/Dr8=
+github.com/wasilibs/wazero-helpers v0.0.0-20250123031827-cd30c44769bb h1:gQ+ZV4wJke/EBKYciZ2MshEouEHFuinB85dY3f5s1q8=
+github.com/wasilibs/wazero-helpers v0.0.0-20250123031827-cd30c44769bb/go.mod h1:jMeV4Vpbi8osrE/pKUxRZkVaA0EX7NZN0A9/oRzgpgY=
+golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
+golang.org/x/sys v0.50.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
+google.golang.org/protobuf v1.36.12 h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fwxc=
+google.golang.org/protobuf v1.36.12/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=

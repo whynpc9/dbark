@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/whynpc9/dbark/internal/sqlsyntax"
 )
 
 type Config struct {
@@ -78,7 +80,7 @@ func defaults() Config {
 	return Config{
 		Policy: Policy{
 			Consistency: "frozen_writes", ExistingObjects: "fail", Unsupported: "fail",
-			Views: "view_subset_v1", NoStableKey: "table_spool", FailFast: true,
+			Views: sqlsyntax.Grammar, NoStableKey: "table_spool", FailFast: true,
 		},
 		Verification: Verification{
 			Level: "full", ContentMode: "sorted_row_digest_multiset", SourceProof: "independent_scan", BucketBits: 8,
@@ -175,7 +177,7 @@ func (c *Config) validate(dir string) error {
 	}
 	if (p.Consistency != "frozen_writes" && p.Consistency != "immutable_source") ||
 		p.ExistingObjects != "fail" || p.Unsupported != "fail" || p.AutoTakeover ||
-		p.Views != "view_subset_v1" || (p.NoStableKey != "table_spool" && p.NoStableKey != "table_generation") {
+		p.Views != sqlsyntax.Grammar || (p.NoStableKey != "table_spool" && p.NoStableKey != "table_generation") {
 		return errors.New("unsupported migration policy")
 	}
 	v := c.Verification
