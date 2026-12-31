@@ -1,0 +1,309 @@
+{
+  "format_version": 1,
+  "profile_id": "6c349d31490a376638ab20c93a4c87ca73baa28c1043565195278a0092bb3659",
+  "environment": {
+    "adapter": "dm8",
+    "role": "target",
+    "product_version": "1-4-6-2024.10.09-244896-20119-ENT",
+    "mode": "NORMAL, COMPATIBLE_MODE=0",
+    "settings": {
+      "batch": "batchType=1, continueBatchOnError=false, batchAllowMaxErrors=0, maxRows=0, rowPrefetch=8",
+      "case_sensitive": "1",
+      "connection": "single loopback endpoint, autoCommit=true outside BeginTx, read committed, UTC",
+      "ddl_auto_commit": "1",
+      "driver": "8.1.4.200, rwSeparate=0, doSwitch=0, driverReconnect=false, switchTimes=1, enRsCache=false",
+      "encoding": "UTF-8",
+      "logging": "logLevel=off, statEnable=false",
+      "nowait_when_unique_conflict": "0",
+      "page_bytes": "16384",
+      "session_timezone": "+00:00",
+      "transport": "direct disposable loopback",
+      "write_strategy": "parameter_array"
+    },
+    "driver": {
+      "module": "gitee.com/chunanyong/dm",
+      "version": "v1.8.23",
+      "zip_sha256": "2e394c2500561c1525bff6b0d7bfb23666cab08db831a82535d9589bd069c526",
+      "go_sum": "h1:IadSVTP3l1qv41yzTaHffpsAdNtyR3Bl2FwR9Xpgpb8="
+    },
+    "toolchain": "go1.27.4",
+    "os": "linux",
+    "arch": "amd64",
+    "cgo_enabled": "0"
+  },
+  "environment_fingerprint": "7d7931103b55e540c9e90e1809c7195e0f3780b57d7431ac81aa56049c2f9b67",
+  "evidence_file": "evidence.json",
+  "evidence_sha256": "79af90f81e45b56ef88ffe09bad528433328355202ddee3ebedbaf601d00dfe3",
+  "capabilities": {
+    "authentication": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "test login only"
+    },
+    "auto_commit": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "outside transaction Y, inside N, read committed"
+    },
+    "batch_stop_on_error": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "native array with middle duplicate, continueBatchOnError=false"
+    },
+    "binary": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) via text, UTF-8, six fractional digits, +05:45, UUID network bytes"
+    },
+    "bulk_commit_reconciliation": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "real TCP reply discarded after forwarding COMMIT; fresh connection used to reconcile"
+    },
+    "bulk_golden_write": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "native array, two distinct records"
+    },
+    "cancel_semantics": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "observed row lock wait; socket close on cancel or 1500 ms timeout, 3 s grace"
+    },
+    "cgo_disabled": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "current executable only"
+    },
+    "claim_wait_commit": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "unique claim, competing transaction independently observed in V$TRXWAIT"
+    },
+    "claim_wait_rollback": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "unique claim, competing transaction independently observed in V$TRXWAIT"
+    },
+    "cleanup": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "only objects created by this probe"
+    },
+    "client_platform_matrix": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "outside this probe"
+    },
+    "commit_reconciliation": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "real TCP reply discarded after forwarding COMMIT; fresh connection used to reconcile"
+    },
+    "controller_mutex": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DBMS_LOCK exclusive session locks at 2*schema ID and 2*schema ID+1; no takeover"
+    },
+    "datetime_offset": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) via text, UTF-8, six fractional digits, +05:45, UUID network bytes"
+    },
+    "ddl_reconciliation": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "USER_OBJECTS and USER_TAB_COLUMNS, one-column table"
+    },
+    "deadlock_rollback": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "two sessions, two synthetic rows"
+    },
+    "disposable_schema": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "dedicated empty schema, randomly named objects"
+    },
+    "driver_reconnect": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "doSwitch=0, driverReconnect=false, single endpoint"
+    },
+    "empty_binary": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) via text, UTF-8, six fractional digits, +05:45, UUID network bytes"
+    },
+    "empty_string": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) via text, UTF-8, six fractional digits, +05:45, UUID network bytes"
+    },
+    "exact_decimal": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) via text, UTF-8, six fractional digits, +05:45, UUID network bytes"
+    },
+    "golden_write": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) via text, UTF-8, six fractional digits, +05:45, UUID network bytes"
+    },
+    "identity_explicit_insert": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "outside this probe"
+    },
+    "lob_read_mode": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "whole-value BLOB and ASCII CLOB, payload bytes only; no streaming claim"
+    },
+    "lob_streaming": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "outside this probe"
+    },
+    "lob_write_mode": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "whole-value BLOB and ASCII CLOB, payload bytes only; no streaming claim"
+    },
+    "local_timestamp": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) via text, UTF-8, six fractional digits, +05:45, UUID network bytes"
+    },
+    "max_bind_parameters": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "tested ceiling for one IN list, not an engine maximum",
+      "verified_count": 1024
+    },
+    "max_rows_unlimited": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "maxRows=0, rowPrefetch=8, bounded observation"
+    },
+    "max_statement_bytes": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "tested ceiling for ASCII SQL, not an engine maximum",
+      "verified_bytes": 65536
+    },
+    "max_verified_row_bytes": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "whole-value BLOB and ASCII CLOB, payload bytes only; no streaming claim",
+      "verified_bytes": 16777216
+    },
+    "max_verified_value_bytes": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "whole-value BLOB and ASCII CLOB, payload bytes only; no streaming claim",
+      "verified_bytes": 8388608
+    },
+    "namespace_guard": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DBMS_LOCK exclusive session locks at 2*schema ID and 2*schema ID+1; no takeover"
+    },
+    "native_tls_verify": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "driver v1.8.23 skips server certificate verification"
+    },
+    "null": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) via text, UTF-8, six fractional digits, +05:45, UUID network bytes"
+    },
+    "physical_identity": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "USER_OBJECTS.OBJECT_ID; one drop/recreate, not proof of permanent uniqueness"
+    },
+    "prefetch_memory": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "outside this probe"
+    },
+    "process_peak_rss": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "process high-water mark before publication, not a memory bound",
+      "verified_bytes": 92696576
+    },
+    "query_timeout": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "observed row lock wait; socket close on cancel or 1500 ms timeout, 3 s grace"
+    },
+    "redistribution_license": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "manual approval required for source and binaries"
+    },
+    "reliable_chunk_recovery": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "isolated standalone instance and verified row shape only"
+    },
+    "sequence_reseed": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "outside this probe"
+    },
+    "session_reconnect": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "new physical sessions only"
+    },
+    "strong_read_route": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "standalone NORMAL only, rwSeparate=0, no replica or cluster claim"
+    },
+    "temporary_files": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "outside this probe"
+    },
+    "tls_verify": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "requires a verified external TLS endpoint"
+    },
+    "transactional_bulk_with_ledger": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "parameter arrays of three small rows; no LOB bulk claim"
+    },
+    "transactional_ddl": {
+      "state": "unsupported",
+      "provenance": "tested",
+      "limitation": "CREATE TABLE only; reconcile through catalog"
+    },
+    "transactional_insert_with_ledger": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "prepared row inserts only"
+    },
+    "unicode": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) via text, UTF-8, six fractional digits, +05:45, UUID network bytes"
+    },
+    "uuid": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) via text, UTF-8, six fractional digits, +05:45, UUID network bytes"
+    },
+    "write_strategy": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "only tested parameter shapes, pending deployment gates"
+    }
+  }
+}
