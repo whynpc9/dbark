@@ -45,7 +45,7 @@ func TestSourceFixtures(t *testing.T) {
 			dir := filepath.Join(root, kind)
 			env := []string{"DBARK_PROBE_DSN=" + db.DSN("dbark_reader", password)}
 			r := bin.RunEnv(t, env, "--source", kind, "--dsn-env", "DBARK_PROBE_DSN", "--ca-file", db.CAFile, "--out", dir)
-			p := readReport(t, dir, r, db, password)
+			p, _ := readReport(t, dir, r, db, password)
 			if r.Code != 0 {
 				for key, c := range p.Capabilities {
 					if c.State == profile.Unsupported || (c.State == profile.Unverified && c.Limitation != "outside this source contract") {
@@ -75,21 +75,35 @@ func TestSourceFixtures(t *testing.T) {
 
 			// These negative login tests are isolated to fresh containers.
 			// Never submit a deliberately incorrect password to a DBA's server.
-			for _, bad := range []string{"untrusted CA", "incorrect password"} {
-				t.Run(bad, func(t *testing.T) {
+			untrusted, mismatch := db, db
+			untrusted.CAFile = ""
+			mismatch.Address = strings.Replace(db.Address, "127.0.0.1", "localhost", 1)
+			for _, bad := range []struct {
+				name                  string
+				target                testkit.Database
+				credential, tls, auth string
+			}{
+				{"untrusted CA", untrusted, password, "certificate verification failed", "not reached"},
+				{"hostname mismatch", mismatch, password, "certificate verification failed", "not reached"},
+				{"incorrect password", db, password + "bad", "not reached", "login rejected"},
+			} {
+				t.Run(bad.name, func(t *testing.T) {
 					args := []string{"--source", kind, "--dsn-env", "DBARK_PROBE_DSN"}
-					credential := password
-					if bad == "incorrect password" {
-						credential += "bad"
-						args = append(args, "--ca-file", db.CAFile)
+					if bad.target.CAFile != "" {
+						args = append(args, "--ca-file", bad.target.CAFile)
 					}
 					out := filepath.Join(t.TempDir(), "blocked")
 					args = append(args, "--out", out)
-					got := bin.RunEnv(t, []string{"DBARK_PROBE_DSN=" + db.DSN("dbark_reader", credential)}, args...)
-					blocked := readReport(t, out, got, db, password)
-					if got.Code != 3 || blocked.Capabilities["authentication"].State == profile.Supported ||
+					got := bin.RunEnv(t, []string{"DBARK_PROBE_DSN=" + bad.target.DSN("dbark_reader", bad.credential)}, args...)
+					blocked, evidence := readReport(t, out, got, bad.target, password)
+					if got.Code != 3 || blocked.Capabilities["authentication"].State != profile.Unverified ||
+						blocked.Capabilities["tls_verify"].State != profile.Unverified ||
 						blocked.Capabilities["exact_decimal"].State != profile.Unverified {
-						t.Fatal("failed connection claimed supported")
+						t.Fatal("failed connection should leave capabilities unverified")
+					}
+					tls, auth := evidence.Observations["tls_verify"], evidence.Observations["authentication"]
+					if tls != bad.tls || auth != bad.auth {
+						t.Errorf("unexpected diagnosis: tls_verify=%q, authentication=%q", tls, auth)
 					}
 				})
 			}
@@ -97,7 +111,7 @@ func TestSourceFixtures(t *testing.T) {
 	}
 }
 
-func readReport(t *testing.T, dir string, result testkit.Output, db testkit.Database, password string) profile.Profile {
+func readReport(t *testing.T, dir string, result testkit.Output, db testkit.Database, password string) (profile.Profile, profile.Evidence) {
 	t.Helper()
 	read := func(name string) []byte {
 		b, err := os.ReadFile(filepath.Join(dir, name))
@@ -131,7 +145,7 @@ func readReport(t *testing.T, dir string, result testkit.Output, db testkit.Data
 			t.Errorf("missing provenance or limitations: %s", key)
 		}
 	}
-	return p
+	return p, e
 }
 
 func TestInvalidProbeUsage(t *testing.T) {

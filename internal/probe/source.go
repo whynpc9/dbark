@@ -4,7 +4,6 @@ package probe
 
 import (
 	"context"
-	"crypto/tls"
 	"database/sql"
 	"errors"
 
@@ -105,11 +104,10 @@ func RunSource(ctx context.Context, db *sql.DB, kind string, n int) (*profile.Re
 // A failed login or an untrusted certificate says nothing about a product's
 // support for the remaining capabilities. Never include raw driver messages.
 func recordConnectionFailure(r *profile.Report, err error) {
-	var cert *tls.CertificateVerificationError
 	var pg interface{ SQLState() string }
 	var ms interface{ SQLErrorNumber() int32 }
 	switch {
-	case errors.As(err, &cert):
+	case source.IsCertificateError(r.Profile.Environment.Adapter, err):
 		r.Record("tls_verify", profile.Unverified, "requires a trusted certificate and matching name", "certificate verification failed")
 	case errors.As(err, &pg) && pg.SQLState() == "28P01", errors.As(err, &ms) && ms.SQLErrorNumber() == 18456:
 		r.Record("authentication", profile.Unverified, "requires valid credentials", "login rejected")

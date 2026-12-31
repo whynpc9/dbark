@@ -22,6 +22,25 @@ import (
 
 var errDSN = errors.New("expected a single-host source URL with password authentication and verified TLS")
 
+// IsCertificateError identifies a failed peer certificate check without
+// exposing the driver's error (which can include connection details).
+func IsCertificateError(kind string, err error) bool {
+	var cert *tls.CertificateVerificationError
+	if errors.As(err, &cert) {
+		return true
+	}
+	// go-mssqldb v1.12.0 uses %v for encrypt=true handshakes. Match only
+	// the flattened verification error, not arbitrary TLS or login failures.
+	if kind == SQLServer {
+		for ; err != nil; err = errors.Unwrap(err) {
+			if strings.HasPrefix(err.Error(), "TLS Handshake failed: tls: failed to verify certificate: ") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Open builds a connector without dialing. Accept a small URL subset so that
 // a DSN cannot enable driver logging, alternate hosts, arbitrary session
 // settings, password changes or plaintext fallbacks.

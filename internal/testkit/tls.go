@@ -34,7 +34,8 @@ func fixtureTLS(t testing.TB) (caFile string, env []string) {
 	}
 	server := &x509.Certificate{
 		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "dbark-fixture"},
-		NotBefore: ca.NotBefore, NotAfter: ca.NotAfter, DNSNames: []string{"dbark-fixture", "localhost"},
+		// Trust the loopback IP but omit localhost to exercise name checks.
+		NotBefore: ca.NotBefore, NotAfter: ca.NotAfter, DNSNames: []string{"dbark-fixture"},
 		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
 		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},

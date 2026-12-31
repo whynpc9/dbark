@@ -1,11 +1,34 @@
 package source_test
 
 import (
+	"crypto/tls"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/whynpc9/dbark/internal/source"
 )
+
+func TestCertificateError(t *testing.T) {
+	cert := &tls.CertificateVerificationError{Err: errors.New("x509: unknown authority")}
+	flat := fmt.Errorf("TLS Handshake failed: %v", cert)
+	for _, tc := range []struct {
+		kind string
+		err  error
+		want bool
+	}{
+		{source.Postgres, fmt.Errorf("connect: %w", cert), true},
+		{source.SQLServer, fmt.Errorf("connect: %w", flat), true},
+		{source.Postgres, flat, false},
+		{source.SQLServer, errors.New("TLS Handshake failed: EOF"), false},
+		{source.SQLServer, fmt.Errorf("login failed for user %v", flat), false},
+	} {
+		if got := source.IsCertificateError(tc.kind, tc.err); got != tc.want {
+			t.Errorf("%s %q: got %t, want %t", tc.kind, tc.err, got, tc.want)
+		}
+	}
+}
 
 func TestRejectInsecureSourceURLs(t *testing.T) {
 	const pg = "postgresql://u:DO_NOT_LOG@localhost/test"

@@ -9,7 +9,7 @@
 
 ## 实测方法和边界
 
-- [测试装置](../../cmd/adapter-probe/main_test.go)使用一次性测试 CA，镜像为 `mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04` 和 `postgres:17.6`。只在隔离环境中创建测试表、账号并验证错误密码和不受信证书会失败。探测进程使用无测试表读取权限的账号。驱动、TLS 设置与 URL 范围见[连接实现](../../internal/source/connect.go)。
+- [测试装置](../../cmd/adapter-probe/main_test.go)使用一次性测试 CA，镜像为 `mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04` 和 `postgres:17.6`。测试只在隔离环境中创建测试表和账号。两端均验证不受信的 CA 和主机名不匹配会阻断连接并记入 `tls_verify`，错误密码则记入 `authentication`。探测进程使用无测试表读取权限的账号。驱动、TLS 设置与 URL 范围见[连接实现](../../internal/source/connect.go)。
 - [会话测试](../../internal/probe/session.go)保持一条观察连接，依次新建两个工作连接，回读并比较版本、模式、字符集、排序规则、加密状态和会话参数。主动取消和 1.5 秒超时分别测试。先观测到工作连接的活动请求，再检查客户端取消结果，随后在 3 秒观察期内确认活动请求消失。查询只按本轮工作会话编号计数，不采集其他会话的 SQL。
 - [原生 SQL 和人工黄金值](../../internal/probe/values.go)覆盖 38 位十进制、补充平面字符、组合字符、尾空格、空串、NULL、空二进制、高位字节、UUID 和闰日。SQL Server 单独检查七位小数秒与原始偏移，PostgreSQL 单独检查六位小数秒与瞬间。两端各实际回读一行两个 8 MiB 的 ASCII 值，逐字节检查内容。这是已测载荷，不能据此推算引擎极限、内存上界或流式能力。
 - [行流测试](../../internal/probe/stream.go)在读到部分结果后触发除零错误，要求 PostgreSQL 报 22012、SQL Server 报 8134。两条普通二进制行用于验证视图失效和复制所有权。[模拟源](../../internal/probe/contract_test.go)复用同一缓冲区并在关闭时清空它，同时覆盖取消、扫描错误、关闭错误和无损门禁的反例。
