@@ -262,6 +262,11 @@ INSERT dbo.spool18 VALUES (8,1,0x0001ff),(8,1,0x0001ff),(8,1,0x0001ff),(NULL,NUL
 	m.dir = t.TempDir()
 	m.yaml = strings.Replace(m.yaml, "security: {", "security: {spool_dir: scratch, ", 1)
 	m.approve(t)
+	m.capture(t, "missing/approval.json", 7)
+	if err := os.Mkdir(m.file("missing"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m.capture(t, "missing/approval.json", 0)
 	stopped := *m
 	stopped.bin = fault
 	stopped.env = append(stopped.env, "DBARK_TEST_POINT=after_package_seal")
@@ -272,6 +277,12 @@ INSERT dbo.spool18 VALUES (8,1,0x0001ff),(8,1,0x0001ff),(8,1,0x0001ff),(NULL,NUL
 	sealed := m.capture(t, "capture.json", 0)
 	if sealed.Archive == nil || sealed.Archive.Mode != "table_spool" {
 		t.Fatal("expected automatic table spool")
+	}
+	originalHash := m.hash
+	envelope := readFile(t, m.file("capture.json"))
+	m.capture(t, "capture.json", 0)
+	if m.hash != originalHash || readFile(t, m.file("capture.json")) != envelope {
+		t.Fatal("header retry changed the table spool approval")
 	}
 	dir := m.file("scratch/tables-" + sealed.Archive.Folder)
 	entries, err := os.ReadDir(dir)
@@ -296,6 +307,7 @@ INSERT dbo.spool18 VALUES (8,1,0x0001ff),(8,1,0x0001ff),(8,1,0x0001ff),(NULL,NUL
 	}
 	data := readFile(t, block)
 	writeFile(t, block, []byte("damaged"))
+	m.capture(t, "capture.json", 7)
 	m.cli(t, 7, m.applyArgs("refused")...)
 	if readFile(t, block) != "damaged" {
 		t.Fatal("silently replaced spool from live database")

@@ -56,15 +56,6 @@ func transfer(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	recovering := !apply && archive != "" && capture.HasSeal(archive)
-	existing := false
-	if !apply && captureFile != "" {
-		_, err := os.Lstat(captureFile)
-		existing = !errors.Is(err, os.ErrNotExist)
-		if existing && !recovering || archive != "" && !capture.SeparatePaths(archive, captureFile) {
-			fmt.Fprintln(stderr, "capture output must be a new file outside the package")
-			return Unsafe
-		}
-	}
 	if apply && archive != "" {
 		if !capture.SeparatePaths(archive, dir) {
 			fmt.Fprintln(stderr, "run directory must be outside the package")
@@ -104,6 +95,19 @@ func transfer(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return Usage
+	}
+	existing := false
+	if !apply && captureFile != "" {
+		_, err := os.Lstat(captureFile)
+		existing = !errors.Is(err, os.ErrNotExist)
+		if archive != "" && !capture.SeparatePaths(archive, captureFile) {
+			fmt.Fprintln(stderr, "capture output must be outside the package")
+			return Unsafe
+		}
+		if existing && !recovering && (archive != "" || !capture.HasSealedSpool(c, p, captureFile)) {
+			fmt.Fprintln(stderr, "capture output must be new or match an existing sealed export")
+			return Unsafe
+		}
 	}
 	key, err := capture.Key(c.Security.EncryptionKeyEnv)
 	if err != nil {

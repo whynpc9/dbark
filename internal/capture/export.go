@@ -26,6 +26,25 @@ func HasSeal(dir string) bool {
 	return !os.IsNotExist(err)
 }
 
+func tableSpool(c config.Config, p plan.Plan, out string) (dir, folder string, err error) {
+	if !slices.ContainsFunc(p.Tables(), func(o plan.Entry) bool { return o.Spool }) {
+		return "", "", nil
+	}
+	abs, err := filepath.Abs(out)
+	if err != nil || out == "" {
+		return "", "", artifact.ErrInvalid
+	}
+	folder = artifact.SHA256([]byte(abs))
+	return filepath.Join(c.Security.SpoolDir, "tables-"+folder), folder, nil
+}
+
+// HasSealedSpool selects recovery only for a plan with spooled tables
+// and a seal at the location derived from this exact output path.
+func HasSealedSpool(c config.Config, p plan.Plan, out string) bool {
+	dir, _, err := tableSpool(c, p, out)
+	return err == nil && dir != "" && HasSeal(dir)
+}
+
 // RecoverPackage returns the original approval without opening a live
 // source or handing an unapproved reader to the load path.
 func RecoverPackage(ctx context.Context, c config.Config, p plan.Plan, dir, proof string) (Manifest, error) {
@@ -45,17 +64,16 @@ func RecoverPackage(ctx context.Context, c config.Config, p plan.Plan, dir, proo
 // needed by a standalone capture. The latter stay under the private spool.
 func (r *Reader) Export(ctx context.Context, c config.Config, dir, out string) (Manifest, error) {
 	mode, folder := complete, ""
-	tables := r.Plan.Tables()
 	if dir == "" {
-		if !slices.ContainsFunc(tables, func(o plan.Entry) bool { return o.Spool }) {
+		var err error
+		dir, folder, err = tableSpool(c, r.Plan, out)
+		if err != nil {
+			return Manifest{}, err
+		}
+		if dir == "" {
 			return r.Capture(ctx)
 		}
-		abs, err := filepath.Abs(out)
-		if err != nil || out == "" {
-			return Manifest{}, artifact.ErrInvalid
-		}
-		mode, folder = tablesOnly, artifact.SHA256([]byte(abs))
-		dir = filepath.Join(c.Security.SpoolDir, "tables-"+folder)
+		mode = tablesOnly
 	}
 	if r.Plan.FormatVersion != plan.FormatVersion || r.db == nil || !SeparatePaths(dir, c.Security.SpoolDir, out) {
 		return Manifest{}, artifact.ErrInvalid
@@ -72,6 +90,13 @@ func (r *Reader) Export(ctx context.Context, c config.Config, dir, out string) (
 			return Manifest{}, artifact.ErrInvalid
 		}
 		return m, nil
+	}
+	// Never fall back to writing if a seal disappeared while checking
+	// the live source for an already published capture.
+	if out != "" {
+		if _, err := os.Lstat(out); !os.IsNotExist(err) {
+			return Manifest{}, artifact.ErrInvalid
+		}
 	}
 	s, err := spool.Open(dir, c.Security.EncryptionKeyEnv, true, r.Limits)
 	if err != nil {
@@ -100,7 +125,7 @@ func (r *Reader) Export(ctx context.Context, c config.Config, dir, out string) (
 	m := begin.Base
 	m.Tables = slices.Clone(m.Tables)
 	var rows int64
-	for i, o := range tables {
+	for i, o := range r.Plan.Tables() {
 		if mode == tablesOnly && !o.Spool {
 			continue
 		}
