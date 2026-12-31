@@ -192,6 +192,7 @@ func (r *Reader) initialize(ctx context.Context, c config.Config) error {
 		return r.invalidate(artifact.ErrInvalid)
 	}
 	r.Epoch.SourceIdentity = id
+	discoveryCheckpoint()
 	var inv catalog.Inventory
 	if r.Plan.FormatVersion < plan.ScopeVersion {
 		inv, err = catalog.InspectLegacySQLServer(ctx, r.db, c.Source.Schemas)
@@ -203,7 +204,7 @@ func (r *Reader) initialize(ctx context.Context, c config.Config) error {
 		inv, err = catalog.InspectSQLServer(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
 	}
 	if err != nil {
-		return err
+		return r.sourceError(ctx, err)
 	}
 	// With the approved discovery inputs, the live inventory is evidence
 	// about the source. Rebuilding also checks local policy and settings,

@@ -17,6 +17,7 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
+	"github.com/whynpc9/dbark/internal/faultproxy"
 	"github.com/whynpc9/dbark/internal/testkit"
 )
 
@@ -394,11 +395,28 @@ INSERT dbo.heap19 VALUES(1),(1),(2),(2),(3)`)
 	if heap == "" {
 		t.Fatal("no spool table")
 	}
+	m.failAtSourceCheckpoint(t, "wait_after_heap_block", func() {
+		writeFile(t, m.file("audit.json"), []byte(strings.Replace(audit, "unchanged", "revoked", 1)))
+	}, m.exportArgs("partial")...)
+	if _, err := os.Stat(m.file("partial/" + heap + "-00000000.data")); err != nil {
+		t.Fatal("missing first durable block")
+	}
+	writeFile(t, m.file("audit.json"), []byte(audit))
+	m.cli(t, 3, m.exportArgs("partial")...)
+	for _, name := range []string{heap + "-00000001.data", "manifest.dbk"} {
+		if _, err := os.Lstat(m.file("partial/" + name)); !os.IsNotExist(err) {
+			t.Fatal("export proceeded after revocation", name)
+		}
+	}
+}
+
+func (m migration) failAtSourceCheckpoint(t *testing.T, point string, trigger func(), args ...string) string {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, string(m.bin), m.exportArgs("partial")...)
+	cmd := exec.CommandContext(ctx, string(m.bin), args...)
 	cmd.Dir = m.dir
-	cmd.Env = append(append(os.Environ(), m.env...), "DBARK_TEST_POINT=wait_after_heap_block")
+	cmd.Env = append(append(os.Environ(), m.env...), "DBARK_TEST_POINT="+point)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	log, err := cmd.StderrPipe()
@@ -419,30 +437,82 @@ INSERT dbo.heap19 VALUES(1),(1),(2),(2),(3)`)
 		}
 	}()
 	paused := false
+	var messages strings.Builder
 	scan := bufio.NewScanner(log)
 	for scan.Scan() {
 		m.safe(t, scan.Text())
-		if scan.Text() == "DBARK_PAUSED wait_after_heap_block" && !paused {
+		messages.WriteString(scan.Text() + "\n")
+		if scan.Text() == "DBARK_PAUSED "+point && !paused {
 			paused = true
-			writeFile(t, m.file("audit.json"), []byte(strings.Replace(audit, "unchanged", "revoked", 1)))
+			trigger()
 			if _, err := in.Write([]byte("g")); err != nil {
 				t.Fatal(err)
 			}
 			in.Close()
 		}
 	}
+	if err := scan.Err(); err != nil {
+		t.Fatal(err)
+	}
 	_ = cmd.Wait()
 	if !paused || cmd.ProcessState.ExitCode() != 3 || out.Len() != 0 {
-		t.Fatalf("revocation at heap boundary exited %d, paused %t", cmd.ProcessState.ExitCode(), paused)
+		t.Fatalf("%s at %s exited %d, paused %t", args[0], point, cmd.ProcessState.ExitCode(), paused)
 	}
-	if _, err := os.Stat(m.file("partial/" + heap + "-00000000.data")); err != nil {
-		t.Fatal("missing first durable block")
+	return messages.String()
+}
+
+// Arm only after the source identity response has been consumed. The next
+// SQL Server response belongs to discovery, not login or the identity check.
+func (m migration) dropDiscovery(t *testing.T, audited bool, args ...string) {
+	t.Helper()
+	proxy, err := faultproxy.Start(t.Context(), m.db.Address)
+	if err != nil {
+		t.Fatal(err)
 	}
-	writeFile(t, m.file("audit.json"), []byte(audit))
-	m.cli(t, 3, m.exportArgs("partial")...)
-	for _, name := range []string{heap + "-00000001.data", "manifest.dbk"} {
-		if _, err := os.Lstat(m.file("partial/" + name)); !os.IsNotExist(err) {
-			t.Fatal("export proceeded after revocation", name)
+	defer proxy.Close()
+	m.env = slices.Clone(m.env)
+	m.env[0] = strings.Replace(m.env[0], m.db.Address, proxy.Address(), 1)
+	log := m.failAtSourceCheckpoint(t, "before_discovery", func() {
+		if err := proxy.Arm(); err != nil {
+			t.Fatal(err)
 		}
+	}, args...)
+	if !proxy.Dropped() {
+		t.Fatal("did not drop a live discovery response")
+	}
+	if strings.Contains(log, "source continuity lost") == audited || audited && !strings.Contains(log, "class=connection") {
+		t.Fatal("incorrect discovery error classification", log)
+	}
+}
+
+func TestCaptureSQLServerEvidenceDiscovery(t *testing.T) {
+	if os.Getenv("DBARK_INTEGRATION") != "1" {
+		t.Skip("requires SQL Server")
+	}
+	m := prepare(t, testkit.BuildTagged(t, "dbark", "dbarkfaults"), "", "")
+	for _, name := range []string{"unaudited", "audited"} {
+		t.Run(name, func(t *testing.T) {
+			if name == "audited" {
+				m.attest(t, "frozen_writes")
+			}
+			args, dir := m.exportArgs(name), m.file(name)
+			before := m.interruptExport(t, dir, "after_keyed_block", args...)
+			m.dropDiscovery(t, name == "audited", args...)
+			after := exportFiles(t, dir)
+			if name == "audited" {
+				if !maps.Equal(before, after) {
+					t.Fatal("audited disconnect modified the incomplete export")
+				}
+				m.cli(t, 0, args...)
+				return
+			}
+			if after["source-interrupted"] == "" {
+				t.Fatal("unaudited disconnect left a reusable export")
+			}
+			delete(after, "source-interrupted")
+			if !maps.Equal(before, after) || m.cli(t, 3, args...) != "" {
+				t.Fatal("discovery failure advanced the incomplete export")
+			}
+		})
 	}
 }
