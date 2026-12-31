@@ -28,6 +28,7 @@ type Source struct {
 	Kind       string `yaml:"kind"`
 	Credential `yaml:",inline"`
 	Schemas    []string `yaml:"schemas"`
+	CAFile     string   `yaml:"ca_file"`
 }
 
 type Target struct {
@@ -152,9 +153,19 @@ func (c *Config) validate(dir string) error {
 	if c.Source.Kind != "sqlserver" && c.Source.Kind != "postgresql" {
 		return errors.New("invalid source.kind")
 	}
+	seen := make(map[string]bool)
 	for _, name := range c.Source.Schemas {
 		if strings.TrimSpace(name) == "" {
 			return errors.New("empty source schema")
+		}
+		if seen[name] {
+			return errors.New("duplicate source schema")
+		}
+		seen[name] = true
+	}
+	for _, path := range []*string{&c.Source.CAFile, &c.Target.ProfileFile} {
+		if *path != "" && !filepath.IsAbs(*path) {
+			*path = filepath.Join(dir, *path)
 		}
 	}
 	switch c.Target.Kind {

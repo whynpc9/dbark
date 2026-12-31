@@ -1,6 +1,6 @@
 # dbark
 
-dbark 是用 Go 编写的离线全量迁移 CLI。当前处于 P0 可行性验证阶段，可检查配置、查询版本，并用独立的 `adapter-probe` 测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
+dbark 是用 Go 编写的离线全量迁移 CLI。当前进入 P1，可只读检查 SQL Server 目录，并为 DM8 生成普通表审批计划。独立的 `adapter-probe` 可测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
 
 ## 构建与运行
 
@@ -13,9 +13,23 @@ bin/dbark check-config --config examples/migration.yaml
 ```
 
 也可直接运行 `CGO_ENABLED=0 go build -trimpath -mod=readonly -o dbark ./cmd/dbark`。
-`version --verbose` 列出当前二进制的版本、构建平台、Go 版本、可用的 VCS 信息、已编译适配器和协议版本。空数组表示没有编入适配器。
+`version --verbose` 列出当前二进制的版本、构建平台、Go 版本、可用的 VCS 信息、已编译适配器和协议版本。当前迁移 CLI 提供 SQL Server 目录读取和离线 DM8 规划，尚未提供装载和切换。
 
-机器结果是 stdout 上的单个 JSON 文档。用 `--out FILE` 可写到新文件，已有文件会被拒绝。进度和错误只写 stderr。阶段成功与是否允许切换分别见 `status` 和 `ready_for_cutover`。
+机器结果是 stdout 上的单个 JSON 文档。`version` 和 `check-config` 可用 `--out FILE` 改写至新文件。进度和错误只写 stderr。阶段成功与是否允许切换分别见 `status` 和 `ready_for_cutover`。
+
+## SQL Server → DM8 检查与规划
+
+用[配置样例](examples/migration.yaml)设置源库、源 schema 和目标命名空间。源连接使用下节的 SQL Server URL 格式，私有 CA 可用 `source.ca_file` 指定。将 `target.profile_file` 指向经核对的 DM8 探测档案，同目录应有配套的 `evidence.json`。两个路径相对 YAML 所在目录解析。
+
+```sh
+mkdir -m 700 work
+bin/dbark inspect --config migration.yaml --out work/inventory.json
+bin/dbark plan --config migration.yaml --inventory work/inventory.json --out work/plan
+```
+
+- `inspect` 使用 SQL Server 2022 系统目录。需要数据库级 `VIEW DEFINITION` 和范围内的 `SELECT`。省略 `source.schemas` 时检查所有用户 schema，指定时按目录原名匹配。缺少权限时保留清单及缺口，返回 3。
+- `plan` 离线读取清单和目标能力证据，不连接源库或目标库。它在新目录生成 `plan.json` 和 `ddl.sql`。审批时请单独保存 `plan_hash`，检查每个对象的裁决、目标映射和数据前提。工件和目录均拒绝覆盖，stdout 输出阶段摘要。
+- 当前自动规划仅覆盖单 schema、单列整数主键、基础整数、有限长字符串和 decimal／numeric 普通表。缺少关键实测证据或存在范围外对象时，报告保留原因并返回 3。工件格式、摘要或配置范围不符时返回 7。详见[规划规则、黄金向量与实测边界](evidence/planning/README.md)。
 
 ## 源端能力探测
 

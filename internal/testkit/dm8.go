@@ -138,3 +138,12 @@ func (db DM8) Gateway(t testing.TB) (dsn, root string) {
 	u.Scheme, u.Host = "dm+tls", ln.Addr().String()
 	return u.String(), ca
 }
+
+// AssertSQL evaluates a fixed test predicate through the native client.
+// The marker is assembled by the server so a command echo cannot pass it.
+func (db DM8) AssertSQL(t testing.TB, predicate string) {
+	t.Helper()
+	if !db.admin(t.Context(), "SELECT 'DBARK_' || 'MATCH' FROM DUAL WHERE "+predicate+";", "DBARK_MATCH") {
+		t.Fatal("DM8 native readback did not satisfy the expected predicate")
+	}
+}

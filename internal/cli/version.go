@@ -23,7 +23,7 @@ type versionResult struct {
 
 func versionInfo(verbose bool) versionResult {
 	v := versionResult{
-		Result: Result{Status: "version"}, Version: "dev", Adapters: []string{},
+		Result: Result{Status: "version"}, Version: "dev", Adapters: []string{"sqlserver"},
 	}
 	b := &build{GoVersion: runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH}
 	if info, ok := debug.ReadBuildInfo(); ok {
@@ -41,7 +41,7 @@ func versionInfo(verbose bool) versionResult {
 	}
 	if verbose {
 		v.Build = b
-		v.Protocols = map[string]int{"cli": 1, "config": 1}
+		v.Protocols = map[string]int{"cli": 1, "config": 1, "inventory": 1, "plan": 1}
 	}
 	return v
 }

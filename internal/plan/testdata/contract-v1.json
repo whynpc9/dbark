@@ -1,0 +1,20 @@
+{
+  "format_version": 1,
+  "rules": "sqlserver_dm8_basic_v1",
+  "executable": false,
+  "inventory_hash": "fixture",
+  "source": {"kind":"sqlserver","server_fingerprint":"test","database":"db","product_version":"16","schemas":["dbo"]},
+  "inventory_complete": true,
+  "permission_gaps": [],
+  "target": {"kind":"dm8","namespace":"DEST","profile_id":"","environment_fingerprint":"","required_capabilities":["tls_verify"],"unverified":["tls_verify"]},
+  "policy": {"consistency":"frozen_writes","existing_objects":"fail","unsupported":"fail","allow_lossy":false,"views":"view_subset_v1","no_stable_key":"table_spool","fail_fast":true,"auto_takeover":false},
+  "verification": {"level":"full","content_mode":"sorted_row_digest_multiset","source_proof":"independent_scan","bucket_bits":8},
+  "chunking": {"strategy":"integer_key_ranges","target_rows":20000},
+  "dag": ["approve","capture","namespace_guard","control_tables","create_tables","load","verify"],
+  "preconditions": ["freeze_source"],
+  "objects": [
+    {"stable_id":"z","schema":"dbo","name":"first","qualified_name":"[dbo].[first]","kind":"view","structure_fingerprint":"v","decision":"blocked","reasons":["unsupported_object"]},
+    {"stable_id":"a","schema":"dbo","name":"last","qualified_name":"[dbo].[last]","kind":"sequence","structure_fingerprint":"s","decision":"blocked","reasons":["unsupported_object"]}
+  ],
+  "ddl_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}
