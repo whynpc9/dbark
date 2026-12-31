@@ -160,3 +160,56 @@ func TestMeasuredPrecisionAndRowBudget(t *testing.T) {
 		t.Fatal("future row width not reported")
 	}
 }
+
+func TestMandatoryInlineWidthCannotBeApproved(t *testing.T) {
+	// With two columns the 7900-byte profile leaves 7826 bytes after
+	// the row header, two column headers and the four-byte primary key.
+	for _, tc := range []struct {
+		name, kind string
+		width      int
+		decision   plan.Decision
+	}{
+		{"oversized char", "char", 8000, plan.Blocked},
+		{"char without overhead", "char", 7900, plan.Blocked},
+		{"binary without overhead", "binary", 7900, plan.Blocked},
+		{"one byte over", "binary", 7827, plan.Blocked},
+		{"exact binary fit", "binary", 7826, plan.Auto},
+		{"exact minimum char fit", "char", 7826, plan.OverrideRequired},
+		{"variable may fit", "varbinary", 8000, plan.OverrideRequired},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := basicTable("capacity")
+			o.Columns = append(o.Columns, catalog.Column{Ordinal: 2, Name: "wide", Type: tc.kind, MaxBytes: tc.width, Nullable: true})
+			p := build(t, []catalog.Object{o}, nil)
+			entry := p.Objects[0]
+			if entry.Decision != tc.decision || entry.Mappings[1].Decision != tc.decision || p.Executable != (tc.decision == plan.Auto) {
+				t.Fatalf("table %s, column %s, executable %t", entry.Decision, entry.Mappings[1].Decision, p.Executable)
+			}
+			switch tc.decision {
+			case plan.Blocked:
+				if ddl, err := p.DDL(); err != nil || len(ddl) != 0 || entry.TypeApprovalHash != "" {
+					t.Fatal("offered approval or DDL for an impossible row")
+				}
+			case plan.OverrideRequired:
+				q := build(t, []catalog.Object{o}, func(c *config.Config, _ *profile.Report) { c.Policy.TypeApprovals = []string{entry.TypeApprovalHash} })
+				if !q.Executable || !q.Objects[0].Mappings[1].Narrowing {
+					t.Fatal("lost conditional value preflight")
+				}
+			}
+		})
+	}
+	// Count nullable slots together and use UTF-16 units for nchar.
+	o := basicTable("combined")
+	o.Columns = append(o.Columns, catalog.Column{Ordinal: 2, Name: "a", Type: "nchar", MaxBytes: 200, Nullable: true},
+		catalog.Column{Ordinal: 3, Name: "b", Type: "binary", MaxBytes: 7723, Nullable: true})
+	p := build(t, []catalog.Object{o}, nil)
+	if p.Objects[0].Decision != plan.OverrideRequired {
+		t.Fatal("minimum of exactly 7900 bytes should fit")
+	}
+	approval := p.Objects[0].TypeApprovalHash
+	o.Columns[2].MaxBytes++
+	q := build(t, []catalog.Object{o}, func(c *config.Config, _ *profile.Report) { c.Policy.TypeApprovals = []string{approval} })
+	if q.Executable || q.Objects[0].Decision != plan.Blocked || q.Objects[0].TypeApprovalHash != "" {
+		t.Fatal("combined fixed slots exceeded the budget")
+	}
+}

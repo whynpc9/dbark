@@ -258,6 +258,8 @@ N'<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="NEVER
 	db.SQL(t, `USE dbark_test
 CREATE TABLE dbo.no_key (id int)
 CREATE TABLE dbo.bad_type (id int PRIMARY KEY, bad_1 xml, bad_2 nvarchar(max))
+CREATE TABLE dbo.wide_char (id int PRIMARY KEY, payload char(8000) NOT NULL)
+CREATE TABLE dbo.wide_binary (id int PRIMARY KEY, payload binary(7900) NULL)
 CREATE TABLE dbo.special (id int IDENTITY PRIMARY KEY)
 CREATE TABLE dbo.with_default (id int PRIMARY KEY, tag varchar(40) DEFAULT 'NEVER_COPY_DEFAULT')
 CREATE INDEX ix_tag ON dbo.with_default(tag)
@@ -276,7 +278,7 @@ CREATE VIEW dbo.projection AS SELECT 'NEVER_COPY_VIEW' AS label`)
 			t.Fatal("lost key order")
 		}
 	}
-	for _, name := range []string{"bad_type", "no_key", "special", "with_default", "ix_tag", "seq", "projection", "composite"} {
+	for _, name := range []string{"bad_type", "wide_char", "wide_binary", "no_key", "special", "with_default", "ix_tag", "seq", "projection", "composite"} {
 		if !decisions[name] {
 			t.Errorf("missing blocking decision for %s", name)
 		}

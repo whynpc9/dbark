@@ -95,6 +95,21 @@ func TestPreflightDiagnosticsAndLimits(t *testing.T) {
 	if _, err := r.decode(o, Row{nil, make([]byte, 3000)}); err != nil {
 		t.Fatal(err)
 	}
+	// Match the planner's exact boundary, including a nullable fixed slot.
+	fixed := plan.Entry{Object: catalog.Object{Structure: catalog.Structure{Columns: []catalog.Column{
+		{Type: "int"}, {Type: "binary", MaxBytes: 7826, Nullable: true},
+	}}}}
+	for _, raw := range []any{nil, make([]byte, 7826)} {
+		if _, err := r.decode(fixed, Row{int64(1), raw}); err != nil {
+			t.Fatal("exact fit refused", err)
+		}
+	}
+	fixed.Columns[1].MaxBytes++
+	for _, raw := range []any{nil, make([]byte, 7827)} {
+		if _, err := r.decode(fixed, Row{int64(1), raw}); !errors.Is(err, ErrLimit) {
+			t.Fatal("oversized fixed slot accepted")
+		}
+	}
 	r.Limits.MaxValueBytes = 2048
 	if _, err := r.decode(o, Row{nil, make([]byte, 3000)}); !errors.Is(err, ErrLimit) {
 		t.Fatal("value exceeded configured limit")

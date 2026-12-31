@@ -190,10 +190,15 @@ func maxInline(c catalog.Column) int64 {
 // behavior only. No approval here can authorize changing a stored value.
 func (o *Entry) mapTypes(target Target, approved []string) (bool, error) {
 	var changed bool
-	worst := InlineOverhead(len(o.Columns))
+	mandatory := InlineOverhead(len(o.Columns))
+	worst := mandatory
 	for _, c := range o.Columns {
+		mandatory += FixedInline(c)
 		worst += maxInline(c)
 	}
+	// Even NULL consumes its fixed slot in capture. Only a row whose
+	// minimum fits can be admitted subject to a value preflight.
+	tooWide := target.InlineBytes > 0 && mandatory > target.InlineBytes
 	for _, c := range o.Columns {
 		m := mapping(c)
 		if target.InlineBytes > 0 && worst > target.InlineBytes && m.Decision != Blocked {
@@ -204,7 +209,7 @@ func (o *Entry) mapTypes(target Target, approved []string) (bool, error) {
 				m.Decision = OverrideRequired
 			}
 		}
-		if c.Type == "binary" && target.InlineBytes > 0 && int64(c.MaxBytes) > target.InlineBytes ||
+		if tooWide && FixedInline(c) > 0 ||
 			slices.Contains(m.Required, "max_decimal_precision") && target.DecimalPrecision > 0 && int64(c.Precision) > target.DecimalPrecision {
 			m.Decision = Blocked
 		}
@@ -223,7 +228,7 @@ func (o *Entry) mapTypes(target Target, approved []string) (bool, error) {
 		changed = changed || m.Decision == OverrideRequired
 		o.Mappings = append(o.Mappings, m)
 	}
-	if !changed {
+	if tooWide || !changed {
 		return false, nil
 	}
 	hash, err := artifact.Hash(struct {
