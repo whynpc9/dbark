@@ -11,19 +11,28 @@ import (
 	"github.com/whynpc9/dbark/internal/structure"
 )
 
-// Counter is the approved target domain. A sequence can be unbound or have
-// exactly one proven default. Actual allocations are sealed after freeze.
+type CounterBinding struct {
+	TableID string `json:"table_id"`
+	Column  int    `json:"column_ordinal"`
+	Type    string `json:"type"`
+}
+
+// Counter is the approved target domain. Existing single-binding approvals
+// retain their original representation. PostgreSQL may have many consumers.
 type Counter struct {
-	Kind      string `json:"kind"`
-	Rule      string `json:"continuation_rule"`
-	TableID   string `json:"table_id,omitempty"`
-	Column    int    `json:"column_ordinal,omitempty"`
-	Start     int64  `json:"start"`
-	Increment int64  `json:"increment"`
-	Minimum   int64  `json:"minimum"`
-	Maximum   int64  `json:"maximum"`
-	Cycle     bool   `json:"cycle"`
-	Cached    bool   `json:"cached"`
+	Bindings  []CounterBinding       `json:"bindings,omitempty"`
+	CacheSize int64                  `json:"cache_size,omitempty"`
+	Owner     *catalog.SequenceOwner `json:"owner,omitempty"`
+	Kind      string                 `json:"kind"`
+	Rule      string                 `json:"continuation_rule"`
+	TableID   string                 `json:"table_id,omitempty"`
+	Column    int                    `json:"column_ordinal,omitempty"`
+	Start     int64                  `json:"start"`
+	Increment int64                  `json:"increment"`
+	Minimum   int64                  `json:"minimum"`
+	Maximum   int64                  `json:"maximum"`
+	Cycle     bool                   `json:"cycle"`
+	Cached    bool                   `json:"cached"`
 }
 
 func (c Contract) Generators() []Entry {
@@ -38,6 +47,13 @@ func (c Contract) Generators() []Entry {
 
 func (o Entry) SequenceDDL() string {
 	g := o.Counter
+	if g.Rule == PostgresContinuation {
+		if o.Generator == nil {
+			return ""
+		}
+		typ := map[string]string{"smallint": "SMALLINT", "int": "INTEGER", "bigint": "BIGINT"}[o.Generator.Type]
+		return fmt.Sprintf("CREATE SEQUENCE %s AS %s START WITH %d INCREMENT BY %d MINVALUE %d MAXVALUE %d NO CYCLE CACHE %d;\n", o.TargetName, typ, g.Start, g.Increment, g.Minimum, g.Maximum, g.CacheSize)
+	}
 	return fmt.Sprintf("CREATE SEQUENCE %s START WITH %d INCREMENT BY 1 MINVALUE %d MAXVALUE %d NOCYCLE NOCACHE;\n",
 		o.TargetName, g.Start, g.Minimum, g.Maximum)
 }
@@ -168,11 +184,15 @@ func bindSequence(seq, d *Entry, c *Counter, tables map[[2]string]*Entry) bool {
 		return false
 	}
 	col, _, ok := column(t, d.Rule.Column)
-	if !ok || col.Type != seq.Generator.Type || !integerColumn(col) ||
+	if !ok || c.Rule != PostgresContinuation && col.Type != seq.Generator.Type || !integerColumn(col) ||
 		!slices.Contains(d.Dependencies, catalog.Dependency{Kind: "sequence", ObjectID: seq.StableID}) ||
 		!slices.Contains(d.Dependencies, catalog.Dependency{Kind: "parent", ObjectID: t.StableID, TargetColumn: col.Ordinal}) {
 		return false
 	}
-	c.TableID, c.Column = t.StableID, col.Ordinal
+	if c.Rule == PostgresContinuation {
+		c.Bindings = append(c.Bindings, CounterBinding{t.StableID, col.Ordinal, col.Type})
+	} else {
+		c.TableID, c.Column = t.StableID, col.Ordinal
+	}
 	return true
 }

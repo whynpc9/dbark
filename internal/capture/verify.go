@@ -25,7 +25,7 @@ func (r *Reader) Count(ctx context.Context, o plan.Entry) (int64, error) {
 	}
 	defer conn.Close()
 	var n int64
-	if o.Kind == "view" {
+	if o.Kind == "view" && !plan.IsKingbase(r.Plan.Rules) {
 		rows, err := source.ViewRows(ctx, conn, "SELECT COUNT_BIG(*) FROM "+o.Qualified())
 		if err != nil {
 			return 0, r.sourceError(ctx, err)

@@ -29,11 +29,11 @@ func (m *migration) BeginVerification(ctx context.Context, b load.Binding) error
 	if err := m.barrier(ctx, tx); err != nil {
 		return err
 	}
-	_, hash, err := m.catalog(ctx, tx)
+	s, hash, err := m.catalog(ctx, tx, b.Rules)
 	if err != nil || hash != b.ControlHash {
 		return errors.Join(artifact.ErrInvalid, err)
 	}
-	status, err := m.job(ctx, tx, b.Identity, hash)
+	status, err := m.job(ctx, tx, b.Identity, hash, s)
 	if err != nil {
 		return err
 	}
@@ -76,6 +76,20 @@ func (m *migration) Inventory(ctx context.Context, run load.Run, p plan.Plan, se
 			return result, err
 		}
 		result.Tables = append(result.Tables, verify.TargetShape{PhysicalID: actual.OID, Fingerprint: hash, Matches: true, Constraints: true, Receipts: ledger.Published[o.StableID]})
+	}
+	for _, o := range p.Views() {
+		v := s[o.PhysicalName()]
+		digest, err := artifact.Hash(v)
+		if err != nil {
+			return result, err
+		}
+		result.Views = append(result.Views, verify.ViewShape{ID: o.StableID, PhysicalID: v.OID, Fingerprint: digest, Matches: true})
+	}
+	if len(sealed.Generators) > 0 {
+		result.Generators, err = m.verifySequences(ctx, m.control, p, sealed, s)
+		if err != nil {
+			return result, err
+		}
 	}
 	result.ExactScope = true
 	m.plan, m.sealed = p, sealed

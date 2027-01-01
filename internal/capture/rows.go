@@ -391,12 +391,12 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, evidence 
 	} else {
 		q, args, pk = readSQL(o, bounds)
 	}
-	if pk < 0 && (o.Direct == nil && !o.Spool && (o.Kind != "view" || o.Conversion == nil || !o.Conversion.Supported) || len(o.PrimaryKey) != 0 || bounds != (Chunk{})) {
+	if pk < 0 && (o.Direct == nil && !o.Spool && (o.Kind != "view" || o.Conversion == nil || !o.Conversion.Supported) || !spoolKey(r.Plan, o) || bounds != (Chunk{})) {
 		return ErrValue
 	}
 	var rows source.Rows
 	var check func() error
-	if o.Kind == "view" {
+	if o.Kind == "view" && !plan.IsKingbase(r.Plan.Rules) {
 		rows, err = source.ViewRows(ctx, conn, q)
 	} else {
 		ctx, check = source.CheckMessages(ctx)
@@ -406,7 +406,7 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, evidence 
 		return r.sourceError(ctx, err)
 	}
 	n := len(o.Columns)
-	if r.Plan.Rules == plan.KingbaseTypesRules {
+	if plan.IsKingbaseTyped(r.Plan.Rules) {
 		n++
 	}
 	stream := source.NewStream(scanCheckpoint(rows, evidence.purpose, bounds), n)
@@ -425,7 +425,7 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, evidence 
 		if err != nil {
 			return err
 		}
-		if r.Plan.Rules == plan.KingbaseTypesRules {
+		if plan.IsKingbaseTyped(r.Plan.Rules) {
 			if values[n-1] != true {
 				return r.rowFailure(evidence, &PreflightError{o.StableID, 0, "postgresql_frame_bytes", errTargetLimit})
 			}

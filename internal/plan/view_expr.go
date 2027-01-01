@@ -32,11 +32,11 @@ func sameViewType(a, b catalog.Column) bool {
 	if decimal(a) && decimal(b) {
 		return a.Precision == b.Precision && a.Scale == b.Scale
 	}
-	if a.Type != b.Type {
+	if a.Type != b.Type || a.Postgres != nil && b.Postgres != nil && (a.Postgres.Modifier != b.Postgres.Modifier || a.Collation != b.Collation) {
 		return false
 	}
 	switch a.Type {
-	case "varchar", "nvarchar", "char", "nchar", "binary", "varbinary":
+	case "character varying", "varchar", "nvarchar", "char", "nchar", "binary", "varbinary":
 		return a.MaxBytes == b.MaxBytes && (a.Collation == "" || b.Collation == "" || a.Collation == b.Collation)
 	}
 	return true
@@ -211,6 +211,29 @@ func (b *viewBinder) binary(e *sqlsyntax.Expr, l, r viewValue) viewValue {
 
 func (b *viewBinder) aggregate(e *sqlsyntax.Expr) viewValue {
 	arg := e.Args[0]
+	if b.plan.Rules == KingbaseStructureRules {
+		if arg.Kind == "star" {
+			if e.Text == "COUNT" {
+				return typed("COUNT(*)", "bigint")
+			}
+			b.fail(e.Span, e.Text, "aggregate_semantics")
+			return viewValue{}
+		}
+		v := b.expr(arg)
+		sql := e.Text + "(" + v.sql + ")"
+		switch {
+		case e.Text == "COUNT":
+			return typed(sql, "bigint")
+		case (e.Text == "MIN" || e.Text == "MAX") && integer(v.col):
+			return viewValue{sql, v.col}
+		case e.Text == "SUM" && (v.col.Type == "int" || v.col.Type == "smallint"):
+			return typed(sql, "bigint")
+		case (e.Text == "SUM" || e.Text == "AVG") && exactNumber(v.col):
+			return typed(sql, "numeric")
+		}
+		b.fail(e.Span, e.Text, "aggregate_semantics")
+		return viewValue{}
+	}
 	if arg.Kind == "star" {
 		return castView("COUNT(*)", "int")
 	}

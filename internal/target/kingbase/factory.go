@@ -13,3 +13,5 @@ func (m *migration) Store(w load.Work) target.Store[capture.Row] {
 }
 
 func preparationCheckpoint() {}
+
+func sequenceCheckpoint() {}

@@ -100,3 +100,28 @@ func TestGeneratorAttestationAndSeal(t *testing.T) {
 		t.Fatal("accepted an unverified source freeze")
 	}
 }
+
+func TestPostgresContinuation(t *testing.T) {
+	ptr := func(n int64) *int64 { return &n }
+	c := plan.Counter{Kind: "sequence", Rule: plan.PostgresContinuation, Start: 5, Increment: 3, Minimum: math.MinInt64, Maximum: math.MaxInt64, Cached: true, CacheSize: 4}
+	for _, tc := range []struct {
+		last   int64
+		called bool
+		high   *int64
+		want   int64
+		ok     bool
+	}{
+		{5, false, nil, 5, true}, {-100, false, nil, -100, true}, {14, true, nil, 17, true},
+		{14, true, ptr(900), 902, true}, {5, false, ptr(5), 8, true},
+		{math.MinInt64, false, ptr(math.MaxInt64 - 1), math.MaxInt64, true},
+		{math.MaxInt64 - 1, true, nil, 0, false}, {5, false, ptr(math.MaxInt64), 0, false},
+	} {
+		if got, ok := continuation(c, Position{Current: &tc.last, Called: tc.called}, tc.high); got != tc.want || ok != tc.ok {
+			t.Fatalf("continuation %+v = %d, %t", tc, got, ok)
+		}
+	}
+	c.Bindings = []plan.CounterBinding{{Type: "bigint"}, {Type: "smallint"}}
+	if _, ok := continuation(c, Position{Current: ptr(5)}, ptr(32767)); ok {
+		t.Fatal("shared narrow consumer overflow")
+	}
+}

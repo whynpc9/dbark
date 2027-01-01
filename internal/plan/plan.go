@@ -19,6 +19,7 @@ import (
 
 const FormatVersion = ViewVersion
 const PostgresVersion = 11
+const PostgresStructureVersion = 12
 const ViewVersion = 10
 const BudgetVersion = 9
 const PackageVersion = 8
@@ -124,6 +125,9 @@ func Supports(source, target string) bool {
 }
 
 func Build(inv catalog.Inventory, c config.Config, r profile.Report) (Plan, error) {
+	if inv.FormatVersion == catalog.PostgresStructureVersion && inv.Source.Kind == "postgresql" {
+		return build(inv, c, r, PostgresStructureVersion)
+	}
 	if inv.FormatVersion == catalog.PostgresVersion && inv.Source.Kind == "postgresql" {
 		return build(inv, c, r, PostgresVersion)
 	}
@@ -141,7 +145,8 @@ func (p Plan) Rebuild(inv catalog.Inventory, c config.Config, r profile.Report) 
 
 func (p Plan) knownVersion() bool {
 	if IsKingbase(p.Rules) || p.Source.Kind == "postgresql" || p.Target.Kind == "kingbasees" {
-		return (p.Rules == KingbaseRules && p.FormatVersion == ViewVersion || p.Rules == KingbaseTypesRules && p.FormatVersion == PostgresVersion) && p.Source.Kind == "postgresql" && p.Target.Kind == "kingbasees"
+		return (p.Rules == KingbaseRules && p.FormatVersion == ViewVersion || p.Rules == KingbaseTypesRules && p.FormatVersion == PostgresVersion ||
+			p.Rules == KingbaseStructureRules && p.FormatVersion == PostgresStructureVersion) && p.Source.Kind == "postgresql" && p.Target.Kind == "kingbasees"
 	}
 	return (p.FormatVersion >= ScopeVersion && p.FormatVersion <= FormatVersion) && (p.Rules == Rules || p.Rules == TransformRules) ||
 		p.FormatVersion == TransformVersion && p.Rules == TransformRules ||
@@ -151,7 +156,9 @@ func (p Plan) knownVersion() bool {
 func build(inv catalog.Inventory, c config.Config, r profile.Report, version int) (Plan, error) {
 	rules := Rules
 	if c.Source.Kind == "postgresql" {
-		if version == PostgresVersion {
+		if version == PostgresStructureVersion {
+			rules = KingbaseStructureRules
+		} else if version == PostgresVersion {
 			rules = KingbaseTypesRules
 		} else if version == ViewVersion {
 			rules = KingbaseRules
@@ -224,6 +231,8 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 				wantVersion = catalog.FormatVersion
 				if version == PostgresVersion {
 					wantVersion = catalog.PostgresVersion
+				} else if version == PostgresStructureVersion {
+					wantVersion = catalog.PostgresStructureVersion
 				}
 			}
 			p.DAG = []string{"approve", "capture", "namespace_guard", "control_tables", "create_sequences", "create_tables", "load", "validate_foreign_keys", "reconcile_generators", "verify"}
@@ -513,6 +522,9 @@ func (c Contract) DDL() ([]byte, error) {
 					return nil, artifact.ErrInvalid
 				}
 				sequences.WriteString(o.SequenceDDL())
+				if owner := o.Counter.Owner; owner != nil && !omit[owner.Table] {
+					local.WriteString(o.SequenceOwnership())
+				}
 				continue
 			}
 			sql, err := c.CreateTable(o)

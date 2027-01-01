@@ -272,5 +272,5 @@ func (b *viewBinder) outputColumn(q *sqlsyntax.Query, e *sqlsyntax.Expr, i int, 
 }
 
 func viewType(c catalog.Column) bool {
-	return exactNumber(c) || slices.Contains([]string{"bit", "date", "varchar", "nvarchar", "char", "nchar", "binary", "varbinary", "uniqueidentifier"}, c.Type)
+	return c.Postgres != nil && slices.Contains([]string{"boolean", "text", "character varying", "uuid", "bytea", "time", "timestamp", "timestamptz", "json", "jsonb"}, c.Type) || exactNumber(c) || slices.Contains([]string{"bit", "date", "varchar", "nvarchar", "char", "nchar", "binary", "varbinary", "uniqueidentifier"}, c.Type)
 }

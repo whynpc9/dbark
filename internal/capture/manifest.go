@@ -139,6 +139,8 @@ func domains(o plan.Entry) []Domain {
 
 func EncodingFor(rules string) string {
 	switch rules {
+	case plan.KingbaseStructureRules:
+		return "postgresql_structure_v3"
 	case plan.KingbaseTypesRules:
 		return "postgresql_types_v2"
 	case plan.KingbaseRules:
@@ -231,7 +233,7 @@ func (m Manifest) validate(p plan.Plan, initial bool) error {
 		if o.Spool {
 			digest, err := hex.DecodeString(t.SpoolDigest)
 			if err != nil || len(digest) != 32 || m.FormatVersion < packageVersion || t.Whole != nil || o.Direct != nil ||
-				len(o.PrimaryKey) != 0 || p.Policy.NoStableKey != "table_spool" || initial && t.Chunks != nil {
+				!spoolKey(p, o) || p.Policy.NoStableKey != "table_spool" || initial && t.Chunks != nil {
 				return artifact.ErrInvalid
 			}
 			if initial {
@@ -404,4 +406,10 @@ func (e envelope) open(p plan.Plan, key cipher.AEAD) (Manifest, error) {
 		return Manifest{}, artifact.ErrInvalid
 	}
 	return m, nil
+}
+
+// A composite integer key remains a real constraint but cannot be used
+// as a one-dimensional range cursor. PG v3 seals its whole table instead.
+func spoolKey(p plan.Plan, o plan.Entry) bool {
+	return len(o.PrimaryKey) == 0 || p.Rules == plan.KingbaseStructureRules && len(o.PrimaryKey) > 1 && o.Spool
 }

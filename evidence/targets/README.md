@@ -1,6 +1,6 @@
 # KingbaseES 与 OceanBase MySQL 目标契约
 
-对应 [#5](https://github.com/whynpc9/dbark/issues/5) 及 PRD T001、T002、T003。2026-12-31 测试 OceanBase，2027-01-01 为 [#25](https://github.com/whynpc9/dbark/issues/25) 与 [#26](https://github.com/whynpc9/dbark/issues/26) 重新测试 KingbaseES。在 Linux amd64 上用 Go 1.27.4 分别构建并运行 `adapter-probe`。每份报告绑定自己的驱动、环境、程序和测试结果。所有会话使用新建的物理连接和原生 TLS。
+对应 [#5](https://github.com/whynpc9/dbark/issues/5) 及 PRD T001、T002、T003。2026-12-31 测试 OceanBase，2027-01-01 为 [#25](https://github.com/whynpc9/dbark/issues/25)、[#26](https://github.com/whynpc9/dbark/issues/26) 和 [#27](https://github.com/whynpc9/dbark/issues/27) 重新测试 KingbaseES。在 Linux amd64 上用 Go 1.27.4 分别构建并运行 `adapter-probe`。每份报告绑定自己的驱动、环境、程序和测试结果。所有会话使用新建的物理连接和原生 TLS。
 
 | 实测环境 | 独立结果 | 档案与证据 |
 | --- | --- | --- |
@@ -23,7 +23,7 @@ CREATE SCHEMA dbark_probe AUTHORIZATION dbark_probe;
 
 [金仓适配器](../../internal/target/sqlprobe/kingbase.go)在初始化前读取 `database_mode` 和 `ora_input_emptystr_isnull`，只接受 `pg` 与 `off`。每条连接都设置搜索路径、UTC、读已提交和语句超时，再核对身份、schema OID、角色、TLS、主库状态、只读标记、编码、模式、空串参数及空串表达式。驱动的环境配置可能改变连接行为，启动前清除 `KINGBASE_*`（凭据引用 `KINGBASE_DSN` 除外）、`KCITZ`、`KCIGEQO`。
 
-[PostgreSQL 表迁移](../postgresql-kingbasees/README.md)的探针覆盖 63 字节标识符、38 位定点小数和 `kingbase_basic_v1`。新增 `kingbase_types_v2` 独立测试 1000 位整数、数值 NaN、微秒时间与跨时区瞬间、24 时、UUID、空二进制、Unicode 和含高精度数字及重复键的 JSON 与 JSONB。两端会话均核对 `DateStyle=ISO, YMD`。迁移使用单行预编译写入，独立检查每条物理连接的空串设置、相关角色和数据库默认值及原生表达式。缺少本轮所需实测证据的旧档案会阻断计划。
+[PostgreSQL 表迁移](../postgresql-kingbasees/README.md)的探针覆盖 63 字节标识符、38 位定点小数和 `kingbase_basic_v1`。新增 `kingbase_types_v2` 独立测试 1000 位整数、数值 NaN、微秒时间与跨时区瞬间、24 时、UUID、空二进制、Unicode 和含高精度数字及重复键的 JSON 与 JSONB。`kingbase_structure_v3` 在隔离事务内验证可空唯一键、主键、CHECK 和外键的违规拒绝、级联删除、存储生成列、复合索引、视图结果及共享缓存序列。回滚到保存点后 `setval` 写入的位置仍然可见。试取号仅限隔离探针。两端会话均核对 `DateStyle=ISO, YMD`。迁移使用单行预编译写入，独立检查每条物理连接的空串设置、相关角色和数据库默认值及原生表达式。缺少本轮所需实测证据的旧档案会阻断计划。
 
 直接绑定零长度字节切片时，原生 SQL 检测到 NULL。档案保留 `direct_empty_binary=unverified`。金仓黄金记录改用十六进制文本参数和数据库端 `decode` 写入 bytea，零长度、零字节、非空值和 NULL 可区分。大二进制测试只覆盖非空直接绑定。COPY 默认关闭。
 

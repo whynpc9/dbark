@@ -221,6 +221,8 @@ func (r *Reader) initialize(ctx context.Context, c config.Config) error {
 		inv, err = catalog.InspectStructureSQLServer(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
 	} else if r.Plan.FormatVersion < plan.ViewVersion {
 		inv, err = catalog.InspectGeneratorSQLServer(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
+	} else if r.Plan.Rules == plan.KingbaseTypesRules {
+		inv, err = catalog.InspectTypedPostgres(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
 	} else if r.Plan.Rules == plan.KingbaseRules {
 		inv, err = catalog.InspectBasicPostgres(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
 	} else {

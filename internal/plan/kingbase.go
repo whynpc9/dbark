@@ -10,6 +10,7 @@ import (
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/profile"
+	"github.com/whynpc9/dbark/internal/structure"
 	"github.com/whynpc9/dbark/internal/value"
 )
 
@@ -46,7 +47,8 @@ func (o *Entry) kingbaseNames(namespace, prefix string) {
 	}
 }
 
-func kingbaseTarget(namespace string, r profile.Report, typed bool) Target {
+func kingbaseTarget(namespace string, r profile.Report, rules string) Target {
+	typed := IsKingbaseTyped(rules)
 	e := r.Profile.Environment
 	t := Target{Kind: "kingbasees", Namespace: namespace, ProfileID: r.Profile.ID, EnvironmentFingerprint: r.Profile.EnvironmentFingerprint,
 		Required: []string{
@@ -57,6 +59,9 @@ func kingbaseTarget(namespace string, r profile.Report, typed bool) Target {
 			"max_verified_value_bytes", "max_verified_row_bytes", "max_identifier_bytes", "max_decimal_precision", "golden_write", "null", "empty_string", "unicode", "exact_decimal", "kingbase_basic_v1",
 		}}
 	s := e.Settings
+	if rules == KingbaseStructureRules {
+		t.Required = append(t.Required, "kingbase_structure_v3")
+	}
 	if typed {
 		t.Required = append(t.Required, "kingbase_types_v2")
 		if s["date_style"] != "ISO, YMD" {
@@ -93,14 +98,14 @@ func kingbaseTarget(namespace string, r profile.Report, typed bool) Target {
 func kingbaseMapping(c catalog.Column, rules string) Mapping {
 	m := Mapping{Column: c.Ordinal, Source: c.Type, Encoding: value.Version, Rules: rules, LossPolicy: "exact_only",
 		Read: "native", Bind: "native", Preflight: "integer_range", Decision: Blocked}
-	if rules == KingbaseTypesRules {
+	if IsKingbaseTyped(rules) {
 		m.Encoding = value.PostgresVersion
 	}
-	if (c.Postgres != nil) != (rules == KingbaseTypesRules) {
+	if (c.Postgres != nil) != (IsKingbaseTyped(rules)) {
 		return m
 	}
 	t, err := value.Describe(c)
-	if err != nil || len(c.Features) != 0 || c.Generated != nil {
+	if err != nil || rules != KingbaseStructureRules && (len(c.Features) != 0 || c.Generated != nil) {
 		return m
 	}
 	switch c.Type {
@@ -121,7 +126,7 @@ func kingbaseMapping(c catalog.Column, rules string) Mapping {
 			m.Target, m.Preflight = "VARCHAR", "utf8_empty_distinct_from_null"
 		}
 	case "numeric", "time", "timestamp", "timestamptz", "text", "bytea", "uuid", "json", "jsonb":
-		if rules == KingbaseTypesRules {
+		if IsKingbaseTyped(rules) {
 			m = pgMapping(c, m)
 			break
 		}
@@ -145,7 +150,7 @@ func kingbaseTable(o Entry, rules string) (string, []Mapping, []string) {
 	if o.Kind != "table" {
 		return "", nil, []string{"unsupported_object"}
 	}
-	if o.Names == nil || len(o.Names.Columns) != len(o.Columns) || len(o.Columns) == 0 || !pgTableFeatures(o, rules) || len(o.Dependencies) != 0 || o.HasStructure() || o.HasGenerator() || o.View != nil || o.DefinitionDigest == "" {
+	if o.Names == nil || len(o.Names.Columns) != len(o.Columns) || len(o.Columns) == 0 || !pgTableFeatures(o, rules) || len(o.Dependencies) != 0 || rules != KingbaseStructureRules && o.HasStructure() || o.HasGenerator() || o.View != nil || o.DefinitionDigest == "" {
 		return "", nil, []string{"unsupported_table_feature"}
 	}
 	var fields, reasons []string
@@ -153,6 +158,9 @@ func kingbaseTable(o Entry, rules string) (string, []Mapping, []string) {
 	key := ""
 	for _, c := range o.Physical().Columns {
 		m := kingbaseMapping(c, rules)
+		if rules == KingbaseStructureRules && !o.Writable(c.Ordinal) {
+			m.Bind = "generated_read_only"
+		}
 		mappings = append(mappings, m)
 		if m.Decision != Auto {
 			reason := "unsupported"
@@ -167,7 +175,16 @@ func kingbaseTable(o Entry, rules string) (string, []Mapping, []string) {
 			reasons = append(reasons, fmt.Sprintf("column_%d_%s", c.Ordinal, reason))
 			continue
 		}
-		def := quote(c.Name) + " " + m.Target
+		typ := m.Target
+		if rules == KingbaseStructureRules {
+			var ok bool
+			typ, ok = o.Layout.postgresColumn(c, typ)
+			if !ok {
+				reasons = append(reasons, fmt.Sprintf("column_%d_unsupported_declaration", c.Ordinal))
+				continue
+			}
+		}
+		def := quote(c.Name) + " " + typ
 		if !c.Nullable {
 			def += " NOT NULL"
 		}
@@ -175,6 +192,17 @@ func kingbaseTable(o Entry, rules string) (string, []Mapping, []string) {
 			key = quote(c.Name)
 		}
 		fields = append(fields, def)
+	}
+	if rules == KingbaseStructureRules {
+		if o.Spool && len(o.PrimaryKey) > 1 {
+			key = structure.ColumnSQL(o.Physical().PrimaryKey)
+		}
+		members, blocked := o.Layout.table(nil)
+		reasons = append(reasons, blocked...)
+		fields = append(fields, members...)
+		if !slices.ContainsFunc(o.Columns, func(c catalog.Column) bool { return o.Writable(c.Ordinal) }) {
+			reasons = append(reasons, "no_writable_columns")
+		}
 	}
 	if key == "" && (!o.Spool || len(o.PrimaryKey) != 0) {
 		reasons = append(reasons, "integer_primary_key_required")
@@ -189,13 +217,13 @@ func kingbaseTable(o Entry, rules string) (string, []Mapping, []string) {
 }
 
 func (p Plan) kingbasePolicy() bool {
-	return p.Policy.Consistency == "frozen_writes" && p.Verification.Level == "full" && p.Verification.Views == "" && len(p.ViewOrder) == 0 &&
-		len(p.Policy.TypeApprovals) == 0 && (len(p.Policy.StructureApprovals) == 0 || p.Rules == KingbaseTypesRules) && len(p.Policy.ViewOverrides) == 0 && len(p.Policy.Transformations) == 0
+	return p.Policy.Consistency == "frozen_writes" && p.Verification.Level == "full" && (p.Rules == KingbaseStructureRules || p.Verification.Views == "" && len(p.ViewOrder) == 0 && len(p.Policy.ViewOverrides) == 0) &&
+		len(p.Policy.TypeApprovals) == 0 && (len(p.Policy.StructureApprovals) == 0 || IsKingbaseTyped(p.Rules)) && len(p.Policy.Transformations) == 0
 }
 
 func (p Plan) buildKingbase(entries []Entry, r profile.Report) (Plan, error) {
-	p.Target = kingbaseTarget(p.Target.Namespace, r, p.Rules == KingbaseTypesRules)
-	if p.Rules == KingbaseTypesRules {
+	p.Target = kingbaseTarget(p.Target.Namespace, r, p.Rules)
+	if IsKingbaseTyped(p.Rules) {
 		if !p.postgresChanges(entries) {
 			p.Blockers = append(p.Blockers, "unmatched_structure_approval")
 			p.Executable = false
@@ -206,8 +234,20 @@ func (p Plan) buildKingbase(entries []Entry, r profile.Report) (Plan, error) {
 	}
 	p.DAG = []string{"approve", "capture", "namespace_guard", "transactional_ddl", "load", "verify"}
 	p.Preconditions = []string{"recheck_source_identity_and_schema", "freeze_source", "empty_target_namespace", "recheck_target_profile", "verify_empty_strings_each_session", "bounded_whole_value_reads", "preflight_transaction_bytes", "capture_all_column_domains"}
-	if p.Rules == KingbaseTypesRules {
+	if IsKingbaseTyped(p.Rules) {
 		p.Preconditions = append(p.Preconditions, "postgresql_only_physical_relations", "postgresql_frame_max_1_mib", "native_jsonb_text_comparison")
+	}
+	if p.Rules == KingbaseStructureRules {
+		var matched bool
+		p.ViewOrder, matched = p.planViews(entries)
+		if !matched {
+			p.Executable = false
+			p.Blockers = append(p.Blockers, "unmatched_view_override")
+		}
+		p.DAG = []string{"approve", "capture", "namespace_guard", "transactional_ddl", "compile_views", "load", "reconcile_generators", "validate_foreign_keys", "verify"}
+		if slices.ContainsFunc(entries, func(e Entry) bool { return e.Counter != nil }) {
+			p.Preconditions = append(p.Preconditions, "freeze_generator_allocations", "seal_source_and_column_high_water_marks", "no_target_trial_allocations")
+		}
 	}
 	if !p.kingbasePolicy() {
 		p.Blockers = append(p.Blockers, "unsupported_route_policy")
@@ -218,16 +258,25 @@ func (p Plan) buildKingbase(entries []Entry, r profile.Report) (Plan, error) {
 			p.Objects = append(p.Objects, e)
 			continue
 		}
-		ddl, maps, reasons := kingbaseTable(e, p.Rules)
+		ddl, maps, reasons := kingbaseObject(e, p.Rules)
 		e.Mappings = maps
 		e.Reasons = append(e.Reasons, reasons...)
 		caps := r.Profile.Capabilities
-		if ddl != "" {
+		if ddl != "" && e.Kind == "table" {
 			binds, insert := e.writeShape()
 			if n := caps["max_bind_parameters"].VerifiedCount; n > 0 && binds > n {
 				e.refuse("bind_limit")
 			}
 			if n := caps["max_statement_bytes"].VerifiedBytes; n > 0 && max(int64(len(ddl)), insert) > n {
+				e.refuse("statement_limit")
+			}
+		}
+		if n := caps["max_statement_bytes"].VerifiedBytes; n > 0 && p.Rules == KingbaseStructureRules {
+			if int64(len(ddl)) > n || int64(len(e.SequenceOwnership())) > n || e.Conversion != nil && e.Conversion.StatementBytes > n {
+				e.refuse("statement_limit")
+			}
+			steps, err := e.StructureSteps()
+			if err != nil || slices.ContainsFunc(steps, func(s StructureStep) bool { return int64(len(s.SQL)) > n }) {
 				e.refuse("statement_limit")
 			}
 		}
@@ -266,17 +315,30 @@ func (p Plan) buildKingbase(entries []Entry, r profile.Report) (Plan, error) {
 	return p.finish()
 }
 
+func kingbaseObject(e Entry, rules string) (string, []Mapping, []string) {
+	if rules == KingbaseStructureRules {
+		switch {
+		case e.Kind == "sequence" && e.Counter != nil:
+			return e.SequenceDDL(), nil, nil
+		case e.Conversion != nil, e.Rule != nil:
+			return "", nil, nil
+		}
+	}
+	return kingbaseTable(e, rules)
+}
+
 func (p Plan) validKingbase() bool {
-	if p.Chunking.Strategy != "integer_key_ranges" && (p.Rules != KingbaseTypesRules || p.Chunking.Strategy != "per_table") ||
+	if p.Chunking.Strategy != "integer_key_ranges" && (!IsKingbaseTyped(p.Rules) || p.Chunking.Strategy != "per_table") ||
 		p.Executable && (!p.kingbasePolicy() || p.Target.DecimalPrecision < 38 ||
-			p.Rules == KingbaseTypesRules && (p.Target.DecimalPrecision < 1000 || !slices.Contains(p.Target.Required, "kingbase_types_v2"))) {
+			p.Rules == KingbaseStructureRules && !slices.Contains(p.Target.Required, "kingbase_structure_v3") ||
+			IsKingbaseTyped(p.Rules) && (p.Target.DecimalPrecision < 1000 || !slices.Contains(p.Target.Required, "kingbase_types_v2"))) {
 		return false
 	}
 	for _, e := range p.Objects {
 		if e.Decision == Excluded {
 			continue
 		}
-		_, mappings, reasons := kingbaseTable(e, p.Rules)
+		_, mappings, reasons := kingbaseObject(e, p.Rules)
 		if !reflect.DeepEqual(e.Mappings, mappings) || e.BehaviorChanged != (len(e.Changes) > 0) || e.TypeApprovalHash != "" || (p.Executable && len(reasons) > 0) {
 			return false
 		}
@@ -287,6 +349,6 @@ func (p Plan) validKingbase() bool {
 // KingbaseVerified rechecks evidence even for status and package import,
 // where the live PostgreSQL inventory is not available for replanning.
 func KingbaseVerified(r profile.Report) bool {
-	t := kingbaseTarget("", r, false)
+	t := kingbaseTarget("", r, KingbaseRules)
 	return len(t.Missing) == 0 && len(t.Unsupported) == 0
 }

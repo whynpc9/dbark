@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"slices"
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
@@ -57,7 +56,7 @@ func (s *chunkStore) validate(ctx context.Context, q reader) error {
 	if err := s.owns(ctx, q); err != nil {
 		return err
 	}
-	schema, hash, err := s.catalog(ctx, q)
+	schema, hash, err := s.catalog(ctx, q, s.binding.Rules)
 	if err != nil {
 		return err
 	}
@@ -65,7 +64,7 @@ func (s *chunkStore) validate(ctx context.Context, q reader) error {
 	if hash != s.binding.ControlHash || schema[w.Entry.PhysicalName()].OID != w.Generation.PhysicalID {
 		return artifact.ErrInvalid
 	}
-	status, err := s.job(ctx, q, s.binding.Identity, hash)
+	status, err := s.job(ctx, q, s.binding.Identity, hash, schema)
 	if err != nil || status != "LOADING" {
 		return errors.Join(artifact.ErrInvalid, err)
 	}
@@ -161,14 +160,15 @@ func (t *chunkTx) Append(ctx context.Context, rows []capture.Row) (target.WriteS
 		if len(row) != len(t.work.Entry.Columns) {
 			return stats, target.ErrIncomplete
 		}
-		args := row
-		if slices.ContainsFunc(row, func(v any) bool { _, ok := v.([]byte); return ok }) {
-			args = slices.Clone(row)
-			for i, v := range args {
-				if b, ok := v.([]byte); ok {
-					args[i] = hex.EncodeToString(b)
-				}
+		args := make([]any, 0, len(row))
+		for i, v := range row {
+			if !t.work.Entry.Writable(t.work.Entry.Columns[i].Ordinal) {
+				continue
 			}
+			if b, ok := v.([]byte); ok {
+				v = hex.EncodeToString(b)
+			}
+			args = append(args, v)
 		}
 		if err := one(t.stmt.ExecContext(ctx, args...)); err != nil {
 			return stats, err

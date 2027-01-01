@@ -224,8 +224,8 @@ func selected(schemas []string, name string) bool {
 
 func each(ctx context.Context, c interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, query string, read func(*sql.Rows) error) error {
-	rows, err := c.QueryContext(ctx, query)
+}, query string, read func(*sql.Rows) error, args ...any) error {
+	rows, err := c.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}

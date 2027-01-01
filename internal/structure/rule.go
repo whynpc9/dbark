@@ -17,6 +17,7 @@ const (
 	Default         = "default_constraint"
 	Generated       = "generated"
 	Primary         = "primary_key"
+	Distinct        = "nulls_distinct"
 	NotDistinct     = "nulls_not_distinct"
 	AllNullDistinct = "all_null_distinct"
 )
