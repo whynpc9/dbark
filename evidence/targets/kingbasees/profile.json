@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "profile_id": "1a0cd2d617eacc34d042041aeeec24eb2d4f0f7779aa0cbdfeca713d3eae3c37",
+  "profile_id": "25b68a32774b3cbc2acce24a9b895db5096671ae27ef396f3fc363fbe9acc335",
   "environment": {
     "adapter": "kingbasees",
     "role": "target",
@@ -30,7 +30,7 @@
   },
   "environment_fingerprint": "bcc4ab5e76c04b7da0b95801d1cef8f2a2c69b5e4b478cc144a5e7a78ac26227",
   "evidence_file": "evidence.json",
-  "evidence_sha256": "a884f1d036ea2b60506c2ac92193be325571ac406014f19ee856bb1064ec7b96",
+  "evidence_sha256": "fae5d74665efaa50c64a190378dc048c865821c16a676df50a0f7fa38c6b825d",
   "capabilities": {
     "authentication": {
       "state": "supported",
@@ -252,7 +252,7 @@
       "state": "supported",
       "provenance": "tested",
       "limitation": "process high-water mark before publication, not a memory bound",
-      "verified_bytes": 175816704
+      "verified_bytes": 176209920
     },
     "query_timeout": {
       "state": "supported",

@@ -101,17 +101,17 @@ func (s *session) initialize(ctx context.Context, e endpoint, version string) er
 	if err := s.Raw(func(raw any) error { kbdriver.WatchWarnings(raw, &s.warned); return nil }); err != nil {
 		return err
 	}
-	// Never correct the empty-string policy in the client. A differently
-	// configured session must be rejected even when its controller passed.
-	// KES pg mode can report off while ignoring an incompatible role or
-	// database default. Reject conflicting defaults as well as live drift.
-	for _, q := range []string{"SET search_path=pg_catalog", "SET TIME ZONE 'UTC'", "SET default_transaction_isolation='read committed'", "SET statement_timeout=12000", "SET row_security=off"} {
+	// Full scans and receipt claims can outlive the disposable probe's
+	// statement timeout. Keep the DBA's limits and the caller's context.
+	for _, q := range []string{"SET search_path=pg_catalog", "SET TIME ZONE 'UTC'", "SET default_transaction_isolation='read committed'", "SET row_security=off"} {
 		if _, err := s.ExecContext(ctx, q); err != nil {
 			return err
 		}
 	}
 	var ok bool
 	var cluster, dbOID, roleOID string
+	// KES pg mode can report off while ignoring an incompatible role or
+	// database default. Reject conflicting defaults as well as live drift.
 	err := s.QueryRowContext(ctx, `SELECT pg_backend_pid(),n.oid::bigint,sys.system_identifier::text,d.oid::text,r.oid::text,
  version()=$1 AND current_database()=$2 AND current_user=$3 AND session_user=current_user
  AND current_setting('database_mode')='pg'
@@ -121,7 +121,7 @@ func (s *session) initialize(ctx context.Context, e endpoint, version string) er
    AND lower(split_part(v,'=',1))='ora_input_emptystr_isnull' AND lower(split_part(v,'=',2)) NOT IN ('off','false','0'))
  AND current_setting('search_path')='pg_catalog' AND current_setting('TimeZone')='UTC'
  AND current_setting('server_encoding')='UTF8' AND current_setting('client_encoding')='UTF8'
- AND current_setting('statement_timeout')='12s' AND current_setting('row_security')='off'
+ AND current_setting('row_security')='off'
  AND NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='off'
  AND current_setting('transaction_isolation')='read committed'
  AND NOT r.rolsuper AND NOT r.rolcreaterole AND NOT r.rolcreatedb AND NOT r.rolbypassrls

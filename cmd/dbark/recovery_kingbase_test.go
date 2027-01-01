@@ -62,12 +62,23 @@ func kbInterrupted(t *testing.T, d testkit.SQLTarget, m *migration) interruptedC
 		t.Helper()
 		// Confirm a real waiter on the unique INSERT, with the earlier
 		// transaction still alive and invisible to a committed reader.
+		waiter := fmt.Sprintf(`SELECT w.pid,h.pid,w.query_start FROM pg_stat_activity w JOIN pg_stat_activity h ON h.pid=ANY(pg_blocking_pids(w.pid))
+    WHERE w.usename='%[1]s' AND h.usename='%[1]s' AND w.pid<>h.pid AND w.wait_event_type='Lock'
+    AND w.query LIKE 'INSERT INTO "%%"."CHUNK_RECEIPTS"%%';`, ns)
 		until := time.Now().Add(8 * time.Second)
 		for {
-			got := kbSQL(t, d, fmt.Sprintf(`SELECT count(*) FROM pg_stat_activity w JOIN pg_stat_activity h ON h.pid=ANY(pg_blocking_pids(w.pid))
-    WHERE w.usename='%[1]s' AND h.usename='%[1]s' AND w.pid<>h.pid AND w.wait_event_type='Lock'
-    AND w.query LIKE 'INSERT INTO "%%"."CHUNK_RECEIPTS"%%';`, ns))
-			if got == "1" {
+			if got := kbSQL(t, d, waiter); got != "" && !strings.Contains(got, "\n") {
+				// Hold the real COMMIT beyond the probe's 12-second timeout.
+				// The same INSERT must still be waiting, without a retry.
+				visible(t, false)
+				select {
+				case <-t.Context().Done():
+					t.Fatal("cancelled while observing receipt claim")
+				case <-time.After(13 * time.Second):
+				}
+				if kbSQL(t, d, waiter) != got {
+					t.Fatal("receipt claim did not survive a long lock wait")
+				}
 				break
 			}
 			if time.Now().After(until) {
@@ -194,6 +205,8 @@ func TestPostgresKingbaseRecovery(t *testing.T) {
 				m.damageCache(t, damage, before)
 			}
 			if tc.action == "delay" {
+				// Cancelling the wait must leave the old commit UNKNOWN.
+				c.resume(t, proxy, true)
 				c.resume(t, proxy, false)
 			} else {
 				c.resume(t, nil, false)

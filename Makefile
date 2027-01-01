@@ -71,7 +71,7 @@ integration-kingbasees:
 	DBARK_KINGBASEES_INTEGRATION=1 python3 scripts/with-gokb.py go test -tags=kingbasees -mod=readonly -count=1 -timeout=10m -v ./cmd/adapter-probe ./internal/target/sqlprobe
 
 integration-postgres-kingbasees:
-	DBARK_INTEGRATION=1 DBARK_KINGBASEES_INTEGRATION=1 python3 scripts/with-gokb.py go test -tags=kingbasees -mod=readonly -count=1 -timeout=15m -v -run 'TestPostgresKingbase' ./cmd/dbark
+	DBARK_INTEGRATION=1 DBARK_KINGBASEES_INTEGRATION=1 python3 scripts/with-gokb.py go test -tags=kingbasees -mod=readonly -count=1 -timeout=15m -v -run 'TestPostgresKingbase' ./cmd/dbark ./internal/target/kingbase
 
 integration-oceanbase:
 	DBARK_OCEANBASE_INTEGRATION=1 go test -tags=oceanbase -mod=readonly -count=1 -timeout=10m -v ./cmd/adapter-probe ./internal/target/sqlprobe

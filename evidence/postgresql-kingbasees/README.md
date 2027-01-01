@@ -15,6 +15,7 @@
 
 - 源端用专用只读账号，授予数据库连接、所选 schema 的 `USAGE`、表的 `SELECT` 及 `pg_catalog.pg_control_system()` 的 `EXECUTE`。行级安全、清单缺项、集群身份不可见或权限不全时必须核查 `permission_gaps`。只读连接无法替代停写。
 - 目标准备由同名小写登录角色拥有的空 schema，保留默认 ACL。角色不得有超级用户、建库、创建角色或绕过行级安全的权限。需能读取自身会话、锁、目录和集群标识。使用直连可写主库、读已提交、`database_mode=pg` 和 `ora_input_emptystr_isnull=off`。
+- 迁移连接保留数据库和角色配置的语句及锁等待超时，支持调用方取消。请按全表校验和未决事务协调的时长检查 `statement_timeout` 与 `lock_timeout`。探针的 12 秒语句上限仅用于隔离测试。
 - 通过受控环境注入 `MIGRATE_SOURCE_DSN`（`postgresql://user:password@host:port/db`）、`MIGRATE_TARGET_DSN`（`kingbase://migration_target:password@host:port/db`）和 `MIGRATE_ARTIFACT_KEY`（32 字节随机密钥的标准 Base64 编码）。URL 特殊字符须百分号编码。私有 CA 可分别设置 `source.ca_file` 和 `target.ca_file`。不要把凭据写入配置、日志或命令参数。
 
 ```sh
@@ -72,10 +73,10 @@ bin/dbark verify --config migration.yaml --run-dir work/run --level full
 | R-T03 | 写入块内首行后取消，退出 130。未提交的行和认领共同回滚。 |
 | R-T04、R-T05 | 全部行写完后或回执更新后、提交前断开连接，未将发送成功当作提交凭证。 |
 | R-T06 | 代理转发 COMMIT 后丢弃服务端回复，进程退出 5。独立读已见 4 行和中间块回执，恢复时跳过已提交数据。 |
-| R-T07 | 延迟旧 COMMIT，首次协调仅见 2 行。用 `pg_blocking_pids` 观察新认领等待旧事务，释放代理后按唯一回执协调。 |
+| R-T07 | 延迟旧 COMMIT，首次协调仅见 2 行。用 `pg_blocking_pids` 观察新认领等待旧事务，保持阻塞 13 秒后再核对等待者、持锁者及语句起始时间。取消第一次等待后退出 130，保留 `UNKNOWN`。第二次续跑再等待 13 秒，释放代理后按唯一回执协调。 |
 | R-T12 | 分别删除、损坏和提前写入本地缓存。状态查询只读，恢复按目标账本重建。 |
 
-事务性 DDL 提交后中断，恢复保留原表 OID。改写块描述、删除空表回执或同名重建目标表均被拒绝。目标归属和控制器使用两把会话锁，未结束的写事务另持共享事务锁。每块通过唯一键认领，在同一事务内写入数据和完成回执。未启用 COPY。
+[长查询测试](../../internal/target/kingbase/session_test.go)把测试角色的语句超时设为 30 秒，在新迁移连接上执行 13 秒的查询并读回原超时值。事务性 DDL 提交后中断，恢复保留原表 OID。改写块描述、删除空表回执或同名重建目标表均被拒绝。目标归属和控制器使用两把会话锁，未结束的写事务另持共享事务锁。每块通过唯一键认领，在同一事务内写入数据和完成回执。未启用 COPY。
 
 ## 复现与兼容性
 

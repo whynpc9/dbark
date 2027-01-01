@@ -1,8 +1,8 @@
 {
   "format_version": 1,
-  "observed_at": "2027-01-01T08:27:53.63179653Z",
+  "observed_at": "2027-01-01T08:44:08.883386792Z",
   "environment_fingerprint": "bcc4ab5e76c04b7da0b95801d1cef8f2a2c69b5e4b478cc144a5e7a78ac26227",
-  "executable_sha256": "f56e0f9e4b32c54614bfe2cd2f6ce28001a4535ac5e41a507320dc0ab6ca9c8e",
+  "executable_sha256": "d39a043ae173dea0017dddc516e58e1f6bfaaa0367f8719bda27e5407ba3d974",
   "observations": {
     "authentication": "login succeeded",
     "auto_commit": "server transaction and session IDs matched across claim, rows and receipt, rollback removed both",
