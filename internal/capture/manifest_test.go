@@ -36,6 +36,34 @@ func sample(t *testing.T, keys []int64, width int) (plan.Plan, Manifest) {
 	return p, m
 }
 
+func TestViewProofsAreBoundToCaptureAndApprovedOrder(t *testing.T) {
+	p := plan.Plan{Contract: plan.Contract{FormatVersion: plan.ViewVersion, ViewOrder: []string{"a", "b"}}}
+	a := ViewProof{ID: "a", Rows: 3, Digest: strings.Repeat("a", 64)}
+	b := ViewProof{ID: "b", Digest: strings.Repeat("b", 64)}
+	m := Manifest{FormatVersion: FormatVersion, Views: []ViewProof{a, b}}
+	approved, err := m.Hash()
+	if err != nil || !m.validViews(p) {
+		t.Fatal("valid proof including an empty view refused", err)
+	}
+	for _, proofs := range [][]ViewProof{
+		nil, {a}, {b, a}, {a, a},
+		{a, {ID: "b", Rows: -1, Digest: b.Digest}},
+		{a, {ID: "b", Digest: "bad"}},
+	} {
+		if (Manifest{Views: proofs}).validViews(p) {
+			t.Fatal("accepted invalid view proofs", proofs)
+		}
+	}
+	m.Views[1].Digest = a.Digest
+	if next, err := m.Hash(); err != nil || next == approved {
+		t.Fatal("changed view result retained approval")
+	}
+	p.Verification.Views = "compiled"
+	if m.validViews(p) || !(Manifest{}).validViews(p) {
+		t.Fatal("compiled-only capture admitted result proofs")
+	}
+}
+
 func TestIntervals(t *testing.T) {
 	all := []int64{math.MinInt64, -9007199254740993, -8, -7, -1, 0, 1, 3, 9007199254740993, math.MaxInt64}
 	for n := 0; n <= len(all); n++ {

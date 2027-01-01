@@ -117,7 +117,7 @@ func (r *Reader) initial(ctx context.Context) (Manifest, error) {
 	for _, o := range tables {
 		b := partition{table: Table{ID: o.StableID}, target: int64(r.Plan.Chunking.TargetRows), digest: newDigest(o.StableID), budget: &budget}
 		b.table.Preflight = domains(o)
-		if m.FormatVersion >= FormatVersion {
+		if m.FormatVersion >= budgetVersion {
 			b.table.Sizes = &Sizes{}
 		}
 		bound := columns[o.StableID]
@@ -178,6 +178,9 @@ func (r *Reader) initial(ctx context.Context) (Manifest, error) {
 			return Manifest{}, target.ErrIncomplete
 		}
 		m.Tables = append(m.Tables, b.table)
+	}
+	if err := r.captureViews(ctx, &m); err != nil {
+		return Manifest{}, err
 	}
 	for i, o := range gens {
 		next, ok := continuation(*o.Counter, m.Epoch.Positions[i], m.Generators[i].Maximum)

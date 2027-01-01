@@ -363,11 +363,17 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, evidence 
 	}
 	defer conn.Close()
 	q, args, pk := readSQL(o, bounds)
-	if pk < 0 && (o.Direct == nil && !o.Spool || len(o.PrimaryKey) != 0 || bounds != (Chunk{})) {
+	if pk < 0 && (o.Direct == nil && !o.Spool && (o.Kind != "view" || o.Conversion == nil || !o.Conversion.Supported) || len(o.PrimaryKey) != 0 || bounds != (Chunk{})) {
 		return ErrValue
 	}
-	ctx, check := source.CheckMessages(ctx)
-	rows, err := conn.QueryContext(ctx, q, args...)
+	var rows source.Rows
+	var check func() error
+	if o.Kind == "view" {
+		rows, err = source.ViewRows(ctx, conn, q)
+	} else {
+		ctx, check = source.CheckMessages(ctx)
+		rows, err = conn.QueryContext(ctx, q, args...)
+	}
 	if err != nil {
 		return r.sourceError(ctx, err)
 	}
@@ -415,8 +421,10 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, evidence 
 	if err = stream.Err(); err != nil {
 		return r.sourceError(ctx, err)
 	}
-	if err := check(); err != nil {
-		return err
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 	return r.CheckFreeze()
 }

@@ -12,7 +12,8 @@ import (
 	"github.com/whynpc9/dbark/internal/value"
 )
 
-const FormatVersion = 7
+const FormatVersion = 8
+const valueVersion = 7
 const fingerprintVersion = 6
 const generatorVersion = 5
 
@@ -54,6 +55,7 @@ type Member struct {
 }
 
 type Inventory struct {
+	Views      []ViewShape
 	ExactScope bool
 	Tables     []TargetShape
 	Generators []Generator
@@ -114,8 +116,9 @@ type Coverage struct {
 }
 
 type ViewStatus struct {
-	Compiled        string `json:"compiled"`
-	ResultValidated string `json:"result_validated"`
+	Objects         []ViewResult `json:"objects,omitempty"`
+	Compiled        string       `json:"compiled"`
+	ResultValidated string       `json:"result_validated"`
 }
 
 // Embedded by pointer so old reports retain their exact wire shape. Only
@@ -170,7 +173,7 @@ type Report struct {
 // A v1 report predates both fields. Omit only their zero values so strict
 // artifact decoding preserves v1 while a v2 no-loss report still writes [].
 func (r Report) compatibleWith(p plan.Plan) bool {
-	if r.FormatVersion < 4 && r.StructureChanges != nil || r.FormatVersion < generatorVersion && r.Generators != nil || r.FormatVersion < fingerprintVersion && r.Fingerprints != "" {
+	if r.FormatVersion < FormatVersion && len(r.Views.Objects) > 0 || r.FormatVersion < 4 && r.StructureChanges != nil || r.FormatVersion < generatorVersion && r.Generators != nil || r.FormatVersion < fingerprintVersion && r.Fingerprints != "" {
 		return false
 	}
 	switch r.FormatVersion {
@@ -182,7 +185,10 @@ func (r Report) compatibleWith(p plan.Plan) bool {
 		return p.FormatVersion < plan.StructureVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil
 	case 4:
 		return p.FormatVersion < plan.GeneratorVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil && r.StructureChanges != nil
-	case generatorVersion, fingerprintVersion, FormatVersion:
+	case generatorVersion, fingerprintVersion, valueVersion, FormatVersion:
+		if r.FormatVersion < FormatVersion && p.FormatVersion >= plan.ViewVersion {
+			return false
+		}
 		if r.FormatVersion == generatorVersion && p.FormatVersion >= plan.PackageVersion || r.FormatVersion >= fingerprintVersion && r.Fingerprints != fingerprintScheme {
 			return false
 		}
@@ -205,9 +211,17 @@ func newReport(r load.Run, p plan.Plan, m capture.Manifest) Report {
 		Encoding: encoding, Mapping: p.Rules, BucketBits: p.Verification.BucketBits, Coverage: Coverage{Approved: len(entries)},
 		ScopeReport: &ScopeReport{Scope: p.ScopeCoverage(), Exclusions: []plan.Exclusion{}, EnvironmentUnverified: []string{"legacy_database_scope", "legacy_environment"}},
 		Tables:      []Table{}, StructureChanges: []plan.StructureChange{}, Generators: []Generator{}, Constraints: "unverified", Sequences: "not_applicable", Identities: "not_applicable",
-		Views: ViewStatus{"not_applicable", "not_applicable"}, ApprovedLosses: []string{}, LossReport: []Loss{}, Excluded: []string{},
+		Views: ViewStatus{Compiled: "not_applicable", ResultValidated: "not_applicable"}, ApprovedLosses: []string{}, LossReport: []Loss{}, Excluded: []string{},
 		Unverified: []string{"full_verification_pending"},
 		Pending:    []string{"permissions", "functions_and_triggers", "application_sql_and_transactions", "manual_cutover_decision"}}
+	if len(p.ViewOrder) > 0 {
+		report.Views.Compiled = "unverified"
+		report.Views.ResultValidated = "unverified"
+		if p.Verification.Views == "compiled" {
+			report.Views.ResultValidated = "not_requested"
+			report.Pending = append(report.Pending, "view_results_not_validated")
+		}
+	}
 	if m.Offline() {
 		report.SourceProof = "sealed_independent_scan"
 		report.Pending = append(report.Pending, "source_changes_since_package_seal")

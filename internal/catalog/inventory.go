@@ -9,10 +9,12 @@ import (
 	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/sqlsyntax"
 	"github.com/whynpc9/dbark/internal/structure"
 )
 
-const FormatVersion = 4
+const FormatVersion = 5
+const GeneratorVersion = 4
 const StructureVersion = 3
 const ScopeVersion = 2
 const MaxBytes = 64 << 20
@@ -39,14 +41,15 @@ type Column struct {
 }
 
 type Structure struct {
-	Columns      []Column        `json:"columns,omitempty"`
-	PrimaryKey   []string        `json:"primary_key,omitempty"`
-	Features     []string        `json:"features,omitempty"`
-	Dependencies []Dependency    `json:"dependencies,omitempty"`
-	PrimaryIndex *structure.Rule `json:"primary_index,omitempty"`
-	Rule         *structure.Rule `json:"rule,omitempty"`
-	Members      []string        `json:"member_fingerprints,omitempty"`
-	Generator    *Generator      `json:"generator,omitempty"`
+	View         *sqlsyntax.ViewDefinition `json:"view_definition,omitempty"`
+	Columns      []Column                  `json:"columns,omitempty"`
+	PrimaryKey   []string                  `json:"primary_key,omitempty"`
+	Features     []string                  `json:"features,omitempty"`
+	Dependencies []Dependency              `json:"dependencies,omitempty"`
+	PrimaryIndex *structure.Rule           `json:"primary_index,omitempty"`
+	Rule         *structure.Rule           `json:"rule,omitempty"`
+	Members      []string                  `json:"member_fingerprints,omitempty"`
+	Generator    *Generator                `json:"generator,omitempty"`
 }
 
 type Object struct {
@@ -199,7 +202,8 @@ func (i *Inventory) normalize(verify bool) error {
 	// The names, including auto-generated constraint names, do not.
 	members := make(map[[2]string][]string)
 	for _, o := range i.Objects {
-		if i.FormatVersion < StructureVersion && o.HasStructure() || i.FormatVersion < FormatVersion && o.HasGenerator() {
+		if i.FormatVersion < StructureVersion && o.HasStructure() || i.FormatVersion < GeneratorVersion && o.HasGenerator() ||
+			o.View != nil && (i.FormatVersion < FormatVersion || o.Kind != "view" || o.View.Grammar != sqlsyntax.Grammar || (o.View.Failure == nil) == (len(o.View.Tokens) == 0)) {
 			return artifact.ErrInvalid
 		}
 		if o.Rule != nil {
@@ -273,7 +277,7 @@ func Read(path string) (Inventory, error) {
 		if i.Discovery != nil || slices.ContainsFunc(i.Objects, func(o Object) bool { return o.DefinitionDigest != "" || len(o.Dependencies) > 0 }) {
 			return Inventory{}, artifact.ErrInvalid
 		}
-	case ScopeVersion, StructureVersion, FormatVersion:
+	case ScopeVersion, StructureVersion, GeneratorVersion, FormatVersion:
 		if i.Discovery == nil || i.reconcile(true) != nil {
 			return Inventory{}, artifact.ErrInvalid
 		}

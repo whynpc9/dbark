@@ -6,9 +6,9 @@ import (
 	"slices"
 )
 
-// Only a digest of an accessible definition crosses the catalog boundary.
-// It pins the text reviewed for an exclusion independently of the structural
-// fingerprint. The planner never parses or edits SQL to discover an edge.
+// Pin the original definition independently of the structural fingerprint.
+// Approved view syntax is collected separately. Catalog edges, including
+// unresolved references, remain authoritative even for a manual rewrite.
 const detailsSQL = `
 SELECT o.object_id, o.parent_object_id, COALESCE(d.parent_column_id,0),
     CASE WHEN o.type IN ('V','FN','IF','TF','P','TR','D','C','R') THEN 1 ELSE 0 END,

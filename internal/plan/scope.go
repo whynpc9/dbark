@@ -196,6 +196,10 @@ func (p Contract) decideScope(objects []catalog.Object) ([]Entry, *Approval, []s
 // Check the typed projection before rendering or using it. Live execution
 // additionally rebuilds the inventory and all decisions from the configuration.
 func (p Plan) validScope() bool {
+	if p.FormatVersion < ViewVersion && (len(p.ViewOrder) > 0 || len(p.Policy.ViewOverrides) > 0 || p.Verification.Views != "" || slices.ContainsFunc(p.Objects, func(o Entry) bool { return o.View != nil || o.Conversion != nil })) {
+		return false
+	}
+
 	direct := slices.ContainsFunc(p.Objects, func(o Entry) bool { return o.Direct != nil })
 	spool := slices.ContainsFunc(p.Objects, func(o Entry) bool { return o.Spool })
 	if direct && p.FormatVersion < DirectVersion || spool && p.FormatVersion < PackageVersion || (p.Chunking.Strategy == "per_table") != (direct || spool) {
@@ -244,13 +248,19 @@ func (p Plan) validScope() bool {
 	if p.FormatVersion >= StructureVersion && !p.planStructures(want) && p.Executable {
 		return false
 	}
+	if p.FormatVersion >= ViewVersion {
+		order, matched := p.planViews(want)
+		if !slices.Equal(order, p.ViewOrder) || p.Executable && !matched {
+			return false
+		}
+	}
 	active := []string{}
 	observed := slices.Clone(p.Scope.Coverage.Outside)
 	for i, o := range p.Objects {
 		w := want[i]
-		if o.Spool != w.Spool || !reflect.DeepEqual(o.Direct, w.Direct) || !reflect.DeepEqual(o.Counter, w.Counter) || !reflect.DeepEqual(o.Layout, w.Layout) || !reflect.DeepEqual(o.Changes, w.Changes) ||
+		if !reflect.DeepEqual(o.Conversion, w.Conversion) || o.Spool != w.Spool || !reflect.DeepEqual(o.Direct, w.Direct) || !reflect.DeepEqual(o.Counter, w.Counter) || !reflect.DeepEqual(o.Layout, w.Layout) || !reflect.DeepEqual(o.Changes, w.Changes) ||
 			p.Executable && o.Decision != Excluded && (o.Decision != Auto || w.structurePending() || len(o.Reasons) != 0 ||
-				o.Kind != "table" && (o.Rule == nil && o.Counter == nil || o.BehaviorChanged != (len(o.Changes) > 0))) {
+				o.Kind != "table" && (o.Rule == nil && o.Counter == nil && o.Conversion == nil || o.BehaviorChanged != (len(o.Changes) > 0))) {
 			return false
 		}
 		if !reflect.DeepEqual(o.Names, w.Names) || !reflect.DeepEqual(o.Bindings, w.Bindings) || o.TargetName != w.TargetName ||

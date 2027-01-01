@@ -23,6 +23,7 @@ policy:
 verification:
   # sampled 仅用于独立预演。等级绑定审批计划，执行时不能改为抽样。
   level: full
+  # 默认核对视图完整结果。仅编译时须显式批准 views: compiled
   content_mode: sorted_row_digest_multiset
   source_proof: independent_scan
   bucket_bits: 8

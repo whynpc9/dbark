@@ -17,7 +17,8 @@ import (
 	"github.com/whynpc9/dbark/internal/profile"
 )
 
-const FormatVersion = BudgetVersion
+const FormatVersion = ViewVersion
+const ViewVersion = 10
 const BudgetVersion = 9
 const PackageVersion = 8
 const DirectVersion = 7
@@ -62,6 +63,7 @@ type Direct struct {
 
 type Entry struct {
 	catalog.Object
+	Conversion       *ViewPlan         `json:"view_plan,omitempty"`
 	Direct           *Direct           `json:"direct_transfer,omitempty"`
 	Spool            bool              `json:"table_spool,omitempty"`
 	TargetName       string            `json:"target_name,omitempty"`
@@ -87,6 +89,7 @@ type Chunking struct {
 // Contract is the complete semantic hash input. The linear DAG and primary
 // keys are ordered. Object discovery order has no meaning.
 type Contract struct {
+	ViewOrder         []string            `json:"view_order,omitempty"`
 	FormatVersion     int                 `json:"format_version"`
 	Rules             string              `json:"rules"`
 	Executable        bool                `json:"executable"`
@@ -149,7 +152,7 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 		approval := *c.Policy.PrefixApproval
 		c.Policy.PrefixApproval = &approval
 	}
-	if c.NormalizeScope() != nil || version < StructureVersion && len(c.Policy.StructureApprovals) > 0 ||
+	if version < ViewVersion && (len(c.Policy.ViewOverrides) > 0 || c.Verification.Views != "") || c.NormalizeScope() != nil || version < StructureVersion && len(c.Policy.StructureApprovals) > 0 ||
 		version < ScopeVersion && (c.Source.ExpectedObjects != nil || len(c.Target.SchemaMappings) > 0 || len(c.Policy.Exclusions) > 0 || c.Policy.PrefixApproval != nil) {
 		return Plan{}, artifact.ErrInvalid
 	}
@@ -197,7 +200,10 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 			p.DAG = []string{"approve", "capture", "namespace_guard", "control_tables", "create_tables", "load", "validate_foreign_keys", "verify"}
 		}
 		if version >= GeneratorVersion {
-			wantVersion = catalog.FormatVersion
+			wantVersion = catalog.GeneratorVersion
+			if version >= ViewVersion {
+				wantVersion = catalog.FormatVersion
+			}
 			p.DAG = []string{"approve", "capture", "namespace_guard", "control_tables", "create_sequences", "create_tables", "load", "validate_foreign_keys", "reconcile_generators", "verify"}
 		}
 		if inv.FormatVersion != wantVersion || inv.Discovery == nil ||
@@ -239,6 +245,19 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 		p.Blockers = append(p.Blockers, "unmatched_structure_approval")
 		p.Executable = false
 	}
+	if version >= ViewVersion {
+		var matched bool
+		p.ViewOrder, matched = p.planViews(entries)
+		if !matched {
+			p.Blockers = append(p.Blockers, "unmatched_view_override")
+			p.Executable = false
+		}
+		if len(p.ViewOrder) > 0 {
+			p.DAG = slices.Insert(p.DAG, slices.Index(p.DAG, "load"), "precompile_views")
+			p.DAG = slices.Insert(p.DAG, slices.Index(p.DAG, "verify"), "create_views")
+			p.Preconditions = append(p.Preconditions, "view_creation_privilege", "compile_views_before_load", "read_back_view_dependencies")
+		}
+	}
 	if version >= GeneratorVersion && slices.ContainsFunc(included, func(o catalog.Object) bool { return o.Generator != nil }) {
 		p.Preconditions = append(p.Preconditions, "freeze_generator_allocations", "seal_source_and_column_high_water_marks", "no_target_trial_allocations")
 	}
@@ -262,7 +281,7 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 		var reasons []string
 		if entry.Kind == "sequence" && entry.Counter != nil {
 			ddl = entry.SequenceDDL()
-		} else if o.Rule == nil {
+		} else if o.Rule == nil && entry.Conversion == nil {
 			ddl, reasons = tableDDL(target.Namespace, entry.Physical(), entry.Layout, entry.Counter, nil, version, entry.Direct != nil, entry.Spool)
 		}
 		for _, reason := range entry.Reasons {
@@ -301,6 +320,9 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 		entry.BehaviorChanged = entry.TypeApprovalHash != "" || len(entry.Changes) > 0
 		caps := r.Profile.Capabilities
 		binds, statement := int64(len(o.Columns)), int64(len(ddl))
+		if entry.Conversion != nil {
+			binds, statement = 0, entry.Conversion.StatementBytes
+		}
 		if version >= BudgetVersion && o.Kind == "table" {
 			var insert int64
 			binds, insert = entry.writeShape()
@@ -439,7 +461,7 @@ func (c Contract) DDL() ([]byte, error) {
 		case Blocked, OverrideRequired:
 			continue
 		case Auto, Unverified:
-			if o.Rule != nil || omit[o.PhysicalName()] {
+			if o.Conversion != nil || o.Rule != nil || omit[o.PhysicalName()] {
 				continue
 			}
 			if o.Kind == "sequence" {
@@ -473,6 +495,9 @@ func (c Contract) DDL() ([]byte, error) {
 	}
 	ddl.WriteString(local.String())
 	ddl.WriteString(deferred.String())
+	if err := c.appendViews(&ddl, omit); err != nil {
+		return nil, err
+	}
 	return []byte(sequences.String() + ddl.String()), nil
 }
 

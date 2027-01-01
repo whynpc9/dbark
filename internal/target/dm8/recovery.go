@@ -178,7 +178,11 @@ func (m *migration) inspectLedger(ctx context.Context, state string, b load.Bind
 	if err != nil {
 		return l, err
 	}
-	scope, err := m.scope(ctx, p, whole)
+	views, err := m.viewInventory(ctx, p, state == "DATA_LOADED", false)
+	if err != nil {
+		return l, err
+	}
+	scope, err := m.scope(ctx, p, whole, views)
 	if err != nil {
 		return l, err
 	}
@@ -252,6 +256,9 @@ func (m *migration) inspectLedger(ctx context.Context, state string, b load.Bind
 		}
 	}
 	if scope.indexes != 0 {
+		return l, artifact.ErrInvalid
+	}
+	if len(views) > 0 && views[0].PhysicalID != 0 && len(l.Published) != len(b.Tables) {
 		return l, artifact.ErrInvalid
 	}
 	if scope.tables != len(l.Published)+unpublished {

@@ -247,6 +247,10 @@ func transferError(log io.Writer, err error, fallback int) int {
 		code, msg = Blocked, spool.ErrLimit.Error()
 	case errors.Is(err, multiset.ErrBudget):
 		code, msg = Blocked, multiset.ErrBudget.Error()
+	case errors.Is(err, load.ErrViewPrivilege):
+		code, msg = Blocked, load.ErrViewPrivilege.Error()
+	case errors.Is(err, load.ErrViewPreflight):
+		code, msg = Blocked, load.ErrViewPreflight.Error()
 	case errors.Is(err, load.ErrIndexPrivilege):
 		code, msg = Blocked, load.ErrIndexPrivilege.Error()
 	case errors.Is(err, load.ErrSequencePrivilege):

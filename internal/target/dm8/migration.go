@@ -50,6 +50,8 @@ func OpenDestination(ctx context.Context, c config.Target, report profile.Report
 		var privilege string
 		var refusal error
 		switch o.Kind {
+		case "view":
+			privilege, refusal = "VIEW", load.ErrViewPrivilege
 		case structure.Index:
 			privilege, refusal = "INDEX", load.ErrIndexPrivilege
 		case "sequence":
@@ -57,14 +59,21 @@ func OpenDestination(ctx context.Context, c config.Target, report profile.Report
 		default:
 			continue
 		}
-		var n int
-		err := m.control.QueryRowContext(ctx, `SELECT COUNT(*) FROM SESSION_PRIVS WHERE PRIVILEGE IN (?,?)`, "CREATE "+privilege, "CREATE ANY "+privilege).Scan(&n)
-		if err != nil || n == 0 {
+		if err := m.requireCreation(ctx, privilege, refusal); err != nil {
 			m.Close()
-			return nil, errors.Join(refusal, err)
+			return nil, err
 		}
 	}
 	return m, nil
+}
+
+func (m *migration) requireCreation(ctx context.Context, kind string, refusal error) error {
+	var n int
+	err := m.control.QueryRowContext(ctx, `SELECT COUNT(*) FROM SESSION_PRIVS WHERE PRIVILEGE IN (?,?)`, "CREATE "+kind, "CREATE ANY "+kind).Scan(&n)
+	if err != nil || n == 0 {
+		return errors.Join(refusal, err)
+	}
+	return nil
 }
 
 func openGuarded(ctx context.Context, c config.Target, report profile.Report) (*migration, error) {

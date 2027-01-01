@@ -1,6 +1,6 @@
 # dbark
 
-dbark 是用 Go 编写的离线全量迁移 CLI。当前可以检查 SQL Server 目录，为 DM8 普通表生成计划，在业务停写后封存源数据版本，向空目标装载数据，中断后按目标目录和块回执恢复，并独立校验源表和目标表的全部内容。此流程仍在验证中，尚未达到生产切换条件。独立的 `adapter-probe` 可测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
+dbark 是用 Go 编写的离线全量迁移 CLI。当前可以检查 SQL Server 目录，为迁往 DM8 的普通表和子集内视图生成计划，在业务停写后封存源数据版本，向空目标装载数据，中断后按目标目录和块回执恢复，并独立校验表内容和视图结果。此流程仍在验证中，尚未达到生产切换条件。独立的 `adapter-probe` 可测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
 
 ## 构建与运行
 
@@ -29,7 +29,7 @@ bin/dbark plan --config migration.yaml --inventory work/inventory.json --out wor
 
 - `inspect` 读取 SQL Server 2022 系统目录，先记录整库可见对象，再按 `source.schemas` 原名选择范围。可用 `source.expected_objects` 核对整库清单。需要数据库级 `VIEW DEFINITION` 和范围内的 `SELECT`，有表达式依赖时还需读取 `sys.sql_expression_dependencies`。权限缺口、行过滤或清单差异会使 `inventory_complete=false`，返回 3。
 - `plan` 离线读取清单和目标能力证据，不连接源库或目标库。它在新目录生成 `plan.json` 和 `ddl.sql`。审批时请单独保存 `plan_hash`，检查每个对象的裁决、目标映射和数据前提。工件和目录均拒绝覆盖，stdout 输出阶段摘要。
-- 新建 v9 计划需要 v4 清单和含 `max_identifier_bytes` 的实测档案。在 `target.schema_mappings` 中逐个列出源 schema，包括 `dbo`。多个 schema 迁入同一命名空间还要分别指定前缀并批准整套映射。排除对象需填写原因及逐项审批。见[整库清单、名称规则与审批示例](evidence/scope/README.md)。
+- 新建 v10 计划需要 v5 清单和含 `max_identifier_bytes` 的实测档案。在 `target.schema_mappings` 中逐个列出源 schema，包括 `dbo`。多个 schema 迁入同一命名空间还要分别指定前缀并批准整套映射。排除对象需填写原因及逐项审批。见[整库清单、名称规则与审批示例](evidence/scope/README.md)。
 - 有单列整数主键的表按键范围装载。当前的列映射覆盖整数、布尔、精确十进制、金额、浮点、有限长文本和二进制、日期时间、UUID 及 rowversion 历史值。缺少关键实测证据、名称冲突或未处理的不支持项返回 3。工件格式、摘要或配置范围不符返回 7。
 - 无主键表默认使用 `table_spool`，封存时按表写入加密数据块，保留重复行。请为 `security.spool_dir` 预留空间并保留这些文件直到校验完成。计划会用 `restart_whole_table_if_direct` 提示改用直传时的代价。如能接受**表回执前中断就整表重读、旧副本占用目标空间**，可显式设置 `policy.no_stable_key: table_generation` 后重新生成计划。按 `restart_whole_table` 逐表核对成本。复合主键或非整数主键仍会阻断。详见[无键表代次和发布](evidence/keyless/README.md)。
 - 整数唯一约束、普通及唯一索引、外键、整数默认值、CHECK 和生成列需要 `integer_structure` 实测证据。可空唯一键放宽、约束重新验证、生成列物化或改为虚拟列均须逐项批准。请核对[结构规则及审批示例](evidence/structure/README.md)。
@@ -41,7 +41,7 @@ bin/dbark plan --config migration.yaml --inventory work/inventory.json --out wor
 
 仅在授权的隔离环境中预演。先核对[目标权限、冻结证据格式和实测范围](evidence/transfer/README.md)，确认源端已经停写、在途事务已排空、结构已冻结。在线装载保持冻结和审计直到独立校验结束。完整包流程须保持冻结到封存成功，并单独处理此后的源端变化。准备专用空 schema 和同名 DM8 账号，使用已验证的本机 `dm+tls` 网关。可通过 `target.ca_file` 指定私有 CA。
 
-在 `limits` 中分别设置单值、整行、批次、事务块、全局内存和临时盘上限。`chunk_target_rows` 和 `chunk_max_bytes` 绑定 v9 计划。已批准的块超限时请重新规划。调整 `workers`、`batch_rows` 或 `batch_bytes` 不会改变恢复边界。现有驱动仅按有限声明整值读取，`varchar(max)`、`nvarchar(max)`、`varbinary(max)` 和其他无界 LOB 在读取前阻断。查看[预算算法、实测内存与超限处置](evidence/resources/README.md)。
+在 `limits` 中分别设置单值、整行、批次、事务块、全局内存和临时盘上限。`chunk_target_rows` 和 `chunk_max_bytes` 绑定 v9 及以上计划。已批准的块超限时请重新规划。调整 `workers`、`batch_rows` 或 `batch_bytes` 不会改变恢复边界。现有驱动仅按有限声明整值读取，`varchar(max)`、`nvarchar(max)`、`varbinary(max)` 和其他无界 LOB 在读取前阻断。查看[预算算法、实测内存与超限处置](evidence/resources/README.md)。
 
 默认 `policy.consistency: frozen_writes` 依赖运维停写。若有独立监视器，在 `source.audit_file` 指定审计记录，使用 v2 冻结证据。对固定只读恢复副本使用 `policy.consistency: immutable_source`，必须提供 v2 记录。请核对[证据格式、时间范围和失效处置](evidence/continuity/README.md)。缺少独立审计时，工具无法保证业务在两次检查之间始终停写。
 
@@ -63,7 +63,7 @@ bin/dbark apply --config migration.yaml --plan work/plan/plan.json \
 
 ## 导出完整包与离线导入
 
-使用 v8 或 v9 计划时，`capture --package-out` 将批准的计划、捕获记录、全部表和独立源证明一起封存。保存命令返回的 `capture_hash`，连同 `plan_hash` 通过独立渠道交给导入端。密钥与包分开保管。目标端仍需同一份已验证的 DM8 能力档案和相同的迁移契约。详见[文件格式、恢复和故障验证](evidence/package/README.md)。
+使用 v8 至 v10 计划时，`capture --package-out` 将批准的计划、捕获记录、全部表和独立源证明一起封存。需要核验视图结果时，包内还含视图结果的独立计数和多重集摘要。保存命令返回的 `capture_hash`，连同 `plan_hash` 通过独立渠道交给导入端。密钥与包分开保管。目标端仍需同一份已验证的 DM8 能力档案和相同的迁移契约。详见[文件格式、恢复和故障验证](evidence/package/README.md)。
 
 如果封存后丢失终端输出或 `--out` 写入失败，保留原计划和冻结证据，修正输出路径后重试同一条 `capture` 命令。程序会只读校验整个包并返回原审批摘要，无需连接源库。需要新快照时请另选包目录。
 
@@ -130,6 +130,7 @@ bin/dbark verify --run-dir work/run --level full
 - 默认只输出运行专属 HMAC 指纹、差异类别、列号和次数。原始摘要与桶编号加密保存在同目录的 `verify-details.enc`。确有权限查看差异值时，在本次 `verify` 命令中显式加上 `--diagnostic-values`，仅加密详情会包含差异行的规范值。普通复验会替换之前的详情。请先安全归档需要保留的历史报告。
 - `scope_complete=true` 仅表示本次批准范围通过全量校验。请对照 `scope` 中的整库预期、实际可见对象、未选 schema 和批准范围，逐项检查 `exclusions` 的原因与审批记录，并核实 `environment_unverified` 中的启动条件。
 - 复核 `constraint_status`、各表 `target_structure.members` 中的期望和实际指纹，以及 `structure_changes` 中的未来行为变化。通过且存在结构变更审批或逐列转换时，`conclusion` 为 `passed_with_approved_changes`。逐列转换的影响行数和审批哈希见 `loss_report`，stdout 的 `approved_loss_count` 只统计转换列。
+- 含视图时核对 `views.objects` 的 `requested`、`grade` 和 `problem`。`compiled` 表示目标视图定义及依赖通过检查。`result_validated` 另核对了冻结范围内的完整结果和重复次数。只要求编译的计划会留下应用侧结果验收待办。
 - 全部通过才将目标作业和本地运行清单置为 `READY_FOR_CUTOVER`。这代表本次批准范围已通过工具校验。程序不切换应用，权限、业务函数和触发器替代方案、应用 SQL 与事务行为仍需人工确认。详见[校验算法、实测结果与适用边界](evidence/verification/README.md)。
 
 ### 抽样预演
@@ -199,9 +200,13 @@ bin/adapter-probe --target oceanbase_mysql --disposable-loopback --dsn-env OB_PR
 - OceanBase 使用 `oceanbase://dbark_probe%40租户名:密码@127.0.0.1:端口/dbark_probe`。登录名中的 `%40` 表示 `@`。直连可写 MySQL 用户租户，验证强一致读。默认关闭 `LOAD DATA` 和外部加载器。
 - 两者都需要原生 TLS、匹配回环 IP 的证书和显式端口。密码按 URL 编码，不接受额外参数。凭据只经引用传入。退出码 0 仅说明对应环境的探测通过，3 表示阻断。请检查各自的 `profile.json` 和 `evidence.json`，未实测的能力不能用于放行迁移。
 
-## 视图与表达式语法原型
+## 视图转换与验收
 
-`policy.views` 的 `view_subset_v1` 由[纯 Go 原型](internal/sqlsyntax)实现。它按源方言解析单层视图、DEFAULT、CHECK 和生成表达式，返回语法树或带对象 ID、行列和字节范围的拒绝。SQL Server 表结构的受控整数表达式已有目录绑定、目标渲染和验收。视图仍处于语法验证阶段。
+`policy.views` 使用 `view_subset_v1`。SQL Server → DM8 对单层普通视图按目录绑定名称、展开星号并检查运算类型，按依赖顺序渲染。需选用含 `view_subset_v1` 实测证据的 DM8 档案，并为装载账号授予 `CREATE VIEW`。装载首行前先在目标编译查询，基础表就绪后再建视图。默认 `verification.views` 为 `result_validated`。只验编译须在审批前显式设置为 `compiled`。
+
+计划被阻断时查看 `objects[].view_plan.failure` 和处置建议。允许改写的视图可在 `policy.view_overrides` 中引用经审核的单条 SELECT 及文件摘要。UDF、跨库、动态依赖和索引视图仍须处置。见[支持范围、覆盖示例、发布中断及验收分级](evidence/views/README.md)。
+
+[纯 Go 解析器](internal/sqlsyntax)按源方言解析视图、DEFAULT、CHECK 和生成表达式。
 
 使用 `CGO_ENABLED=0 go test -count=1 -v ./internal/sqlsyntax` 复核语料，无需数据库。详见[语法裁决](docs/adr/0001-view-subset-v1.md)、[逐条样本](internal/sqlsyntax/testdata/corpus.json)和[候选库及实库对照](evidence/parser/README.md)。
 
@@ -256,6 +261,7 @@ make integration-cleanup     # 组合命令、清理中断、跨 schema 引用�
 make integration-types       # 核心类型边界、精度与原生值回读
 make integration-transform   # 逐列批准、停写期漂移、损失报告和目标篡改
 make integration-scope       # 目录权限、同名表、长名称、依赖和审批范围
+make integration-views       # 视图绑定、人工覆盖、预检、发布恢复和结果分级
 make integration-structure   # 整数键、约束、生成列、外键恢复与结构篡改
 make integration-generators  # 自增值、序列预留、续接中断和首次插入
 make integration-ownership   # 控制器失锁、所有权和 DDL 中断恢复
@@ -272,4 +278,4 @@ make integration-oceanbase   # 要求已有锁定版本的 OceanBase CE 镜像
 
 ## 依赖
 
-依赖由 `go.mod` 和 `go.sum` 锁定。YAML 解码使用 `go.yaml.in/yaml/v3` v3.0.6（MIT 和 Apache-2.0），Windows ACL 检查使用 `golang.org/x/sys` v0.50.0，名称归一化和大小写折叠使用 `golang.org/x/text` v0.41.0，后两者均采用 BSD-3-Clause。[源端驱动及归档哈希](evidence/source/README.md)单独记录。测试镜像独立获取，不随 CLI 分发。
+依赖由 `go.mod` 和 `go.sum` 锁定。YAML 解码使用 `go.yaml.in/yaml/v3` v3.0.6（MIT 和 Apache-2.0），Windows ACL 检查使用 `golang.org/x/sys` v0.50.0，名称归一化和大小写折叠使用 `golang.org/x/text` v0.41.0，后两者均采用 BSD-3-Clause。SQL Server 视图查询使用 `github.com/golang-sql/sqlexp` v0.1.0（BSD-3-Clause）识别结构化消息。[源端驱动及归档哈希](evidence/source/README.md)单独记录。测试镜像独立获取，不随 CLI 分发。

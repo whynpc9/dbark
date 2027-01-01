@@ -89,7 +89,7 @@ type Details struct {
 }
 
 func (r Report) publish(dir, env string, values ...DiagnosticValues) error {
-	if len(values) != 0 && (r.Status != "BLOCKED" || r.FormatVersion != FormatVersion) {
+	if len(values) != 0 && (r.Status != "BLOCKED" || r.FormatVersion < valueVersion) {
 		return artifact.ErrInvalid
 	}
 	key, err := artifact.Secret(env, "report", r.RunID)
@@ -140,7 +140,7 @@ func decodeDetails(cipher cipher.AEAD, data []byte, run load.Run) (Details, erro
 	var report Details
 	if err != nil || artifact.Decode(raw, &report) != nil || report.RunID != run.RunID ||
 		report.IdentityHash != run.IdentityHash || report.Fingerprints != "" ||
-		report.FormatVersion != FormatVersion && (report.FormatVersion != fingerprintVersion || report.Values != nil) {
+		report.FormatVersion != FormatVersion && report.FormatVersion != valueVersion && (report.FormatVersion != fingerprintVersion || report.Values != nil) {
 		return Details{}, artifact.ErrInvalid
 	}
 	return report, nil
