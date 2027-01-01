@@ -1,0 +1,23 @@
+[
+  {"schema":"dbo","kind":"table","name":"client24"},
+  {"schema":"dbo","kind":"unique_constraint","parent":"client24","name":"uq24"},
+  {"schema":"dbo","kind":"table","name":"bill24"},
+  {"schema":"dbo","kind":"default_constraint","parent":"bill24","name":"df24"},
+  {"schema":"dbo","kind":"foreign_key_constraint","parent":"bill24","name":"fk24"},
+  {"schema":"dbo","kind":"check_constraint","parent":"bill24","name":"ck24"},
+  {"schema":"dbo","kind":"table","name":"heap24"},
+  {"schema":"dbo","kind":"table","name":"empty24"},
+  {"schema":"dbo","kind":"sequence","name":"ticket24"},
+  {"schema":"dbo","kind":"view","name":"lines24"},
+  {"schema":"dbo","kind":"view","name":"totals24"},
+  {"schema":"dbo","kind":"view","name":"echo24"},
+  {"schema":"rejected","kind":"table","name":"client24"},
+  {"schema":"rejected","kind":"table","name":"composite24"},
+  {"schema":"rejected","kind":"table","name":"large24"},
+  {"schema":"rejected","kind":"table","name":"uses24"},
+  {"schema":"rejected","kind":"sql_scalar_function","name":"fn24"},
+  {"schema":"rejected","kind":"default_constraint","parent":"uses24","name":"df_fn24"},
+  {"schema":"rejected","kind":"check_constraint","parent":"uses24","name":"ck_fn24"},
+  {"schema":"rejected","kind":"index","parent":"uses24","name":"ix_bad24"},
+  {"schema":"rejected","kind":"view","name":"v_fn24"}
+]

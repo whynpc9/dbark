@@ -5,12 +5,16 @@ ifneq ($(findstring kingbasees,$(TAGS)),)
 GO := python3 scripts/with-gokb.py go
 endif
 
-.PHONY: build test integration integration-dm8 integration-transfer integration-recovery integration-evidence integration-resources integration-verify integration-cleanup integration-types integration-transform integration-scope integration-structure integration-generators integration-views integration-ownership integration-keyless integration-package integration-kingbasees integration-oceanbase cross
+.PHONY: build test acceptance integration integration-dm8 integration-transfer integration-recovery integration-evidence integration-resources integration-verify integration-cleanup integration-types integration-transform integration-scope integration-structure integration-generators integration-views integration-ownership integration-keyless integration-package integration-kingbasees integration-oceanbase cross
 build:
 	$(GO) build -trimpath -mod=readonly -tags="$(TAGS)" -o bin/ ./cmd/...
 
 test:
 	$(GO) test -mod=readonly -tags="$(TAGS)" ./...
+
+# Only the completed acceptance record goes to stdout.
+acceptance:
+	@$(GO) run -mod=readonly ./internal/cmd/acceptance -route "$(ROUTE)"
 
 integration:
 	DBARK_INTEGRATION=1 go test -mod=readonly -count=1 -timeout=15m -v ./...

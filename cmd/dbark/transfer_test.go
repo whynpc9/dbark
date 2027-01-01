@@ -19,21 +19,22 @@ import (
 )
 
 type migration struct {
-	db    testkit.Database
-	bin   testkit.Binary
-	dir   string
-	env   []string
-	yaml  string
-	plan  plan.Plan
-	proof string
-	hash  string
+	db      testkit.Database
+	bin     testkit.Binary
+	dir     string
+	env     []string
+	yaml    string
+	plan    plan.Plan
+	proof   string
+	hash    string
+	private []string // Additional fixture secrets and value markers.
 }
 
 func (m migration) file(name string) string { return filepath.Join(m.dir, name) }
 
 func (m migration) safe(t *testing.T, s string) {
 	t.Helper()
-	for _, marker := range []string{"sqlserver://", "dm+tls://", "9223372036854775808", "NEVER_LOG", "NEVER_COPY_DEFAULT", "708824913", "123456789012345678901234567890", m.db.Password} {
+	for _, marker := range append([]string{"sqlserver://", "dm+tls://", "9223372036854775808", "NEVER_LOG", "NEVER_COPY_DEFAULT", "708824913", "123456789012345678901234567890", m.db.Password}, m.private...) {
 		if strings.Contains(s, marker) {
 			t.Fatal("sensitive value in output")
 		}

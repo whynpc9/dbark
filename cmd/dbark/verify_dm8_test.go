@@ -75,6 +75,11 @@ INSERT INTO dbo.check9 VALUES
 	if got := m.db.SQL(t, `SELECT COUNT_BIG(*) FROM dbark8.dbo.check9 WHERE label=N'a'`); got != "2" {
 		t.Fatal("source collation fixture")
 	}
+	// V02: ties under CI_AI use descending id, whereas DM8 places the
+	// uppercase label first. Neither order is a portable verification key.
+	if got := m.db.SQL(t, `SELECT TOP(1) id FROM dbark8.dbo.check9 WHERE id IN (1,2) ORDER BY label, id DESC`); got != "2" {
+		t.Fatal("expected the lowercase row first in SQL Server")
+	}
 	if got := m.db.SQL(t, `SELECT CONVERT(varchar(64),fraction),CONVERT(varchar(64),whole) FROM dbark8.dbo.check9 WHERE id=1`); got != "0.00000000000000000000000000000000000001 99999999999999999999999999999999999999" {
 		t.Fatal("native source decimal fixture", got)
 	}
@@ -150,6 +155,9 @@ INSERT INTO dbo.check9 VALUES
 	}
 	dest.AssertSQL(t, `EXISTS (SELECT 1 FROM DBARK_PROBE.MIGRATION_JOBS WHERE JOB_STATE='READY_FOR_CUTOVER')`)
 	dest.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE."check9" WHERE "label"='a')=1`)
+	dest.AssertSQL(t, `EXISTS (SELECT 1 FROM (
+	    SELECT "id",ROW_NUMBER() OVER (ORDER BY "label","id" DESC) AS rn FROM DBARK_PROBE."check9" WHERE "id" IN (1,2)
+	) q WHERE rn=1 AND "id"=1)`)
 	dest.AssertSQL(t, `EXISTS (SELECT 1 FROM DBARK_PROBE."check9" WHERE "id"=1
 		AND TO_CHAR("fraction")='0.00000000000000000000000000000000000001')`)
 	dest.AssertSQL(t, `EXISTS (SELECT 1 FROM DBARK_PROBE."check9" WHERE "id"=1
