@@ -1,0 +1,533 @@
+{
+  "route": "postgresql-kingbasees",
+  "scope": "restricted_pilot",
+  "started_at": "2027-01-01T11:00:33.846003574Z",
+  "finished_at": "2027-01-01T11:07:03.754980107Z",
+  "pilot": {
+    "source": {
+      "adapter": "postgresql",
+      "product_version": "170006",
+      "mode": "postgresql",
+      "driver": {
+        "module": "github.com/jackc/pgx/v5",
+        "version": "v5.14.1",
+        "zip_sha256": "29c05af28e1a75e7d02e892c66dff34d48b37727e873096412cd0a3af5326f1e",
+        "go_sum": "h1:9d8C8r51W0ehTV8b2CcssGzmSZxBMR0lUxgmFpGvVOI="
+      },
+      "profile_id": "d27ec22014e27e64e23ae6a3745be4481ae8639ba082f463e39ce13c35fa218a"
+    },
+    "target": {
+      "adapter": "kingbasees",
+      "product_version": "KingbaseES V009R002C012",
+      "mode": "pg",
+      "driver": {
+        "module": "kingbase.com/gokb",
+        "version": "v0.0.0-kes.9.4.19.4",
+        "zip_sha256": "4dc11d4a114737e83554acb8efba3cf71067d93aab0cd601693cb77e1a06eee6",
+        "go_sum": "h1:dnk5Blc98QxHRBz47PRbqeSTRnWja67Mk3Jddw/IJOg="
+      },
+      "profile_id": "378e1c3dc75b57560066898ae40d25cc160b578d1192f0300cd62aaf0d999aa4"
+    },
+    "client": {
+      "go_version": "go1.27.4",
+      "os": "linux",
+      "arch": "amd64",
+      "cgo_enabled": "0",
+      "executable_sha256": "ea41b6d082b6f8ca089fe32affa312894bbe82ff787279e8c8ac96f9baac1b8c",
+      "fault_injection_executable_sha256": "0f75f9a441b1a9e118b2b863239d85abfa856960eab86788a9823d30b892873a"
+    },
+    "protocols": {
+      "canonical": 3,
+      "capture": 6,
+      "cli": 1,
+      "config": 1,
+      "inventory": 7,
+      "package": 1,
+      "plan": 12,
+      "recovery": 3,
+      "run": 1,
+      "verify": 8
+    },
+    "encoding": "dbark-canonical-v3",
+    "mapping": "postgresql_kingbasees_structure_v3",
+    "seed": 2801,
+    "fixture_sha256": {
+      "kingbasees-golden.sql": "0db5d82019c33d1a59e1156daa97164c032f43237db1ca2cb8814904e80f732a",
+      "postgresql-golden.sql": "2ee0e162f5e3b695fe72924d890cff0e71e63fae1143498b0f78d8b03fe0946b",
+      "postgresql-objects.json": "b5a29677dc26b8673c2d1b079f3fc482625806747594417d4d985bab423a92e7",
+      "postgresql.sql": "55e5190a2393e0108dc096e00a2b5926f09f830126cb1a5f47bfcd967db10855"
+    },
+    "inventory_hash": "736f0ff5b89aa7a6e393e1749ff9c857ac871d4f0e5dfffa727851017bc14eb0",
+    "plan_hash": "96feb39d1aff6c0ac19e4f10893bc909350ad94470028bd8ba16126f07f7701b",
+    "capture_hash": "6e8f5225b0f3adaf9ef28aa19840e69b7e9adef91ddad7e9f8d53c33ee4275b6",
+    "verification_report_sha256": "1d92d073ed6d8acc7c2653044b0b25a8e8909873943269e0bc7695a603725fd3",
+    "source_evidence": "frozen_writes",
+    "source_proof": "independent_scan",
+    "content_mode": "sorted_row_digest_multiset",
+    "checklist_matched": 24,
+    "approved_objects": 14,
+    "outside_selected_schemas": 10,
+    "matched_table_rows": {
+      "account28": 2,
+      "bill28": 3,
+      "empty28": 0,
+      "heap28": 5
+    },
+    "result_validated_view_rows": {
+      "echo28": 5,
+      "lines28": 3,
+      "totals28": 2
+    },
+    "constraints": "validated",
+    "identity": "not_applicable",
+    "sequence": "validated",
+    "approved_changes": [
+      "accept_nulls"
+    ],
+    "unknown_chunks": 0,
+    "full_verification": "passed_with_approved_changes",
+    "ready_for_cutover": true,
+    "post_handoff_status": "WRITES_OPEN",
+    "environment_unverified": [
+      "control_table_permission",
+      "dedicated_namespace_permission",
+      "freeze_owner",
+      "freeze_window",
+      "largest_row_bytes",
+      "largest_table_bytes",
+      "largest_value_bytes",
+      "network_baseline",
+      "source_tls_details",
+      "staging_table_permission",
+      "target_collation",
+      "target_driver_redistribution",
+      "target_free_disk",
+      "target_log_capacity",
+      "temporary_free_disk"
+    ],
+    "application_cutover_pending": [
+      "permissions",
+      "functions_and_triggers",
+      "application_sql_and_transactions",
+      "manual_cutover_decision",
+      "source_unchanged_not_guaranteed_without_independent_audit"
+    ]
+  },
+  "cases": [
+    {
+      "id": "F01",
+      "exercise": "exact numeric extrema, special values, negative scales and precision gates",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseTypes",
+        "cmd/dbark.TestPostgresKingbaseUnsupportedValues",
+        "internal/value.TestPostgresRejectsLoss"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F02",
+      "exercise": "calendar limits, timestamp fractions, offsets and UUID",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseTypes",
+        "cmd/dbark.TestPilotPostgresKingbase"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F03",
+      "exercise": "NULL, empty, padding, Unicode and bytea",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseMigration",
+        "cmd/dbark.TestPostgresKingbaseTypes",
+        "cmd/dbark.TestPilotPostgresKingbase"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F04",
+      "exercise": "NULLS NOT DISTINCT needs explicit approval",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseStructureGates",
+        "cmd/dbark.TestPilotPostgresKingbase"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F05",
+      "exercise": "partial, collated, expression and composite keys",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseStructureRefusals",
+        "cmd/dbark.TestPilotPostgresRefusals/scope",
+        "cmd/dbark.TestPostgresKingbaseStructures"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F06",
+      "exercise": "permissions, RLS, cluster identity and independent checklist",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseRefusals",
+        "cmd/dbark.TestPilotPostgresRefusals/scope"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F07",
+      "exercise": "partition and inheritance edges, ONLY scans and flattening approval",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseSpecialTypes",
+        "cmd/dbark.TestPostgresKingbaseTypes"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F08",
+      "exercise": "cross-schema and folded collisions, oversized UTF-8 mapping",
+      "tests": [
+        "cmd/dbark.TestPilotPostgresRefusals/scope",
+        "cmd/dbark.TestPilotPostgresRefusals/contracts"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F09",
+      "exercise": "excluded and in-scope functions in views, defaults and checks",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseStructureRefusals",
+        "cmd/dbark.TestPilotPostgresRefusals/scope"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F10",
+      "exercise": "generated columns, NOT VALID and disabled FK triggers",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseStructureInventory",
+        "cmd/dbark.TestPilotPostgresRefusals/disabled_fk",
+        "cmd/dbark.TestPostgresKingbaseStructures",
+        "cmd/dbark.TestPilotPostgresKingbase"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F11",
+      "exercise": "empty tables, shared cached sequences, exhaustion, cycling and descending steps",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseStructureCapture",
+        "cmd/dbark.TestPostgresKingbaseStructureGates",
+        "cmd/dbark.TestPostgresKingbaseStructureRefusals",
+        "cmd/dbark.TestPostgresKingbaseStructures/reconcile",
+        "cmd/dbark.TestPostgresKingbaseStructures/offline_override",
+        "cmd/dbark.TestPilotPostgresKingbase"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F12",
+      "exercise": "override bytes, grammar, namespace, external DDL and approval hash edits",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseStructures/offline_override",
+        "cmd/dbark.TestPilotPostgresRefusals/contracts"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T01",
+      "exercise": "kill before_claim",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseRecovery/R-T01"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T02",
+      "exercise": "kill after_claim",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseRecovery/R-T02"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T03",
+      "exercise": "cancel first_row",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseRecovery/R-T03"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T04",
+      "exercise": "disconnect before_receipt",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseRecovery/R-T04"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T05",
+      "exercise": "disconnect before_commit",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseRecovery/R-T05"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T06",
+      "exercise": "forward COMMIT and discard the reply",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseRecovery/R-T06"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T07",
+      "exercise": "hold COMMIT, observe conflicting claim, then lose reply",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseRecovery/R-T07"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T08",
+      "exercise": "reject lagging readable physical standby",
+      "tests": [
+        "cmd/dbark.TestKingbaseStandby"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T09",
+      "exercise": "competing controllers for one run",
+      "tests": [
+        "cmd/dbark.TestKingbaseOwnership/R-T09"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T10",
+      "exercise": "second run in a durably owned namespace",
+      "tests": [
+        "cmd/dbark.TestKingbaseOwnership/R-T10"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T11",
+      "exercise": "terminate control session with a worker in flight, defer recovery",
+      "tests": [
+        "cmd/dbark.TestKingbaseOwnership/R-T11",
+        "cmd/dbark.TestKingbaseSpool/R-T15"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T12",
+      "exercise": "missing, corrupt and forged local checkpoints",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseRecovery/R-T12/missing",
+        "cmd/dbark.TestPostgresKingbaseRecovery/R-T12/corrupt",
+        "cmd/dbark.TestPostgresKingbaseRecovery/R-T12/ahead"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T13",
+      "exercise": "transactional DDL interruption and sequence reconciliation",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseRecovery/after_ddl_commit",
+        "cmd/dbark.TestPostgresKingbaseStructures/reconcile"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T14",
+      "exercise": "same shape with a different OID, altered receipt",
+      "tests": [
+        "cmd/dbark.TestPostgresKingbaseMigration",
+        "cmd/dbark.TestPostgresKingbaseRecovery/receipt_drift"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T15",
+      "exercise": "restart unsealed heap, reject direct generations and reconcile held commit",
+      "tests": [
+        "cmd/dbark.TestKingbaseSpool/R-T15",
+        "cmd/dbark.TestPilotPostgresRefusals/contracts"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T16",
+      "exercise": "kill after immutable blocks before whole-table receipt",
+      "tests": [
+        "cmd/dbark.TestKingbaseSpool/R-T16"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T17",
+      "exercise": "drop table receipt COMMIT reply and reconcile the same physical table",
+      "tests": [
+        "cmd/dbark.TestKingbaseSpool/R-T17"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T18",
+      "exercise": "revoke frozen-writes evidence",
+      "tests": [
+        "cmd/dbark.TestKingbaseOwnership/R-T18"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T19",
+      "exercise": "edit while preserving count and maximum key without independent audit",
+      "tests": [
+        "cmd/dbark.TestKingbaseOwnership/R-T19"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V01",
+      "exercise": "short capture, omitted tail, abnormal EOF and independent scan",
+      "tests": [
+        "cmd/dbark.TestKingbaseVerification/short_capture",
+        "cmd/dbark.TestKingbaseVerification/transfer_omit_tail",
+        "cmd/dbark.TestKingbaseVerification/transfer_abnormal_eof",
+        "cmd/dbark.TestKingbaseVerification/independent_scan"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V02",
+      "exercise": "opposite native text sort order",
+      "tests": [
+        "cmd/dbark.TestKingbaseVerification/opposite_order"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V03",
+      "exercise": "extra target row outside all source ranges",
+      "tests": [
+        "cmd/dbark.TestKingbaseVerification/extra_row"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V04",
+      "exercise": "heap multiplicity drift with more, fewer and equal rows",
+      "tests": [
+        "cmd/dbark.TestKingbaseSpool/R-T17/multiplicity"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V05",
+      "exercise": "same count with changed text",
+      "tests": [
+        "cmd/dbark.TestKingbaseVerification/same_count",
+        "cmd/dbark.TestPostgresKingbaseMigration"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V06",
+      "exercise": "independent canonical golden vectors and native queries",
+      "tests": [
+        "internal/value.TestPostgresGoldenFields",
+        "cmd/dbark.TestPostgresKingbaseTypes",
+        "cmd/dbark.TestPilotPostgresKingbase"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V07",
+      "exercise": "queued values survive driver buffer reuse",
+      "tests": [
+        "internal/source.TestQueuedRowsOwnReusedBytes",
+        "cmd/dbark.TestPostgresKingbaseTypes"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V08",
+      "exercise": "oversized value, tight batch and process budgets, blocked writer",
+      "tests": [
+        "cmd/dbark.TestKingbaseBackpressure",
+        "cmd/dbark.TestPilotPostgresRefusals/oversize"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V09",
+      "exercise": "disk quota, short writes, interrupted publication and seal recovery",
+      "tests": [
+        "cmd/dbark.TestKingbasePackage",
+        "cmd/dbark.TestKingbaseSpool/R-T15",
+        "internal/spool.TestPublicationFailureLeavesNoSealedManifest"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V10",
+      "exercise": "missing, swapped, corrupt and duplicate blocks",
+      "tests": [
+        "cmd/dbark.TestKingbasePackage/authentication",
+        "internal/spool.TestCompleteInventoryAndNonceDomain"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V11",
+      "exercise": "paths, links, lengths and decompression limits",
+      "tests": [
+        "cmd/dbark.TestKingbasePackage/authentication",
+        "internal/spool.TestPublicationFailureLeavesNoSealedManifest",
+        "internal/spool.TestCompleteInventoryAndNonceDomain",
+        "internal/spool.TestBlockTypedRoundTrip"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V12",
+      "exercise": "sensitive markers in output, reports, encrypted files and release isolation",
+      "tests": [
+        "cmd/dbark.TestKingbaseReleaseExcludesFaults",
+        "cmd/dbark.TestKingbasePackage",
+        "cmd/dbark.TestKingbaseSpool/R-T17",
+        "cmd/dbark.TestPilotPostgresKingbase"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V13",
+      "exercise": "wrong key, substitution and repeated authenticated nonces",
+      "tests": [
+        "cmd/dbark.TestKingbasePackage/authentication",
+        "internal/spool.TestSealRejectsRepeatedAuthenticatedNonces",
+        "internal/spool.TestSealAuditsPendingManifestInLaterWindow"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V14",
+      "exercise": "sampled rejected at planning and before full verification",
+      "tests": [
+        "cmd/dbark.TestPilotPostgresRefusals/contracts",
+        "cmd/dbark.TestPilotPostgresKingbase"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V15",
+      "exercise": "WRITES_OPEN refuses migration operations between application inserts",
+      "tests": [
+        "cmd/dbark.TestPilotPostgresKingbase"
+      ],
+      "outcome": "passed"
+    }
+  ]
+}

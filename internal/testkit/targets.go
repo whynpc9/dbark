@@ -20,9 +20,15 @@ import (
 type SQLTarget struct {
 	Database
 	probe, sys string
+	standby    bool
 }
 
 func StartSQLTarget(t testing.TB, kind string) SQLTarget {
+	t.Helper()
+	return startSQLTarget(t, kind, false)
+}
+
+func startSQLTarget(t testing.TB, kind string, standbyPort bool) SQLTarget {
 	t.Helper()
 	tag := "KINGBASEES"
 	if kind == "oceanbase_mysql" {
@@ -57,6 +63,9 @@ func StartSQLTarget(t testing.TB, kind string) SQLTarget {
 			"quay.io/oceanbase/oceanbase-ce:4.3.5.6-106000012026040916"}
 	default:
 		t.Fatal("unknown target")
+	}
+	if standbyPort {
+		args = append([]string{"--publish", "127.0.0.1::54322"}, args...)
 	}
 	id, err := docker(t.Context(), time.Minute, env, "", append([]string{"run", "--pull=never", "--detach", "--rm", "--publish", "127.0.0.1::" + port}, args...)...)
 	if err != nil {
@@ -149,8 +158,12 @@ func (d SQLTarget) Admin(t testing.TB, query string) string {
 
 func (d SQLTarget) admin(ctx context.Context, query string) (string, error) {
 	if d.Kind == "kingbasees" {
+		port := "54321"
+		if d.standby {
+			port = "54322"
+		}
 		return docker(ctx, 15*time.Second, nil, query+"\n", "exec", "-i", "--env", "LD_LIBRARY_PATH=/tmp/kes/lib", "-w", "/tmp", d.id,
-			"/tmp/kes/bin/ksql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-U", "system", "-d", "test", "-p", "54321")
+			"/tmp/kes/bin/ksql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-U", "system", "-d", "test", "-p", port)
 	}
 	return docker(ctx, 15*time.Second, []string{"MYSQL_PWD=" + d.Password}, query+"\n", "exec", "-i", "--env", "MYSQL_PWD", d.id,
 		"obclient", "-h127.0.0.1", "-P2881", "-uroot@dbark_t", "-ANB")

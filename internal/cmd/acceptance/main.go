@@ -24,7 +24,7 @@ const module = "github.com/whynpc9/dbark/"
 func main() {
 	name := flag.String("route", "", "source-target pair")
 	flag.Parse()
-	r, ok := map[string]route{"sqlserver-dm8": sqlServerDM8()}[*name]
+	r, ok := suite(*name)
 	if !ok || flag.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, "no acceptance suite for this route")
 		os.Exit(2)
@@ -33,6 +33,26 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func suite(name string) (route, bool) {
+	switch name {
+	case "sqlserver-dm8":
+		return sqlServerDM8(), true
+	case "postgresql-kingbasees":
+		return postgresKingbase(), true
+	default:
+		return route{}, false
+	}
+}
+
+func testCommand(r route, args []string) *exec.Cmd {
+	// The wrapper verifies the licensed archive, then installs its private
+	// modfile and overlay only for go test and the binaries built by it.
+	if r.Target == "kingbasees" {
+		return exec.Command("python3", append([]string{"scripts/with-gokb.py", "go"}, args...)...)
+	}
+	return exec.Command("go", args...)
 }
 
 func run(r route) error {
@@ -59,7 +79,7 @@ func run(r route) error {
 	// The same process suite exercises multiple scenarios. Don't rerun
 	// shared fixtures once per case. Disable cached test results.
 	args := []string{"test", "-json", "-mod=readonly", "-tags=" + r.Tags, "-count=1", "-p=1", "-timeout=90m", "-run", "^(" + strings.Join(roots, "|") + ")$"}
-	cmd := exec.Command("go", append(args, slices.Compact(pkgs)...)...)
+	cmd := testCommand(r, append(args, slices.Compact(pkgs)...))
 	cmd.Env = append(os.Environ(), r.Env...)
 	cmd.Env = append(cmd.Env, "CGO_ENABLED=0", "GOFLAGS=", "DBARK_PILOT_RECORD="+path)
 	cmd.Stderr = os.Stderr

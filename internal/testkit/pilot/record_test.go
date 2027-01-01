@@ -28,6 +28,16 @@ func TestPublicationRequiresEvidence(t *testing.T) {
 	if err := fixture().Validate("source", "target"); err != nil {
 		t.Fatal(err)
 	}
+	pg := fixture()
+	pg.Source.Adapter, pg.Target.Adapter = "postgresql", "kingbasees"
+	pg.Evidence, pg.Identity = "frozen_writes", "not_applicable"
+	if err := pg.Validate("postgresql", "kingbasees"); err != nil {
+		t.Fatal(err)
+	}
+	pg.Identity = "validated"
+	if pg.Validate("postgresql", "kingbasees") == nil {
+		t.Fatal("reported identity verification on a sequence-only pilot")
+	}
 	for name, change := range map[string]func(*Record){
 		"route":         func(r *Record) { r.Target = r.Source },
 		"untested_mode": func(r *Record) { r.Source.Mode = "unverified" },
@@ -41,6 +51,7 @@ func TestPublicationRequiresEvidence(t *testing.T) {
 		"views":         func(r *Record) { r.Views = nil },
 		"proof":         func(r *Record) { r.Proof = "unverified" },
 		"constraints":   func(r *Record) { r.Constraints = "failed" },
+		"identity":      func(r *Record) { r.Identity = "not_applicable" },
 		"sequence":      func(r *Record) { r.Sequence = "unverified" },
 		"sample":        func(r *Record) { r.Conclusion = "sampled" },
 		"unknown":       func(r *Record) { r.Unknown = 1 },

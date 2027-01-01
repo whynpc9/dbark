@@ -5,14 +5,10 @@ package main_test
 import (
 	"os"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/whynpc9/dbark/internal/capture"
-	"github.com/whynpc9/dbark/internal/config"
-	"github.com/whynpc9/dbark/internal/multiset"
 	"github.com/whynpc9/dbark/internal/testkit"
-	"github.com/whynpc9/dbark/internal/value"
 )
 
 // V01. Use actual cursors, standalone captures and target receipts. Only
@@ -50,37 +46,6 @@ func TestVerifySQLServerDM8SourceEOF(t *testing.T) {
 		})
 	}
 	t.Run("independent coverage rejects missing range", func(t *testing.T) {
-		sealed := m.capture(t, "capture.json", 0)
-		i := slices.IndexFunc(sealed.Tables, func(table capture.Table) bool { return table.Rows == 5 })
-		table, o := sealed.Tables[i], m.plan.Tables()[i]
-		cfg, err := config.Load(m.file("migration.yaml"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("SRC8", strings.TrimPrefix(m.env[0], "SRC8="))
-		dir := t.TempDir()
-		if err := os.Chmod(dir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		reader, err := capture.OpenRun(t.Context(), cfg, m.plan, m.file("freeze.json"), dir, sealed.Epoch)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer reader.Close()
-		enc, err := value.New(o.StableID, m.plan.Rules, o.Columns)
-		if err != nil {
-			t.Fatal(err)
-		}
-		root, err := multiset.OpenSpool(m.file("scratch"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer root.Close()
-		table.Rows = 4
-		table.Chunks = table.Chunks[:2]
-		full, same, err := reader.MeasureSource(t.Context(), root, enc, o, table)
-		if err != nil || same || full.ExactCount != 5 || full.Scanned != 5 {
-			t.Fatal("transfer ranges limited independent verification", err)
-		}
+		m.verifyMissingRange(t)
 	})
 }

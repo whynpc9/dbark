@@ -1,8 +1,13 @@
 # dbark
 
-dbark 是用 Go 编写的离线全量迁移 CLI。当前可以检查 SQL Server 目录，为迁往 DM8 的普通表和子集内视图生成计划，在业务停写后封存源数据版本，向空目标装载数据，中断后按目标目录和块回执恢复，并独立校验表内容和视图结果。SQL Server 2022 CU27 → DM8 244896 单机网关已在 Linux amd64 的合成小库上完成受限试点。PostgreSQL 17.6 → KingbaseES pg 模式已在独立实库上验证核心类型、整数主外键、唯一约束、索引、默认值、存储生成列、共享序列、普通视图、无键表、分区与继承表的展平、恢复与全量校验。生产切换仍需现场验收。独立的 `adapter-probe` 可测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
+dbark 是用 Go 编写的离线全量迁移 CLI。当前可检查 SQL Server 和 PostgreSQL 目录，为 SQL Server → DM8、PostgreSQL → KingbaseES 的普通表和子集内视图生成计划，在业务停写后封存源数据版本，向空目标装载数据，中断后按目标目录和块回执恢复，并独立校验表内容和视图结果。SQL Server 2022 CU27 → DM8 244896 单机网关和 PostgreSQL 17.6 → KingbaseES V009R002C012 pg 模式已分别在 Linux amd64 上完成合成小库的受限试点。生产切换仍需现场验收。独立的 `adapter-probe` 可测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
 
-[六条线路的能力报告](evidence/README.md) · [SQL Server → DM8 验收记录与黄金值](evidence/pilot/sqlserver-dm8/README.md) · [试点操作手册](docs/sqlserver-dm8-pilot.md)
+[六条线路的能力报告](evidence/README.md)
+
+| 受限试点 | 独立验收 | 操作步骤 |
+| --- | --- | --- |
+| SQL Server → DM8 | [记录与黄金值](evidence/pilot/sqlserver-dm8/README.md) | [试点手册](docs/sqlserver-dm8-pilot.md) |
+| PostgreSQL → KingbaseES | [记录与黄金值](evidence/pilot/postgresql-kingbasees/README.md) | [试点手册](docs/postgresql-kingbasees-pilot.md) |
 
 ## 构建与运行
 
@@ -269,6 +274,7 @@ make cross        # Linux、Windows、macOS 各 amd64 和 arm64
 make test TAGS=dm8     # 包含 DM8 驱动和档案门禁测试
 make integration-dm8   # 单独运行真实 DM8 测试，要求已有获授权的本地镜像
 make acceptance ROUTE=sqlserver-dm8  # 一次性隔离库，运行 PRD 第 14 章验收，成功后向 stdout 输出 JSON
+make acceptance ROUTE=postgresql-kingbasees  # Linux，需 GOKB_ZIP 和 DBARK_TEST_KINGBASE_SERVER
 make integration-transfer    # SQL Server → DM8 封存、装载、回滚与原生回读
 make integration-recovery    # 同一线路的进程中断、断网、提交歧义与缓存重建
 make integration-resources   # 单值、单行、整块和并发预算，Linux 实测慢目标下的内存峰值

@@ -2,6 +2,8 @@
 
 对应 [#25](https://github.com/whynpc9/dbark/issues/25)、[#26](https://github.com/whynpc9/dbark/issues/26)、[#27](https://github.com/whynpc9/dbark/issues/27) 和 [PRD 的块级恢复要求](../../PRD.md#14-验收清单与故障注入)。2027-01-01 在 Linux amd64、Go 1.27.4、CGO 关闭的环境中，使用独立的 PostgreSQL 17.6 和 KingbaseES V009R002C012 pg 模式单机实例。两端直连主库，校验证书及主机名，使用 UTF-8 和 UTC。实测范围限于隔离小库。生产容量、故障转移和其他客户端平台仍需现场验证。
 
+完整的 [T303 试点记录](../pilot/postgresql-kingbasees/README.md)和[操作手册](../../docs/postgresql-kingbasees-pilot.md)另列整库清单、黄金值、46 项验收、恢复决策和人工交接步骤。
+
 ## 可以迁移哪些表
 
 - 支持普通永久表，整数主键可以由一列或多列 `smallint`、`integer`、`bigint` 组成，最多 16 列。空表保留零行证据。单列整数主键按范围读取，复合主键表和无键表按默认的 `policy.no_stable_key: table_spool` 加密暂存并以多重集校验，保留重复行。请为 `security.spool_dir` 预留空间。目标标识符最长 63 个 UTF-8 字节，控制表和 `dbk_pk_` 前缀保留给工具。

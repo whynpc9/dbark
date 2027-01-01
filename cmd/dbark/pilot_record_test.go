@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/whynpc9/dbark/internal/capture"
@@ -89,7 +90,11 @@ func pilotCoverage(t *testing.T, inv catalog.Inventory, sealed capture.Manifest,
 		}
 		seen[name] = true
 	}
-	if r.Identities != "validated" || r.Sequences != "validated" || len(r.Generators) != len(sealed.Generators) {
+	identity := "validated"
+	if inv.Source.Kind == "postgresql" {
+		identity = "not_applicable" // The PG pilot uses sequences, no identity columns.
+	}
+	if r.Identities != identity || r.Sequences != "validated" || len(r.Generators) == 0 || len(r.Generators) != len(sealed.Generators) {
 		t.Fatal("generator verification incomplete")
 	}
 	for i, g := range r.Generators {
@@ -138,7 +143,17 @@ func measureClient(t *testing.T, m *migration, faults testkit.Binary, sourceProf
 		Build     pilot.Client   `json:"build"`
 		Protocols map[string]int `json:"protocols"`
 	}
-	if json.Unmarshal([]byte(m.cli(t, 0, "version", "--verbose")), &v) != nil || v.Protocols["inventory"] != inv.FormatVersion ||
+	if json.Unmarshal([]byte(m.cli(t, 0, "version", "--verbose")), &v) != nil || v.Protocols == nil {
+		t.Fatal("missing version report")
+	}
+	// Publish the protocols of the selected route, not the default adapter.
+	if inv.Source.Kind == "postgresql" {
+		for _, key := range []string{"inventory", "plan", "canonical"} {
+			v.Protocols[key] = v.Protocols["postgresql_"+key]
+			delete(v.Protocols, "postgresql_"+key)
+		}
+	}
+	if v.Protocols["inventory"] != inv.FormatVersion || r.Encoding != "dbark-canonical-v"+strconv.Itoa(v.Protocols["canonical"]) ||
 		v.Protocols["plan"] != m.plan.FormatVersion || v.Protocols["capture"] != sealed.FormatVersion || v.Protocols["verify"] != r.FormatVersion {
 		t.Fatal("protocols differ from issued artifacts")
 	}
@@ -166,7 +181,13 @@ func measureClient(t *testing.T, m *migration, faults testkit.Binary, sourceProf
 	}
 	src, dst := endpoint(sourceProfile, "source"), endpoint(targetProfile, "target")
 	env := inv.Discovery.Environment
-	if src.Version != inv.Source.ProductVersion || env.Driver == nil || *env.Driver != src.Driver ||
+	// The PG source probe reports server_version_num. Discovery also
+	// preserves server_version, which includes a distribution suffix.
+	version := inv.Source.ProductVersion
+	if inv.Source.Kind == "postgresql" {
+		version = strconv.Itoa(env.Compatibility)
+	}
+	if src.Version != version || env.Driver == nil || *env.Driver != src.Driver ||
 		sealed.Epoch.DriverSHA256 != src.Driver.SHA256 || dst.ProfileID != m.plan.Target.ProfileID || env.ClientPlatform != v.Build.OS+"/"+v.Build.Arch {
 		t.Fatal("pilot environment does not match profile")
 	}

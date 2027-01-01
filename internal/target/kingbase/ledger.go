@@ -140,6 +140,7 @@ func (m *migration) InspectLoad(ctx context.Context, _ string, b *load.Binding, 
 }
 
 func (m *migration) CompleteTable(ctx context.Context, g load.Generation, t capture.Table) error {
+	beforeTableReceipt()
 	tx, err := m.control.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -167,6 +168,7 @@ func (m *migration) CompleteTable(ctx context.Context, g load.Generation, t capt
 	if _, _, err := m.ledger(ctx, tx, b, m.plan, m.sealed, status); err != nil {
 		return err
 	}
+	beforeTableCommit()
 	return m.commit(tx)
 }
 
