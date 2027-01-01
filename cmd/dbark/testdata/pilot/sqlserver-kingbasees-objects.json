@@ -1,0 +1,15 @@
+[
+  {"schema":"dbo","kind":"table","name":"account29"},
+  {"schema":"dbo","kind":"unique_constraint","parent":"account29","name":"external29"},
+  {"schema":"dbo","kind":"table","name":"bill29"},
+  {"schema":"dbo","kind":"default_constraint","parent":"bill29","name":"assign29"},
+  {"schema":"dbo","kind":"foreign_key_constraint","parent":"bill29","name":"owner29"},
+  {"schema":"dbo","kind":"check_constraint","parent":"bill29","name":"valid29"},
+  {"schema":"dbo","kind":"index","parent":"bill29","name":"sort29"},
+  {"schema":"dbo","kind":"table","name":"heap29"},
+  {"schema":"dbo","kind":"table","name":"empty29"},
+  {"schema":"dbo","kind":"sequence","name":"ticket29"},
+  {"schema":"dbo","kind":"view","name":"lines29"},
+  {"schema":"dbo","kind":"view","name":"totals29"},
+  {"schema":"dbo","kind":"view","name":"echo29"}
+]

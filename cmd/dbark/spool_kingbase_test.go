@@ -6,13 +6,11 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/testkit"
 )
@@ -30,41 +28,26 @@ func TestKingbaseSpool(t *testing.T) {
  GRANT SELECT ON src.heap28 TO reader25;`)
 	d := testkit.StartSQLTarget(t, "kingbasees")
 	bin := testkit.BuildTagged(t, "dbark", "kingbasees")
+	kbSpool(t, db, d, bin)
+}
+
+func kbSpool(t *testing.T, db testkit.Database, d testkit.SQLTarget, bin testkit.Binary) {
+	t.Helper()
 	fault := testkit.BuildTagged(t, "dbark", "kingbasees,dbarkfaults")
 	for i, caseID := range []string{"R-T15", "R-T16", "R-T17"} {
 		t.Run(caseID, func(t *testing.T) {
 			ns := fmt.Sprintf("dbark_heap28_%d", i)
 			m := kbFresh(t, db, d, bin, ns)
-			m.pgInspectAll(t)
-			m.plan = m.pgPlan(t, "approved", 0)
+			if db.Kind == "sqlserver" {
+				m.crossApprove(t, m.crossInspect(t))
+			} else {
+				m.pgInspectAll(t)
+				m.plan = m.pgPlan(t, "approved", 0)
+			}
 			if tables := m.plan.Tables(); len(tables) != 1 || !tables[0].Spool || tables[0].Direct != nil {
 				t.Fatal("missing immutable block strategy")
 			}
-			var first, path string
-			if caseID == "R-T15" {
-				stop := *m
-				stop.bin = fault
-				stop.env = append(slices.Clone(m.env), "DBARK_TEST_POINT=after_heap_block")
-				stop.capture(t, "capture.json", 99)
-				dir := m.file("scratch/tables-" + artifact.SHA256([]byte(m.file("capture.json"))))
-				for _, p := range []string{m.file("capture.json"), filepath.Join(dir, "manifest.dbk")} {
-					if _, err := os.Stat(p); !os.IsNotExist(err) {
-						t.Fatal("early approval")
-					}
-				}
-				path = filepath.Join(dir, m.plan.Tables()[0].StableID+"-00000000.data")
-				first = readFile(t, path)
-			}
-			sealed := m.capture(t, "capture.json", 0)
-			if sealed.Archive == nil || sealed.Archive.Mode != "table_spool" || len(sealed.Tables) != 1 || len(sealed.Tables[0].Chunks) != 3 || sealed.Tables[0].Rows != 5 {
-				t.Fatal("missing spooled rows")
-			}
-			chunks := sealed.Tables[0].Chunks
-			for _, chunk := range chunks {
-				if chunk.After != nil || chunk.Through != nil {
-					t.Fatal("invented heap cursor")
-				}
-			}
+			chunks := m.captureSpool(t, fault, caseID == "R-T15")
 			proxy := kbRelay(t, d)
 			c := interruptedChunk{migration: m, visible: func(t *testing.T, committed bool) {
 				if committed || kbSQL(t, d, "SELECT count(*) FROM "+ns+".heap28;") != "2" {
@@ -80,9 +63,6 @@ func TestKingbaseSpool(t *testing.T) {
 			var run load.Run
 			switch caseID {
 			case "R-T15":
-				if len(first) == 0 || readFile(t, path) == first {
-					t.Fatal("reused partial unkeyed export")
-				}
 				c.chunk = chunks[1].ID
 				run = c.disrupt(t, fault, "before_commit", "delay", proxy)
 				// The old controller is gone. Its worker still has an

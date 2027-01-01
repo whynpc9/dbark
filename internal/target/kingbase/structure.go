@@ -133,6 +133,9 @@ func (r relation) matchesStructure(d definition, all []definition) bool {
 		got, want := r.Sequence.Generator, *e.Generator
 		want.Uses = nil
 		want.Owner = e.Counter.Owner
+		if e.Counter.Dialect == plan.SQLServerKingbaseRules {
+			want.Cached, want.CacheSize = false, &e.Counter.CacheSize
+		}
 		return reflect.DeepEqual(got, want)
 	}
 	if r.View != nil {

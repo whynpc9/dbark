@@ -28,7 +28,7 @@ type recoveryCase struct {
 	sealed            capture.Manifest
 }
 
-func isolated(t *testing.T, db testkit.DM8, source *migration, name string) recoveryCase {
+func dmIsolated(t *testing.T, db testkit.DM8, source *migration, name string) (*migration, string) {
 	t.Helper()
 	password := "Db8" + rand.Text()
 	db.Admin(t, `CREATE USER `+name+` IDENTIFIED BY "`+password+`";
@@ -46,11 +46,22 @@ GRANT SELECT ON V$SESSIONS TO `+name+`;`)
 	m.yaml = strings.ReplaceAll(m.yaml, "DBARK_PROBE", name)
 	m.yaml = strings.Replace(m.yaml, "workers: 2, batch_rows: 2", "workers: 1, batch_rows: 1", 1)
 	m.env = []string{m.env[0], "DST8=" + u.String()}
-	m.approve(t)
+	if m.db.Kind == "postgresql" {
+		m.yaml, _, _ = strings.Cut(m.yaml, "policy: {")
+		m.crossApprove(t, m.crossInspect(t))
+	} else {
+		m.approve(t)
+	}
+	return &m, u.Host
+}
+
+func isolated(t *testing.T, db testkit.DM8, source *migration, name string) recoveryCase {
+	t.Helper()
+	m, addr := dmIsolated(t, db, source, name)
 	sealed := m.capture(t, "capture.json", 0)
 	for _, table := range sealed.Tables {
 		if table.Rows == 5 && len(table.Chunks) == 3 && table.Chunks[1].Rows == 2 {
-			return recoveryCase{&m, db, name, table.Chunks[1].ID, u.Host, sealed}
+			return recoveryCase{m, db, name, table.Chunks[1].ID, addr, sealed}
 		}
 	}
 	t.Fatal("missing middle chunk")
@@ -141,6 +152,11 @@ func TestResumeSQLServerDM8(t *testing.T) {
 	bin := testkit.BuildTagged(t, "dbark", "dm8")
 	instrumented := testkit.BuildTagged(t, "dbark", "dm8,dbarkfaults")
 	source := prepare(t, bin, dsn, ca)
+	dmRecovery(t, db, source, instrumented)
+}
+
+func dmRecovery(t *testing.T, db testkit.DM8, source *migration, instrumented testkit.Binary) {
+	t.Helper()
 	for i, tc := range []struct{ name, point, action string }{
 		{"R-T01", "before_claim", "kill"},
 		{"R-T02", "after_claim", "kill"},
@@ -306,7 +322,7 @@ func TestDM8ReleaseExcludesFaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, literal := range []string{"DBARK_TEST_POINT", "DBARK_TEST_PROXY", "DBARK_TEST_CHUNK", "DBARK_PAUSED", "before_discovery", "wait_after_heap_block", "capture_short_cursor", "transfer_omit_tail", "transfer_abnormal_eof"} {
+	for _, literal := range []string{"DBARK_TEST_POINT", "DBARK_TEST_PROXY", "DBARK_TEST_CHUNK", "DBARK_PAUSED", "before_discovery", "dm_before_table_receipt", "dm_before_table_commit", "wait_after_heap_block", "capture_short_cursor", "transfer_omit_tail", "transfer_abnormal_eof"} {
 		if bytes.Contains(data, []byte(literal)) {
 			t.Fatal("test-only injection present in release", literal)
 		}

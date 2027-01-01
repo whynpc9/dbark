@@ -40,7 +40,11 @@ func TestOwnershipSQLServerDM8(t *testing.T) {
 	db := testkit.StartDM8(t)
 	dsn, ca := db.Gateway(t)
 	source := prepare(t, testkit.BuildTagged(t, "dbark", "dm8"), dsn, ca)
-	fault := testkit.BuildTagged(t, "dbark", "dm8,dbarkfaults")
+	dmOwnership(t, db, source, testkit.BuildTagged(t, "dbark", "dm8,dbarkfaults"))
+}
+
+func dmOwnership(t *testing.T, db testkit.DM8, source *migration, fault testkit.Binary) {
+	t.Helper()
 	for i, test := range []struct{ name, point, action string }{
 		{"R-T09_concurrent_controllers", "after_claim", "compete"},
 		{"R-T11_cancel_active_writer", "control_loss", "control_loss"},

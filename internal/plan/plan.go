@@ -120,55 +120,28 @@ type Plan struct {
 	Contract
 }
 
-func Supports(source, target string) bool {
-	return source == "sqlserver" && target == "dm8" || source == "postgresql" && target == "kingbasees"
-}
-
 func Build(inv catalog.Inventory, c config.Config, r profile.Report) (Plan, error) {
-	if inv.FormatVersion == catalog.PostgresStructureVersion && inv.Source.Kind == "postgresql" {
-		return build(inv, c, r, PostgresStructureVersion)
-	}
-	if inv.FormatVersion == catalog.PostgresVersion && inv.Source.Kind == "postgresql" {
-		return build(inv, c, r, PostgresVersion)
-	}
-	return build(inv, c, r, FormatVersion)
+	d := routes[endpoints{c.Source.Kind, c.Target.Kind}]
+	return build(inv, c, r, d.version(inv.FormatVersion))
 }
 
 // Rebuild never upgrades a previously approved plan during capture,
 // recovery or verification.
 func (p Plan) Rebuild(inv catalog.Inventory, c config.Config, r profile.Report) (Plan, error) {
-	if !p.knownVersion() {
+	if p.FormatVersion == 1 && p.Source.Kind == "" && p.Target.Kind == "" {
+		p.Source.Kind, p.Target.Kind = c.Source.Kind, c.Target.Kind
+	}
+	if !p.knownVersion() || p.Source.Kind != c.Source.Kind || p.Target.Kind != c.Target.Kind {
 		return Plan{}, artifact.ErrInvalid
 	}
 	return build(inv, c, r, p.FormatVersion)
 }
 
-func (p Plan) knownVersion() bool {
-	if IsKingbase(p.Rules) || p.Source.Kind == "postgresql" || p.Target.Kind == "kingbasees" {
-		return (p.Rules == KingbaseRules && p.FormatVersion == ViewVersion || p.Rules == KingbaseTypesRules && p.FormatVersion == PostgresVersion ||
-			p.Rules == KingbaseStructureRules && p.FormatVersion == PostgresStructureVersion) && p.Source.Kind == "postgresql" && p.Target.Kind == "kingbasees"
-	}
-	return (p.FormatVersion >= ScopeVersion && p.FormatVersion <= FormatVersion) && (p.Rules == Rules || p.Rules == TransformRules) ||
-		p.FormatVersion == TransformVersion && p.Rules == TransformRules ||
-		p.FormatVersion == CoreVersion && p.Rules == Rules || p.FormatVersion == 1 && p.Rules == LegacyRules
-}
-
 func build(inv catalog.Inventory, c config.Config, r profile.Report, version int) (Plan, error) {
-	rules := Rules
-	if c.Source.Kind == "postgresql" {
-		if version == PostgresStructureVersion {
-			rules = KingbaseStructureRules
-		} else if version == PostgresVersion {
-			rules = KingbaseTypesRules
-		} else if version == ViewVersion {
-			rules = KingbaseRules
-		} else {
-			return Plan{}, artifact.ErrInvalid
-		}
-	} else if version == 1 {
-		rules = LegacyRules
-	} else if version == TransformVersion || version >= ScopeVersion && len(c.Policy.Transformations) > 0 {
-		rules = TransformRules
+	route := routes[endpoints{c.Source.Kind, c.Target.Kind}]
+	rules := route.rule(version, len(c.Policy.Transformations) > 0)
+	if rules == "" || version == CrossVersion && inv.FormatVersion != route.inventory {
+		return Plan{}, artifact.ErrInvalid
 	}
 	c.Source.ExpectedObjects = slices.Clone(c.Source.ExpectedObjects)
 	c.Target.SchemaMappings = slices.Clone(c.Target.SchemaMappings)
@@ -229,7 +202,9 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 			wantVersion = catalog.GeneratorVersion
 			if version >= ViewVersion {
 				wantVersion = catalog.FormatVersion
-				if version == PostgresVersion {
+				if version == CrossVersion {
+					wantVersion = route.inventory
+				} else if version == PostgresVersion {
 					wantVersion = catalog.PostgresVersion
 				} else if version == PostgresStructureVersion {
 					wantVersion = catalog.PostgresStructureVersion
@@ -241,7 +216,7 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 			(c.Source.ExpectedObjects == nil) != (inv.Discovery.Expected == nil) || !slices.Equal(c.Source.ExpectedObjects, inv.Discovery.Expected) {
 			return Plan{}, artifact.ErrInvalid
 		}
-		p.Scope = newScope(inv, c.Target.SchemaMappings, r)
+		p.Scope = newScope(inv, c.Target.SchemaMappings, r, rules)
 		var err error
 		entries, p.Scope.Prefix, p.Blockers, err = p.decideScope(inv.Objects)
 		if err != nil {
@@ -270,7 +245,7 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 	if len(p.Blockers) > 0 || !inv.Complete {
 		p.Executable = false
 	}
-	if IsKingbase(rules) {
+	if p.PostgresSource() {
 		if len(inv.Discovery.LargeObjects) > 0 {
 			p.Blockers = append(p.Blockers, "large_object_content_mapping_required")
 			p.Executable = false
@@ -279,11 +254,20 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 			p.Blockers = append(p.Blockers, "unsupported_source_audit")
 			p.Executable = false
 		}
+	}
+	if rules == PostgresDM8Rules && !p.crossPolicy() {
+		p.Blockers = append(p.Blockers, "unsupported_route_policy")
+		p.Executable = false
+	}
+	if IsKingbase(rules) {
 		return p.buildKingbase(entries, r)
+	}
+	if PostgresTypes(rules) {
+		p.Preconditions = append(p.Preconditions, "postgresql_only_physical_relations", "postgresql_frame_max_1_mib")
 	}
 	target := dm8Target(c.Target.Namespace, r, included, version, rules)
 	p.Target = target
-	if version >= StructureVersion && !p.planStructures(entries) {
+	if version >= StructureVersion && !p.structures(entries) {
 		p.Blockers = append(p.Blockers, "unmatched_structure_approval")
 		p.Executable = false
 	}
@@ -580,12 +564,19 @@ func (p Plan) verify(expected string, ddl []byte) error {
 		}
 	}
 	if p.Executable {
+		if p.FormatVersion == CrossVersion && !p.crossPolicy() {
+			return artifact.ErrInvalid
+		}
 		if len(p.Blockers) > 0 || !p.InventoryComplete || len(p.Gaps) != 0 || len(p.Objects) == 0 ||
 			p.FormatVersion >= CoreVersion && p.Target.InlineBytes <= 0 ||
 			p.Target.ProfileID == "" || len(p.Target.Missing) > 0 || len(p.Target.Unsupported) > 0 {
 			return artifact.ErrInvalid
 		}
+		usedApprovals := 0
 		for _, o := range p.Tables() {
+			if o.TypeApprovalHash != "" {
+				usedApprovals++
+			}
 			if o.Decision != Auto || len(o.Reasons) > 0 {
 				return artifact.ErrInvalid
 			}
@@ -601,6 +592,9 @@ func (p Plan) verify(expected string, ddl []byte) error {
 					}
 				}
 			}
+		}
+		if p.FormatVersion == CrossVersion && usedApprovals != len(p.Policy.TypeApprovals) {
+			return artifact.ErrInvalid
 		}
 	}
 	return nil

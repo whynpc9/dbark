@@ -1,6 +1,6 @@
 # dbark
 
-dbark 是用 Go 编写的离线全量迁移 CLI。当前可检查 SQL Server 和 PostgreSQL 目录，为 SQL Server → DM8、PostgreSQL → KingbaseES 的普通表和子集内视图生成计划，在业务停写后封存源数据版本，向空目标装载数据，中断后按目标目录和块回执恢复，并独立校验表内容和视图结果。SQL Server 2022 CU27 → DM8 244896 单机网关和 PostgreSQL 17.6 → KingbaseES V009R002C012 pg 模式已分别在 Linux amd64 上完成合成小库的受限试点。生产切换仍需现场验收。独立的 `adapter-probe` 可测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
+dbark 是用 Go 编写的离线全量迁移 CLI。它检查 SQL Server 和 PostgreSQL 目录，按目标档案生成计划，在业务停写后封存源数据版本，向空目标装载数据，并独立校验表内容和视图结果。中断后按目标目录和块回执恢复。下表列出 Linux amd64 隔离环境的合成小库试点，生产切换仍需现场验收。独立的 `adapter-probe` 可探测两个源端和按需编译的 DM8、KingbaseES、OceanBase MySQL 目标端。发布条件见 [PRD](PRD.md)。
 
 [六条线路的能力报告](evidence/README.md)
 
@@ -8,6 +8,8 @@ dbark 是用 Go 编写的离线全量迁移 CLI。当前可检查 SQL Server 和
 | --- | --- | --- |
 | SQL Server → DM8 | [记录与黄金值](evidence/pilot/sqlserver-dm8/README.md) | [试点手册](docs/sqlserver-dm8-pilot.md) |
 | PostgreSQL → KingbaseES | [记录与黄金值](evidence/pilot/postgresql-kingbasees/README.md) | [试点手册](docs/postgresql-kingbasees-pilot.md) |
+| SQL Server → KingbaseES | [记录与黄金值](evidence/pilot/sqlserver-kingbasees/README.md) | [交叉线路操作步骤](docs/cross-routes.md) |
+| PostgreSQL → DM8 | [记录与黄金值](evidence/pilot/postgresql-dm8/README.md) | [交叉线路操作步骤](docs/cross-routes.md) |
 
 ## 构建与运行
 
@@ -37,6 +39,10 @@ bin/dbark check-config --config examples/postgresql-kingbasees.yaml
 支持高精度小数、时间、UUID、二进制、文本、布尔、JSON 和 JSONB。单列整数主键可按范围读取，复合整数主键和无键表使用加密整表暂存。支持受控的 B-tree、唯一约束、外键、整数 CHECK 与默认值、存储生成列和普通视图。金仓对可空唯一键的 NULL 处理可能与 PostgreSQL 17 不同，计划会要求逐项审批。包含序列时还须冻结分配并声明每个序列的使用范围。
 
 按物理表分别读取分区和继承层级，展平成独立表前须逐表批准。负尺度等会改变未来写入行为的小数声明也须逐列批准。保持源库停写和目标独占。每条目标连接都检查空串与 NULL 的处理。见[操作步骤、实库结果和故障恢复记录](evidence/postgresql-kingbasees/README.md)。该线路仅支持全量校验，未开放清理和自动接管。
+
+## SQL Server → KingbaseES 和 PostgreSQL → DM8
+
+使用[SQL Server → KingbaseES 配置](examples/sqlserver-kingbasees.yaml)或[PostgreSQL → DM8 配置](examples/postgresql-dm8.yaml)。两条线路分别生成 v13 计划，使用不同的源编码、映射规则和目标能力档案。要求停写、全量校验和独占空目标。无键表使用加密整表暂存。审批前请核对[类型、约束、序列和恢复限制](docs/cross-routes.md)。下文 SQL Server → DM8 的列转换和无键表直传选项只适用于该线路。
 
 ## SQL Server → DM8 检查与规划
 

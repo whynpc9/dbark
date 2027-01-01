@@ -211,6 +211,25 @@ func (b *viewBinder) binary(e *sqlsyntax.Expr, l, r viewValue) viewValue {
 
 func (b *viewBinder) aggregate(e *sqlsyntax.Expr) viewValue {
 	arg := e.Args[0]
+	if b.plan.Rules == PostgresDM8Rules {
+		if arg.Kind == "star" && e.Text == "COUNT" {
+			return castView("COUNT(*)", "bigint")
+		}
+		if arg.Kind != "star" {
+			v := b.expr(arg)
+			sql := e.Text + "(" + v.sql + ")"
+			switch {
+			case e.Text == "COUNT":
+				return castView(sql, "bigint")
+			case e.Text == "SUM" && (v.col.Type == "int" || v.col.Type == "smallint"):
+				return castView("SUM(CAST("+v.sql+" AS BIGINT))", "bigint")
+			case (e.Text == "MIN" || e.Text == "MAX") && integer(v.col):
+				return viewValue{sql, v.col}
+			}
+		}
+		b.fail(e.Span, e.Text, "aggregate_semantics")
+		return viewValue{}
+	}
 	if b.plan.Rules == KingbaseStructureRules {
 		if arg.Kind == "star" {
 			if e.Text == "COUNT" {

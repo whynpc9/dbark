@@ -51,7 +51,9 @@ func (o Entry) OrderedIntegerKey() (int, bool) {
 		}
 		m := o.Mappings[i]
 		want := mapping(o.Physical().Columns[i])
-		if IsKingbase(m.Rules) {
+		if m.Rules == PostgresDM8Rules {
+			want = postgresDMMapping(c)
+		} else if IsKingbase(m.Rules) {
 			want = kingbaseMapping(c, m.Rules)
 		}
 		return i, (want.Canonical.Kind == "int" || want.Canonical.Kind == "uint") &&
@@ -213,18 +215,25 @@ func maxInline(c catalog.Column) int64 {
 // Approval is per table and target. It acknowledges differences in future
 // behavior only. No approval here can authorize changing a stored value.
 func (o *Entry) mapTypes(target Target, approved []string, rules string) (bool, error) {
-	var changed bool
+	columns := o.Physical().Columns
 	mandatory := InlineOverhead(len(o.Columns))
 	worst := mandatory
-	for _, c := range o.Columns {
+	for _, c := range columns {
 		mandatory += FixedInline(c)
-		worst += maxInline(c)
+		if rules == PostgresDM8Rules && c.Type == "varchar" {
+			worst += 4 * int64(c.MaxBytes)
+		} else {
+			worst += maxInline(c)
+		}
 	}
 	// Even NULL consumes its fixed slot in capture. Only a row whose
 	// minimum fits can be admitted subject to a value preflight.
 	tooWide := target.InlineBytes > 0 && mandatory > target.InlineBytes
-	for _, c := range o.Physical().Columns {
+	for i, c := range columns {
 		m := mapping(c)
+		if rules == PostgresDM8Rules {
+			m = postgresDMMapping(o.Columns[i])
+		}
 		if !o.Writable(c.Ordinal) {
 			m.Bind = "generated_read_only"
 		}
@@ -253,10 +262,16 @@ func (o *Entry) mapTypes(target Target, approved []string, rules string) (bool, 
 				m.Decision = Unverified
 			}
 		}
-		changed = changed || m.Decision == OverrideRequired
 		o.Mappings = append(o.Mappings, m)
 	}
-	if tooWide || !changed {
+	if tooWide {
+		return false, nil
+	}
+	return o.approveTypes(target, approved)
+}
+
+func (o *Entry) approveTypes(target Target, approved []string) (bool, error) {
+	if !slices.ContainsFunc(o.Mappings, func(m Mapping) bool { return m.Decision == OverrideRequired }) {
 		return false, nil
 	}
 	hash, err := artifact.Hash(struct {

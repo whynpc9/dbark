@@ -32,11 +32,20 @@ type interruptedChunk struct {
 
 func (c migration) status(t *testing.T) load.Status {
 	t.Helper()
+	s := c.liveStatus(t)
+	if s.ReadyForCutover {
+		t.Fatal("unexpected ready status")
+	}
+	return s
+}
+
+func (c migration) liveStatus(t *testing.T) load.Status {
+	t.Helper()
 	// Live status needs neither the source nor the capture encryption key.
 	out := c.bin.RunIn(t, c.dir, []string{c.env[1], "SRC8=", "KEY8="}, "status", "--run-dir", "run", "--format", "json")
 	c.safe(t, out.Stdout+out.Stderr)
 	var s load.Status
-	if out.Code != 0 || artifact.Decode([]byte(out.Stdout), &s) != nil || s.ReadyForCutover {
+	if out.Code != 0 || artifact.Decode([]byte(out.Stdout), &s) != nil {
 		t.Fatalf("unexpected status result %+v", out)
 	}
 	return s
@@ -289,5 +298,24 @@ func (c interruptedChunk) resume(t *testing.T, proxy *faultproxy.Proxy, interrup
 	}
 	if proxy != nil && !proxy.Dropped() {
 		t.Fatal("no server reply to the old COMMIT")
+	}
+}
+
+func (p pausedChunk) proceed(t *testing.T, m *migration, code int) {
+	t.Helper()
+	if _, err := p.stdin.Write([]byte("g")); err != nil {
+		t.Fatal(err)
+	}
+	p.stdin.Close()
+	for p.scan.Scan() {
+		m.safe(t, p.scan.Text())
+	}
+	if err := p.scan.Err(); err != nil {
+		t.Fatal(err)
+	}
+	_ = p.cmd.Wait()
+	m.safe(t, p.out.String())
+	if got := p.cmd.ProcessState.ExitCode(); got != code {
+		t.Fatalf("interrupted writer exit %d, want %d", got, code)
 	}
 }

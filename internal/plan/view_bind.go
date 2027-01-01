@@ -204,6 +204,13 @@ func (b *viewBinder) compile(q *sqlsyntax.Query) string {
 		if !b.outputColumn(q, e, len(projection), name, val.col) {
 			return ""
 		}
+		if b.plan.Rules == SQLServerKingbaseRules && e.Kind != "column" && (varchar(val.col) || decimal(val.col)) {
+			// Concatenation and decimal expressions can lose their type
+			// modifier on KES. The binder has proved the exact output
+			// width and scale, including both concatenation operands.
+			typ := sqlKingbaseMapping(b.output.Columns[len(projection)]).Target
+			val.sql = "CAST(" + val.sql + " AS " + typ + ")"
+		}
 		projection = append(projection, val.sql)
 	}
 	if len(projection) != len(b.output.Columns) {

@@ -17,13 +17,13 @@ const KingbaseTypesRules = "postgresql_kingbasees_types_v2"
 const KingbaseStructureRules = "postgresql_kingbasees_structure_v3"
 
 func IsKingbaseTyped(rules string) bool {
-	return rules == KingbaseTypesRules || rules == KingbaseStructureRules
+	return rules == KingbaseTypesRules || KingbaseStructure(rules)
 }
 
 func IsKingbase(rules string) bool { return rules == KingbaseRules || IsKingbaseTyped(rules) }
 
 func (c Contract) CanonicalVersion() string {
-	if IsKingbaseTyped(c.Rules) {
+	if PostgresTypes(c.Rules) {
 		return value.PostgresVersion
 	}
 	return value.Version
@@ -64,7 +64,7 @@ func pgDeclaration(c catalog.Column) string {
 			return name
 		}
 		return fmt.Sprintf("%s(%d)", name, c.Scale)
-	case "text", "uuid", "bytea", "json", "jsonb":
+	case "date", "text", "uuid", "bytea", "json", "jsonb":
 		return strings.ToUpper(c.Type)
 	}
 	return ""
@@ -74,7 +74,7 @@ func postgresBind(c catalog.Column, bind string) string {
 	switch c.Type {
 	case "bytea":
 		return "decode(" + bind + ",'hex')"
-	case "numeric", "time", "timestamp", "timestamptz", "uuid", "json", "jsonb":
+	case "date", "numeric", "time", "timestamp", "timestamptz", "uuid", "json", "jsonb":
 		return bind + "::" + strings.ToLower(pgDeclaration(c))
 	}
 	return bind
@@ -115,6 +115,9 @@ func (c Contract) postgresChanges(entries []Entry) bool {
 		if o.Kind != "table" || o.Decision == Excluded {
 			continue
 		}
+		if c.Rules == PostgresDM8Rules && !pgTableFeatures(*o, c.Rules) {
+			o.refuse("unsupported_table_feature")
+		}
 		o.Spool = (len(o.PrimaryKey) == 0 || c.Rules == KingbaseStructureRules && len(o.PrimaryKey) > 1) && c.Policy.NoStableKey == "table_spool"
 		if len(o.Hierarchy) > 0 || slices.Contains(o.Features, "partition_root") {
 			for _, edge := range o.Hierarchy {
@@ -130,7 +133,7 @@ func (c Contract) postgresChanges(entries []Entry) bool {
 			}
 		}
 	}
-	if c.Rules == KingbaseStructureRules {
+	if c.postgresStructure() {
 		p.tables = map[[2]string]*Entry{}
 		p.layouts(entries)
 	}

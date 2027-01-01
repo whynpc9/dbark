@@ -44,7 +44,7 @@ func evidenceAt(path string, p plan.Plan, at time.Time) (Freeze, string, error) 
 }
 
 func checkEvidence(f Freeze, p plan.Plan, now time.Time) (string, error) {
-	if plan.IsKingbase(p.Rules) && f.FormatVersion != 1 || !SupportedEvidence(f.Level) || p.Policy.Consistency != f.Level ||
+	if p.PostgresSource() && f.FormatVersion != 1 || !SupportedEvidence(f.Level) || p.Policy.Consistency != f.Level ||
 		(f.FormatVersion != 1 && f.FormatVersion != 2) ||
 		f.FormatVersion == 1 && (f.Level != "frozen_writes" || f.AuditID != "") ||
 		f.FormatVersion == 2 && (strings.TrimSpace(f.AuditID) == "" || f.ValidUntil == nil) ||
@@ -257,7 +257,7 @@ func matchLiveInventory(p plan.Plan, live catalog.Inventory) (catalog.Inventory,
 	if live.InventoryHash == p.InventoryHash {
 		return live, nil
 	}
-	if plan.IsKingbase(p.Rules) || p.FormatVersion != plan.ViewVersion || live.FormatVersion != catalog.ViewVersion || !live.Complete {
+	if p.PostgresSource() || p.FormatVersion != plan.ViewVersion || live.FormatVersion != catalog.ViewVersion || !live.Complete {
 		return catalog.Inventory{}, artifact.ErrInvalid
 	}
 	legacy := make(map[string]bool)

@@ -1,0 +1,521 @@
+{
+  "route": "sqlserver-kingbasees",
+  "scope": "restricted_pilot",
+  "started_at": "2027-01-01T11:52:58.363575272Z",
+  "finished_at": "2027-01-01T11:58:08.877166533Z",
+  "pilot": {
+    "source": {
+      "adapter": "sqlserver",
+      "product_version": "16.0.4295.3",
+      "mode": "compatibility_level=160",
+      "driver": {
+        "module": "github.com/microsoft/go-mssqldb",
+        "version": "v1.12.0",
+        "zip_sha256": "26985297e82b779034c333c55fd76deb4a80addc9d3432f9cfc32bc166536468",
+        "go_sum": "h1:Jwg/8jz2MKlFOYf4Oj7wMOQuTpCLrP4PIx0aINasMfw="
+      },
+      "profile_id": "67bdd1100e6cee428d3bd7b4712051fd1e44bfc6b1499ec96c70b7fb164b3254"
+    },
+    "target": {
+      "adapter": "kingbasees",
+      "product_version": "KingbaseES V009R002C012",
+      "mode": "pg",
+      "driver": {
+        "module": "kingbase.com/gokb",
+        "version": "v0.0.0-kes.9.4.19.4",
+        "zip_sha256": "4dc11d4a114737e83554acb8efba3cf71067d93aab0cd601693cb77e1a06eee6",
+        "go_sum": "h1:dnk5Blc98QxHRBz47PRbqeSTRnWja67Mk3Jddw/IJOg="
+      },
+      "profile_id": "378e1c3dc75b57560066898ae40d25cc160b578d1192f0300cd62aaf0d999aa4"
+    },
+    "client": {
+      "go_version": "go1.27.4",
+      "os": "linux",
+      "arch": "amd64",
+      "cgo_enabled": "0",
+      "executable_sha256": "a7e20b517ee288e5f38d5819de891acbe5ee6e274fb9ea8b48a55f6a944f069d",
+      "fault_injection_executable_sha256": "06fe4d4bba1d9793eb9f5597e32b6f4a845d7eafb1b4bc3c27c495f380fc3c00"
+    },
+    "protocols": {
+      "canonical": 2,
+      "capture": 6,
+      "cli": 1,
+      "config": 1,
+      "inventory": 5,
+      "package": 1,
+      "plan": 13,
+      "recovery": 3,
+      "run": 1,
+      "verify": 8
+    },
+    "encoding": "dbark-canonical-v2",
+    "mapping": "sqlserver_kingbasees_v1",
+    "seed": 29,
+    "fixture_sha256": {
+      "sqlserver-kingbasees-objects.json": "a06945428c1dbec882d2379d39bea6c321b4f788734bab1c20982f6f2550aa0b",
+      "sqlserver-kingbasees-source.sql": "e097db92240e2470bf71e860f57c6f765f9f0c4f62f5e78bd3e5bac766328069",
+      "sqlserver-kingbasees-target.sql": "bee3a49000c31d1a5a9df806ff4693e46979a8da197acdb42aa2449c8a7d7941",
+      "sqlserver-kingbasees.sql": "785268527c102b28dfeff21e2dacaae4698d770adf8a6ea4165a2b7741305a32"
+    },
+    "inventory_hash": "290848662f265610221159079c2917821ee71bc6a0fc53364e00b163aacf6661",
+    "plan_hash": "814161f9d6050bddf2c1c779cc50a84ecdd92063c28d223054c72acf82774833",
+    "capture_hash": "1465ea604efbc003ace5eaa4c756148179fb0fd6d9eb4fed66b1fffb1b0b38ce",
+    "verification_report_sha256": "339cb46a01f85507604f46012db8a6bc7d0be7f1afc956e36c7d9f40f1cf2687",
+    "source_evidence": "frozen_writes",
+    "source_proof": "independent_scan",
+    "content_mode": "sorted_row_digest_multiset",
+    "checklist_matched": 13,
+    "approved_objects": 13,
+    "outside_selected_schemas": 0,
+    "matched_table_rows": {
+      "account29": 2,
+      "bill29": 3,
+      "empty29": 0,
+      "heap29": 5
+    },
+    "result_validated_view_rows": {
+      "echo29": 5,
+      "lines29": 3,
+      "totals29": 2
+    },
+    "constraints": "validated",
+    "identity": "not_applicable",
+    "sequence": "validated",
+    "approved_changes": [
+      "accept_nulls",
+      "binary_width_to_bytea",
+      "microsecond_precision",
+      "no_embedded_nul",
+      "utf16_units_to_characters"
+    ],
+    "unknown_chunks": 0,
+    "full_verification": "passed_with_approved_changes",
+    "ready_for_cutover": true,
+    "post_handoff_status": "WRITES_OPEN",
+    "environment_unverified": [
+      "control_table_permission",
+      "dedicated_namespace_permission",
+      "freeze_owner",
+      "freeze_window",
+      "largest_row_bytes",
+      "largest_table_bytes",
+      "largest_value_bytes",
+      "network_baseline",
+      "source_tls_details",
+      "staging_table_permission",
+      "target_collation",
+      "target_driver_redistribution",
+      "target_free_disk",
+      "target_log_capacity",
+      "temporary_free_disk"
+    ],
+    "application_cutover_pending": [
+      "permissions",
+      "functions_and_triggers",
+      "application_sql_and_transactions",
+      "manual_cutover_decision",
+      "source_unchanged_not_guaranteed_without_independent_audit"
+    ]
+  },
+  "cases": [
+    {
+      "id": "F01",
+      "exercise": "exact numeric extrema, precision guards and declared scale",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseBasic",
+        "cmd/dbark.TestSQLServerKingbaseGates/objects",
+        "internal/plan.TestCrossRouteApprovals"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F02",
+      "exercise": "temporal range and precision, UUID and source-specific history or offset semantics",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseBasic",
+        "cmd/dbark.TestSQLServerKingbaseGates/values",
+        "cmd/dbark.TestSQLServerKingbaseGates/objects"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F03",
+      "exercise": "NULL, empty values, padding, Unicode and binary",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseBasic",
+        "cmd/dbark.TestPilotSQLServerKingbase"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F04",
+      "exercise": "nullable unique key with an explicit behavior decision",
+      "tests": [
+        "cmd/dbark.TestPilotSQLServerKingbase"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F05",
+      "exercise": "filtered composite unique key and collation gates",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseGates/objects"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F06",
+      "exercise": "permissions and an independent expected object checklist",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseGates/gaps",
+        "cmd/dbark.TestPilotSQLServerKingbase"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F07",
+      "exercise": "PostgreSQL partitions and multiple inheritance scanned once per physical relation",
+      "outcome": "not_applicable"
+    },
+    {
+      "id": "F08",
+      "exercise": "name collisions across schemas and target identifier rules",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseGates/objects",
+        "internal/plan.TestNameRulesAndCollisionBoundaries"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F09",
+      "exercise": "out-of-scope function dependencies in a default, check and view",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseGates/objects"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F10",
+      "exercise": "generated values and untrusted constraint validation",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseGates/objects",
+        "cmd/dbark.TestPilotSQLServerKingbase"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F11",
+      "exercise": "empty tables, shared, descending, non-unit and cyclic sequences, next application values",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseBasic",
+        "cmd/dbark.TestSQLServerKingbaseGates/objects",
+        "cmd/dbark.TestPilotSQLServerKingbase"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F12",
+      "exercise": "overrides, grammar, namespace, rule set, plan and DDL edits",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseGates/contracts",
+        "internal/plan.TestCrossRouteApprovals"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T01",
+      "exercise": "kill before_claim",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseRecovery/R-T01"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T02",
+      "exercise": "kill after_claim",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseRecovery/R-T02"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T03",
+      "exercise": "cancel first_row",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseRecovery/R-T03"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T04",
+      "exercise": "disconnect before_receipt",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseRecovery/R-T04"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T05",
+      "exercise": "disconnect before_commit",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseRecovery/R-T05"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T06",
+      "exercise": "forward COMMIT and discard the reply",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseRecovery/R-T06"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T07",
+      "exercise": "hold COMMIT, observe competing claim and lose reply",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseRecovery/R-T07"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T08",
+      "exercise": "refuse a lagging physical standby",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseRecovery/R-T08"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T09",
+      "exercise": "competing controllers for one run",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseRecovery/R-T09"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T10",
+      "exercise": "second run in an owned namespace",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseRecovery/R-T10"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T11",
+      "exercise": "lost control session with work in flight",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseRecovery/R-T11",
+        "cmd/dbark.TestSQLServerKingbaseSpool/R-T15"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T12",
+      "exercise": "missing, corrupt and forged checkpoints",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseRecovery/R-T12/missing",
+        "cmd/dbark.TestSQLServerKingbaseRecovery/R-T12/corrupt",
+        "cmd/dbark.TestSQLServerKingbaseRecovery/R-T12/ahead"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T13",
+      "exercise": "reconcile interrupted DDL",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseRecovery/after_ddl_commit"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T14",
+      "exercise": "same-shape replacement and altered receipts",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseBasic/R-T14",
+        "cmd/dbark.TestSQLServerKingbaseRecovery/receipt_drift"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T15",
+      "exercise": "interrupt the unsealed table spool and restart",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseSpool/R-T15"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T16",
+      "exercise": "kill before the whole-table receipt",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseSpool/R-T16"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T17",
+      "exercise": "lose the table receipt commit reply and reconcile",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseSpool/R-T17"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T18",
+      "exercise": "revoke frozen-writes evidence",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseRecovery/R-T18"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T19",
+      "exercise": "change content while preserving count and maximum key",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseRecovery/R-T19"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V01",
+      "exercise": "short capture, omitted tail, abnormal EOF and independent scan",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseVerification/short_capture",
+        "cmd/dbark.TestSQLServerKingbaseVerification/transfer_omit_tail",
+        "cmd/dbark.TestSQLServerKingbaseVerification/transfer_abnormal_eof",
+        "cmd/dbark.TestSQLServerKingbaseVerification/independent_scan"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V02",
+      "exercise": "opposite native sort orders",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseVerification/opposite_order"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V03",
+      "exercise": "extra row outside the source range",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseVerification/extra_row"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V04",
+      "exercise": "heap multiplicity drift",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseSpool/R-T17/multiplicity"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V05",
+      "exercise": "same count with changed text",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseVerification/same_count"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V06",
+      "exercise": "canonical golden vectors and independent native queries",
+      "tests": [
+        "internal/value.TestCoreGolden",
+        "cmd/dbark.TestSQLServerKingbaseBasic",
+        "cmd/dbark.TestPilotSQLServerKingbase"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V07",
+      "exercise": "queued values survive driver buffer reuse",
+      "tests": [
+        "internal/source.TestQueuedRowsOwnReusedBytes",
+        "cmd/dbark.TestSQLServerKingbaseBasic"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V08",
+      "exercise": "batch and process budgets with a blocked writer",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseBackpressure",
+        "cmd/dbark.TestSQLServerKingbaseGates/values"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V09",
+      "exercise": "short writes, disk quota and interrupted publication",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbasePackage",
+        "cmd/dbark.TestSQLServerKingbaseSpool/R-T15",
+        "internal/spool.TestPublicationFailureLeavesNoSealedManifest"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V10",
+      "exercise": "missing, swapped, corrupt and duplicate blocks",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbasePackage/authentication",
+        "internal/spool.TestCompleteInventoryAndNonceDomain"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V11",
+      "exercise": "paths, links, lengths and decompression bounds",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbasePackage/authentication",
+        "internal/spool.TestPublicationFailureLeavesNoSealedManifest",
+        "internal/spool.TestCompleteInventoryAndNonceDomain",
+        "internal/spool.TestBlockTypedRoundTrip"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V12",
+      "exercise": "redaction in public artifacts and fault hook isolation",
+      "tests": [
+        "cmd/dbark.TestKingbaseReleaseExcludesFaults",
+        "cmd/dbark.TestSQLServerKingbasePackage",
+        "cmd/dbark.TestSQLServerKingbaseSpool/R-T17",
+        "cmd/dbark.TestPilotSQLServerKingbase"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V13",
+      "exercise": "wrong key, substitution and authenticated nonce reuse",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbasePackage/authentication",
+        "internal/spool.TestSealRejectsRepeatedAuthenticatedNonces",
+        "internal/spool.TestSealAuditsPendingManifestInLaterWindow"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V14",
+      "exercise": "sampled verification refused at both gates",
+      "tests": [
+        "cmd/dbark.TestSQLServerKingbaseGates/contracts",
+        "cmd/dbark.TestPilotSQLServerKingbase"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V15",
+      "exercise": "WRITES_OPEN refuses migration operations between application inserts",
+      "tests": [
+        "cmd/dbark.TestPilotSQLServerKingbase"
+      ],
+      "outcome": "passed"
+    }
+  ]
+}

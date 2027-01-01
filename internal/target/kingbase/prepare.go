@@ -27,7 +27,7 @@ func one(result sql.Result, err error) error {
 }
 
 func (m *migration) accepts(id load.Identity) bool {
-	return id.DestinationID == m.ID() && (id.Rules == plan.KingbaseRules || m.typed && id.Rules == plan.KingbaseTypesRules || m.structured && id.Rules == plan.KingbaseStructureRules) && id.ProfileID == m.profileID && id.Strategy == "prepared_row"
+	return id.DestinationID == m.ID() && (id.Rules == plan.KingbaseRules || m.typed && id.Rules == plan.KingbaseTypesRules || m.structured && plan.KingbaseStructure(id.Rules)) && id.ProfileID == m.profileID && id.Strategy == "prepared_row"
 }
 
 func (m *migration) job(ctx context.Context, q reader, id load.Identity, hash string, s schema) (string, error) {
@@ -42,11 +42,11 @@ func (m *migration) job(ctx context.Context, q reader, id load.Identity, hash st
 	var count int
 	var digest string
 	final := "''"
-	if id.Rules == plan.KingbaseStructureRules {
+	if plan.KingbaseStructure(id.Rules) {
 		final = "final_hash"
 	}
 	err = q.QueryRowContext(ctx, "SELECT run_id,identity_hash,catalog_hash,job_state,count(*) OVER (),"+final+" FROM "+m.table(jobs)).Scan(&run, &owner, &catalog, &status, &count, &digest)
-	if err != nil || run != id.RunID || owner != want || catalog != hash || count != 1 || id.Rules == plan.KingbaseStructureRules && !s.validFinal(status, digest) {
+	if err != nil || run != id.RunID || owner != want || catalog != hash || count != 1 || plan.KingbaseStructure(id.Rules) && !s.validFinal(status, digest) {
 		return "", errors.Join(artifact.ErrInvalid, err)
 	}
 	return status, nil
@@ -106,7 +106,7 @@ func (m *migration) Prepare(ctx context.Context, _ string, id load.Identity, p p
 				return nil, "", err
 			}
 		}
-		if p.Rules == plan.KingbaseStructureRules {
+		if plan.KingbaseStructure(p.Rules) {
 			if err := m.createMembers(ctx, tx, p, false, freeze); err != nil {
 				return nil, "", err
 			}
@@ -148,7 +148,7 @@ func (m *migration) recordDDL(ctx context.Context, tx *sql.Tx, id load.Identity,
 		return err
 	}
 	extra := ""
-	if id.Rules == plan.KingbaseStructureRules {
+	if plan.KingbaseStructure(id.Rules) {
 		extra = ",''"
 	}
 	if err := one(tx.ExecContext(ctx, "INSERT INTO "+m.table(jobs)+" VALUES ($1,$2,$3,'PREPARING'"+extra+")", id.RunID, owner, hash)); err != nil {
@@ -252,7 +252,7 @@ func (m *migration) bound(ctx context.Context, q reader, b load.Binding, p plan.
 	if err != nil {
 		return nil, "", err
 	}
-	if b.Rules == plan.KingbaseStructureRules && status == "LOADING" {
+	if plan.KingbaseStructure(b.Rules) && status == "LOADING" {
 		for i, o := range p.Generators() {
 			pos := s[o.PhysicalName()].Position
 			if i >= len(sealed.Generators) || pos == nil || pos.Called || pos.Last != o.Counter.Start && pos.Last != sealed.Generators[i].Next {
@@ -260,7 +260,7 @@ func (m *migration) bound(ctx context.Context, q reader, b load.Binding, p plan.
 			}
 		}
 	}
-	if b.Rules == plan.KingbaseStructureRules && status != "PREPARING" && status != "LOADING" && !s.finalized(p, sealed) {
+	if plan.KingbaseStructure(b.Rules) && status != "PREPARING" && status != "LOADING" && !s.finalized(p, sealed) {
 		return nil, "", artifact.ErrInvalid
 	}
 	if err := m.checkDDL(ctx, q, b.RunID, sealed, s, defs, b.Tables); err != nil {

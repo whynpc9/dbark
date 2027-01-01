@@ -103,7 +103,7 @@ func (r Record) Validate(source, target string) error {
 		}
 	}
 	identity := "validated"
-	if source == "postgresql" && target == "kingbasees" {
+	if source == "postgresql" || target == "kingbasees" {
 		// SERIAL and explicit nextval defaults use the sequence proof.
 		// No identity column is included in this route's pilot.
 		identity = "not_applicable"

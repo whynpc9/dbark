@@ -126,17 +126,7 @@ func TestPilotPostgresKingbase(t *testing.T) {
 
 func (m migration) kbHandoff(t *testing.T, d testkit.SQLTarget, r verify.Report) string {
 	t.Helper()
-	b, err := load.ReadBinding(m.file("run"))
-	if err != nil || b.IdentityHash != r.IdentityHash || b.RunID != r.RunID || b.PlanHash != r.PlanHash || b.CaptureHash != r.CaptureHash {
-		t.Fatal("handoff binding mismatch")
-	}
-	got := kbSQL(t, d, fmt.Sprintf(`UPDATE dbark_probe."MIGRATION_JOBS" SET job_state='WRITES_OPEN'
- WHERE job_state='READY_FOR_CUTOVER' AND run_id='%s' AND identity_hash='%s' AND catalog_hash='%s'
- RETURNING job_state;`, b.RunID, b.IdentityHash, b.ControlHash))
-	s := m.status(t)
-	if got != "WRITES_OPEN" || s.Status != got || s.RunID != r.RunID {
-		t.Fatal("unconfirmed handoff")
-	}
+	state := m.openKBWrites(t, d, r)
 	// In a single session the sequence cache still has 716,719 and 722.
 	// The next independent application connection will reserve another range.
 	for i, want := range []string{"713|33", "725|33"} {
@@ -153,6 +143,22 @@ func (m migration) kbHandoff(t *testing.T, d testkit.SQLTarget, r verify.Report)
 	if kbSQL(t, d, `SELECT count(*) FROM dbark_probe.bill28;
 SELECT job_state FROM dbark_probe."MIGRATION_JOBS";`) != "5\nWRITES_OPEN" {
 		t.Fatal("old run changed application data or ownership")
+	}
+	return state
+}
+
+func (m migration) openKBWrites(t *testing.T, d testkit.SQLTarget, r verify.Report) string {
+	t.Helper()
+	b, err := load.ReadBinding(m.file("run"))
+	if err != nil || b.IdentityHash != r.IdentityHash || b.RunID != r.RunID || b.PlanHash != r.PlanHash || b.CaptureHash != r.CaptureHash {
+		t.Fatal("handoff binding mismatch")
+	}
+	got := kbSQL(t, d, fmt.Sprintf(`UPDATE dbark_probe."MIGRATION_JOBS" SET job_state='WRITES_OPEN'
+ WHERE job_state='READY_FOR_CUTOVER' AND run_id='%s' AND identity_hash='%s' AND catalog_hash='%s'
+ RETURNING job_state;`, b.RunID, b.IdentityHash, b.ControlHash))
+	s := m.status(t)
+	if got != "WRITES_OPEN" || s.Status != got || s.RunID != r.RunID {
+		t.Fatal("unconfirmed handoff")
 	}
 	return s.Status
 }

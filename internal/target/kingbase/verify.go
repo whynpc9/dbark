@@ -186,6 +186,9 @@ func (m *migration) scan(ctx context.Context, o plan.Entry, ordered bool, visit 
 				}
 				if c.Postgres != nil {
 					v, err := value.PostgresWire(c, row[i])
+					if o.Columns[i].Postgres == nil && (c.Type == "date" || c.Type == "timestamp" || c.Type == "time") {
+						v, err = value.ParseCivil(c.Type, v)
+					}
 					if err != nil {
 						return err
 					}

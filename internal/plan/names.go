@@ -115,7 +115,7 @@ func (o *Entry) planNames(namespace, prefix string) {
 	}
 }
 
-// Physical returns the target names only for target-side rendering and
+// Physical returns the target names and declarations for target-side rendering and
 // metadata checks. Source scans and canonical schemas retain catalog names.
 func (o Entry) Physical() catalog.Object {
 	dst := o.Object
@@ -133,7 +133,7 @@ func (o Entry) Physical() catalog.Object {
 		}
 		dst.Columns[i].Name = o.Names.Columns[i].Name
 	}
-	return dst
+	return o.targetDeclarations(dst)
 }
 
 func (o Entry) PhysicalName() string {

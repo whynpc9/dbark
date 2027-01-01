@@ -23,6 +23,7 @@ func (m *migration) CompleteTable(ctx context.Context, g load.Generation, t capt
 	if err := m.checkChunks(ctx, g, t); err != nil {
 		return err
 	}
+	generationCheckpoint("dm_before_table_receipt")
 	return m.publishTable(ctx, g, t)
 }
 
@@ -126,6 +127,7 @@ func (m *migration) sealTable(ctx context.Context, g load.Generation, t capture.
 		state, id.RunID, t.ID, g.Number, g.PhysicalID, g.PhysicalID)); err != nil {
 		return err
 	}
+	generationCheckpoint("dm_before_table_commit")
 	if err := tx.Commit(); err != nil {
 		return errors.Join(load.ErrUnknown, err)
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/target"
+	"github.com/whynpc9/dbark/internal/value"
 )
 
 type chunkStore struct {
@@ -151,6 +152,7 @@ func (t *chunkTx) Append(ctx context.Context, rows []capture.Row) (target.WriteS
 		}
 	}
 	args := make([]any, len(t.writable))
+	columns := t.work.Entry.Physical().Columns
 	for _, row := range rows {
 		if t.projection != nil {
 			if err := t.projection.add(row); err != nil {
@@ -158,7 +160,15 @@ func (t *chunkTx) Append(ctx context.Context, rows []capture.Row) (target.WriteS
 			}
 		}
 		for j, i := range t.writable {
-			args[j] = bindValue(t.work.Entry.Columns[i].Type, row[i])
+			c, v := t.work.Entry.Columns[i], row[i]
+			if v != nil && c.Postgres != nil && (c.Type == "time" || c.Type == "timestamp" || c.Type == "timestamptz") {
+				civil, err := value.ParseCivil(c.Type, v)
+				if err != nil {
+					return stats, err
+				}
+				v = civil
+			}
+			args[j] = bindValue(columns[i].Type, v)
 		}
 		if err := exactlyOne(t.stmt.ExecContext(ctx, args...)); err != nil {
 			return stats, err

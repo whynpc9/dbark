@@ -81,3 +81,10 @@ func (m *migration) verifyMissingRange(t *testing.T) {
 		t.Fatal("transfer ranges limited independent verification", err)
 	}
 }
+
+func (m migration) planForResume(t *testing.T) {
+	t.Helper()
+	if err := os.Rename(m.file("approved"), m.file("plan")); err != nil {
+		t.Fatal(err)
+	}
+}

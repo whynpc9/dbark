@@ -4,8 +4,8 @@
 
 | 源端 | DM8 原生模式 | KingbaseES pg 模式 | OceanBase MySQL 租户 |
 | --- | --- | --- | --- |
-| SQL Server | [受限试点](pilot/sqlserver-dm8/README.md) | 未验收 | 未验收 |
-| PostgreSQL | 未验收 | [受限试点](pilot/postgresql-kingbasees/README.md) | 未验收 |
+| SQL Server | [受限试点](pilot/sqlserver-dm8/README.md) | [受限试点](pilot/sqlserver-kingbasees/README.md) | 未验收 |
+| PostgreSQL | [受限试点](pilot/postgresql-dm8/README.md) | [受限试点](pilot/postgresql-kingbasees/README.md) | 未验收 |
 
 ## SQL Server → DM8
 
@@ -20,6 +20,14 @@
 - [独立验收与黄金值](pilot/postgresql-kingbasees/README.md)记录 PostgreSQL 17.6 → KingbaseES V009R002C012 pg 模式的 46 项实测，覆盖 PRD 第 14 章的规划、恢复、验证与安全检查。平台限 Linux amd64 隔离环境。
 - [表、结构与视图实测](postgresql-kingbasees/README.md)说明类型、分区和继承展平、整数主外键、约束、正步长序列和普通视图的支持边界。无键表和复合主键使用加密暂存。PG 行帧限 1 MiB。
 - 只接受 v1 停写声明和全量校验。缺少独立审计时无法保证源端始终未改动。上线前按[操作手册](../docs/postgresql-kingbasees-pilot.md)完成容量、业务语义和人工交接复核。
+
+## 两条交叉线路
+
+两条线路分别执行[验收矩阵](../internal/cmd/acceptance/cross.go)，每项都指向本次运行的测试。范围限 Linux amd64、Go 1.27.4、CGO 关闭，使用 `frozen_writes` 和全量校验。详见[操作步骤与审批条件](../docs/cross-routes.md)。
+
+- [SQL Server 2022 CU27 → KingbaseES V009R002C012 pg 模式](pilot/sqlserver-kingbasees/README.md)验证 45 项。F07 为 PostgreSQL 分区和继承，标为不适用。仅接受可精确表示的时间，保留 rowversion 历史字节。拒绝 datetimeoffset、identity 及无界大值。
+- [PostgreSQL 17.6 → DM8 244896 单机 NORMAL 网关](pilot/postgresql-dm8/README.md)验证 46 项，包括按物理关系读取分区和多重继承表。展平、可空唯一规则变化、无界文本和二进制收窄等须审批。超出实测范围的值会阻断。
+- 两条线路均验证加密整表暂存、离线包、提交响应丢失、目录替换与交接保护。回执提交前后按各自目标的物理身份和事务账本协调。未开放无键表直传。现场容量、独立停写审计、应用回归、授权和高可用拓扑仍需单独核实。
 
 ## 端点证据
 
