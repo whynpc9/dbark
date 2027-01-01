@@ -339,6 +339,13 @@ func openArchive(ctx context.Context, c config.Config, path, mode, approved stri
 	if !SeparatePaths(path, c.Security.SpoolDir) {
 		return nil, Manifest{}, artifact.ErrInvalid
 	}
+	// A live table spool can be invalidated even after sealing. Report
+	// that break before the strict file inventory rejects its marker.
+	if mode == tablesOnly {
+		if err := checkContinuity(path); err != nil {
+			return nil, Manifest{}, err
+		}
+	}
 	s, err := spool.Open(path, c.Security.EncryptionKeyEnv, false, c.Limits)
 	if err != nil {
 		return nil, Manifest{}, err

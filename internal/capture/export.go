@@ -75,24 +75,34 @@ func Export(ctx context.Context, c config.Config, p plan.Plan, proof, dir, out s
 	if dir != "" && (p.FormatVersion != plan.FormatVersion || !SeparatePaths(dir, c.Security.SpoolDir, out)) {
 		return Manifest{}, artifact.ErrInvalid
 	}
-	if dir == "" || mode == tablesOnly && HasSeal(dir) {
+	if dir == "" {
 		r, err := Open(ctx, c, p, proof)
 		if err != nil {
 			return Manifest{}, err
 		}
 		defer r.Close()
-		if dir == "" {
-			return r.Capture(ctx)
-		}
-		// The external capture may have failed after sealing the heaps.
-		// Keyed tables still require the original live epoch.
-		src, m, err := openArchive(ctx, c, dir, mode, r.Plan.PlanHash, nil)
+		return r.Capture(ctx)
+	}
+	if mode == tablesOnly && HasSeal(dir) {
+		// A sealed heap still depends on the live epoch for keyed tables
+		// and verification. Authenticate the spool and its output binding
+		// before any live check can record an interruption against it.
+		src, m, err := openArchive(ctx, c, dir, mode, p.PlanHash, nil)
 		if err != nil {
 			return Manifest{}, err
 		}
 		defer src.Close()
-		if m.Archive.Folder != folder || r.CheckEpoch(m.Epoch) != nil {
+		if m.Archive.Folder != folder {
 			return Manifest{}, artifact.ErrInvalid
+		}
+		live, err := openLive(ctx, c, p, proof, dir, &m.Epoch)
+		if err != nil {
+			return Manifest{}, err
+		}
+		defer live.Close()
+		// Another recovery may have observed a break during live discovery.
+		if err := checkContinuity(dir); err != nil {
+			return Manifest{}, err
 		}
 		return m, nil
 	}

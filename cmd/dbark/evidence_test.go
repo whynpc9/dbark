@@ -99,6 +99,12 @@ func TestCaptureSQLServerEvidence(t *testing.T) {
 
 func prepareEvidenceExport(t *testing.T) (*migration, string) {
 	t.Helper()
+	m := prepareSpoolExport(t)
+	return m, m.attest(t, "frozen_writes")
+}
+
+func prepareSpoolExport(t *testing.T) *migration {
+	t.Helper()
 	if os.Getenv("DBARK_INTEGRATION") != "1" {
 		t.Skip("requires SQL Server")
 	}
@@ -111,18 +117,132 @@ INSERT dbo.heap19(n) VALUES(1),(1),(2),(2),(3)`)
 	m.dir = t.TempDir()
 	m.yaml = strings.Replace(m.yaml, "security: {", "security: {spool_dir: scratch, ", 1)
 	m.approve(t)
-	return m, m.attest(t, "frozen_writes")
+	return m
 }
 
 func (m migration) interruptExport(t *testing.T, dir, point string, args ...string) map[string]string {
 	t.Helper()
 	m.env = append(slices.Clone(m.env), "DBARK_TEST_POINT="+point)
-	m.cli(t, 99, args...)
+	if m.cli(t, 99, args...) != "" {
+		t.Fatal("interrupted export returned an approval")
+	}
 	before := exportFiles(t, dir)
-	if before["start.dbk"] == "" || before["manifest.dbk"] != "" || len(before) < 2 {
-		t.Fatal("expected an interrupted export with a durable block")
+	sealed := before["manifest.dbk"] != ""
+	if before["start.dbk"] == "" || sealed != (point == "after_package_seal") || len(before) < 2 {
+		t.Fatal("unexpected export contents at", point)
 	}
 	return before
+}
+
+func TestCaptureSQLServerEvidenceSealedSpool(t *testing.T) {
+	base := prepareSpoolExport(t)
+	for _, tc := range []struct {
+		name                 string
+		audited, recoverable bool
+	}{
+		{name: "disconnect"},
+		{name: "schema"},
+		{name: "source_database"},
+		{name: "withdrawn_freeze"},
+		{name: "audit", audited: true},
+		{name: "concurrent", audited: true},
+		{name: "audited_disconnect", audited: true, recoverable: true},
+		{name: "authentication", audited: true, recoverable: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := *base
+			var audit string
+			if tc.audited {
+				audit = m.attest(t, "frozen_writes")
+				t.Cleanup(func() {
+					writeFile(t, base.file("migration.yaml"), []byte(base.yaml))
+					writeFile(t, base.file("freeze.json"), []byte(base.proof))
+				})
+			}
+			out := "sealed-" + tc.name + ".json"
+			args, dir := m.tableSpoolArgs(out)
+			before := m.interruptExport(t, dir, "after_package_seal", args...)
+			restore := func() {
+				writeFile(t, m.file("freeze.json"), []byte(m.proof))
+				if audit != "" {
+					writeFile(t, m.file("audit.json"), []byte(audit))
+				}
+			}
+			t.Cleanup(restore)
+			revoke := func() {
+				writeFile(t, m.file("audit.json"), []byte(strings.Replace(audit, "unchanged", "revoked", 1)))
+			}
+			switch tc.name {
+			case "disconnect", "audited_disconnect":
+				m.dropStartupResponse(t, "connect", tc.audited, args...)
+			case "schema":
+				m.rejectSchemaDrift(t, args...)
+			case "source_database":
+				bad := m
+				bad.env = []string{strings.Replace(m.env[0], "database=dbark8", "database=master", 1), m.env[1]}
+				bad.cli(t, 7, args...)
+			case "withdrawn_freeze":
+				writeFile(t, m.file("freeze.json"), []byte(strings.Replace(m.proof, `"writes_stopped":true`, `"writes_stopped":false`, 1)))
+				m.cli(t, 3, args...)
+			case "audit":
+				revoke()
+				m.cli(t, 3, args...)
+			case "concurrent":
+				// Only the second recovery sees the revoked file. Its marker
+				// must also stop the first recovery from publishing.
+				m.failAtSourceCheckpoint(t, "before_discovery", func() {
+					revoke()
+					m.cli(t, 3, args...)
+					restore()
+				}, args...)
+			case "authentication":
+				// Until the seal and output binding are authenticated, a bad
+				// audit cannot authorize a marker in this directory.
+				revoke()
+				bad := m
+				bad.env = append(slices.Clone(m.env), "KEY8="+base64.StdEncoding.EncodeToString(make([]byte, 32)))
+				bad.cli(t, 7, args...)
+				for name := range before {
+					if name == "manifest.dbk" || strings.HasSuffix(name, ".data") {
+						path := filepath.Join(dir, name)
+						original := readFile(t, path)
+						writeFile(t, path, []byte("truncated"))
+						m.cli(t, 7, args...)
+						writeFile(t, path, []byte(original))
+					}
+				}
+				other, moved := m.tableSpoolArgs("different.json")
+				if err := os.Rename(dir, moved); err != nil {
+					t.Fatal(err)
+				}
+				m.cli(t, 7, other...)
+				if err := os.Rename(moved, dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			restore()
+			if tc.recoverable {
+				m.capture(t, out, 0)
+			} else {
+				if m.cli(t, 3, args...) != "" {
+					t.Fatal("issued approval after continuity loss")
+				}
+				if _, err := os.Lstat(m.file(out)); !os.IsNotExist(err) {
+					t.Fatal("published external capture after continuity loss")
+				}
+			}
+			after := exportFiles(t, dir)
+			if !tc.recoverable {
+				if after["source-interrupted"] == "" {
+					t.Fatal("missing durable interruption record")
+				}
+				delete(after, "source-interrupted")
+			}
+			if !maps.Equal(before, after) {
+				t.Fatal("recovery changed the sealed spool")
+			}
+		})
+	}
 }
 
 func (m migration) tableSpoolArgs(out string) ([]string, string) {

@@ -52,7 +52,7 @@ func checkContinuity(dir string) error {
 	return nil
 }
 
-// TrackSource binds an already checked private run or incomplete export.
+// TrackSource binds a checked run, incomplete export or live table spool.
 // Install before creating workers so all copies of Reader share the latch.
 func (r *Reader) TrackSource(dir string) error {
 	if r.offline() {
