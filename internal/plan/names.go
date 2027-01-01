@@ -163,7 +163,7 @@ func bindReferences(objects []Entry) {
 			b := Binding{Dependency: dep, Status: "mapped"}
 			dst := byID[dep.ObjectID]
 			switch {
-			case dep.ObjectID == "":
+			case dep.ObjectID == "" || dep.Kind == catalog.AmbiguousFunction:
 				b.Status = "unresolved"
 			case dst == nil:
 				b.Status = "outside_scope"

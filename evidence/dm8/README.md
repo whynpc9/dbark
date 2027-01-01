@@ -66,7 +66,7 @@ GRANT SELECT ON V$TRX TO DBARK_PROBE;
 - 本轮使用[达梦镜像归档](https://download.dameng.com/eco/dm8/dm8_20241022_x86_rh6_64_single.tar)，SHA256 为 `97cc976b618e0eb75a20c831fb4e258c74ccc574ffa3e59b187c0c9bb90f019c`。镜像为 `dm8_single:dm8_20241022_rev244896_x86_rh6_64`，镜像 ID 为 `sha256:f745b299b7623ece3a82fcb072b259d8dad4c131ee4cda4c316a2da91dea79a7`。运行前检查测试授权和有效期。可用 `DBARK_TEST_DM8_IMAGE` 指定具备同等运行参数和 disql 路径的本地镜像，换版本后需重测。
 - 2026-12-31 查阅[达梦 Go 编程指南](https://eco.dameng.com/document/dm/zh-cn/pm/go-rogramming-guide.html)、[DBMS_LOCK 包](https://eco.dameng.com/document/dm/zh-cn/pm/dbms_lock-package.html)和[锁等待分析资料](https://eco.dameng.com/document/dm/zh-cn/ops/troubleshooting-sql.html)。驱动原生证书校验限制见[锁定版本的 TLS 实现](https://gitee.com/chunanyong/dm/blob/v1.8.23/security/zzi.go)。文档用于选择测试条件，能力结论来自以上实测。
 
-在拥有本地 Docker 镜像的 Linux amd64 测试机上，从包含 #23 的源码版本导出不带 Git 元数据的快照。两个目录下的 `executable_sha256` 均应与构建记录中的 Linux amd64 项一致。实测时间、峰值内存和档案摘要会随运行变化。
+在拥有本地 Docker 镜像的 Linux amd64 测试机上，从包含 #71 修复的源码版本导出不带 Git 元数据的快照。两个目录下的 `executable_sha256` 均应与构建记录中的 Linux amd64 项一致。实测时间、峰值内存和档案摘要会随运行变化。
 
 ```sh
 out=$(mktemp -d)

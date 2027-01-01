@@ -230,8 +230,9 @@ func (r *Reader) initialize(ctx context.Context, c config.Config) error {
 	// With the approved discovery inputs, the live inventory is evidence
 	// about the source. Rebuilding also checks local policy and settings,
 	// whose rejection alone must not invalidate an interrupted export or run.
-	if inv.InventoryHash != r.Plan.InventoryHash {
-		return r.invalidate(artifact.ErrInvalid)
+	inv, err = matchLiveInventory(r.Plan, inv)
+	if err != nil {
+		return r.invalidate(err)
 	}
 	rebuilt, err := r.Plan.Rebuild(inv, c, r.Profile)
 	if err != nil || !rebuilt.Executable || rebuilt.PlanHash != r.Plan.PlanHash {
@@ -242,6 +243,53 @@ func (r *Reader) initialize(ctx context.Context, c config.Config) error {
 		return err
 	}
 	return r.CheckFreeze()
+}
+
+// matchLiveInventory consumes a fresh inspection. Early v10 plans recorded
+// ambiguous calls as anonymous expression edges. Such plans could run only
+// with the affected views explicitly excluded. Reproduce that representation
+// for those views and require the full original hash before rebuilding.
+func matchLiveInventory(p plan.Plan, live catalog.Inventory) (catalog.Inventory, error) {
+	if live.InventoryHash == p.InventoryHash {
+		return live, nil
+	}
+	if p.FormatVersion != plan.ViewVersion || live.FormatVersion != catalog.ViewVersion || !live.Complete {
+		return catalog.Inventory{}, artifact.ErrInvalid
+	}
+	legacy := make(map[string]bool)
+	for _, o := range p.Objects {
+		if o.Kind != "view" {
+			continue
+		}
+		for _, d := range o.Dependencies {
+			if d.Kind == catalog.AmbiguousFunction {
+				return catalog.Inventory{}, artifact.ErrInvalid
+			}
+			if d.Kind == "expression" && d.ObjectID == "" && o.Decision == plan.Excluded && o.Exclusion != nil && o.Exclusion.Approved {
+				legacy[o.StableID] = true
+			}
+		}
+	}
+	changed := false
+	for _, o := range live.Objects {
+		if !legacy[o.StableID] {
+			continue
+		}
+		for i, d := range o.Dependencies {
+			if d.Kind == catalog.AmbiguousFunction {
+				d.Kind, d.ObjectID = "expression", ""
+				o.Dependencies[i] = d
+				changed = true
+			}
+		}
+	}
+	if changed {
+		// Seal also collapses duplicates from separate calls in the same view.
+		if inv, err := catalog.Seal(live.Snapshot); err == nil && inv.InventoryHash == p.InventoryHash {
+			return inv, nil
+		}
+	}
+	return catalog.Inventory{}, artifact.ErrInvalid
 }
 
 func (r *Reader) Close() error {

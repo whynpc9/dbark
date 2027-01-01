@@ -13,7 +13,8 @@ import (
 	"github.com/whynpc9/dbark/internal/structure"
 )
 
-const FormatVersion = 5
+const FormatVersion = ViewVersion
+const ViewVersion = 5
 const GeneratorVersion = 4
 const StructureVersion = 3
 const ScopeVersion = 2
@@ -203,7 +204,7 @@ func (i *Inventory) normalize(verify bool) error {
 	members := make(map[[2]string][]string)
 	for _, o := range i.Objects {
 		if i.FormatVersion < StructureVersion && o.HasStructure() || i.FormatVersion < GeneratorVersion && o.HasGenerator() ||
-			o.View != nil && (i.FormatVersion < FormatVersion || o.Kind != "view" || o.View.Grammar != sqlsyntax.Grammar || (o.View.Failure == nil) == (len(o.View.Tokens) == 0)) {
+			o.View != nil && (i.FormatVersion < ViewVersion || o.Kind != "view" || o.View.Grammar != sqlsyntax.Grammar || (o.View.Failure == nil) == (len(o.View.Tokens) == 0)) {
 			return artifact.ErrInvalid
 		}
 		if o.Rule != nil {

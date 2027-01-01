@@ -5,10 +5,13 @@ package main_test
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/testkit"
@@ -21,6 +24,77 @@ func TestViewsSQLServerDM8PriorRun(t *testing.T) {
 		t.Skip("set DBARK_V9_ROOT to a pre-view build")
 	}
 	checkPriorBinding(t, prev, 3)
+}
+
+// Use the actual pre-fix writer so neither the inventory nor the approval
+// needs to be patched to simulate an earlier v10 plan.
+func TestViewsSQLServerDM8PriorExclusions(t *testing.T) {
+	prev := os.Getenv("DBARK_EARLY_V10_ROOT")
+	if prev == "" || os.Getenv("DBARK_INTEGRATION") != "1" {
+		t.Skip("set DBARK_EARLY_V10_ROOT to a build from d467ed6")
+	}
+	root, err := filepath.Abs(prev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := prepare(t, testkit.Binary(filepath.Join(root, "bin/dbark")), "", "")
+	m.db.SQL(t, `USE dbark8
+GO
+CREATE SCHEMA compat
+GO
+CREATE TABLE compat.items (id INT PRIMARY KEY)
+INSERT INTO compat.items VALUES (23)
+GO
+CREATE FUNCTION compat.fn(@i INT) RETURNS INT AS BEGIN RETURN @i+1 END
+GO
+CREATE FUNCTION compat.other(@i INT) RETURNS INT AS BEGIN RETURN @i-1 END
+GO
+CREATE VIEW compat.v AS SELECT compat.fn(id)+compat.other(id) AS i FROM compat.items`)
+	m.dir = t.TempDir()
+	base, _, _ := strings.Cut(m.yaml, "policy:")
+	base = strings.ReplaceAll(base, "dbo", "compat")
+	writeFile(t, m.file("freeze.json"), []byte(m.proof))
+	writeFile(t, m.file("migration.yaml"), []byte(base))
+	m.cli(t, 0, "inspect", "--config", "migration.yaml", "--out", "inv.json")
+	var excluded []config.Exclusion
+	for _, o := range m.generatorPlan(t, "review", 3).Objects {
+		if o.Kind == "view" && !slices.Contains(o.Dependencies, catalog.Dependency{Kind: "expression"}) {
+			t.Fatal("expected a prior anonymous function dependency")
+		}
+		if o.Kind != "table" {
+			excluded = append(excluded, config.Exclusion{ObjectID: o.StableID, Reason: "manual",
+				Approval: config.Approval{Ref: "COMPAT-71"}})
+		}
+	}
+	if len(excluded) != 3 {
+		t.Fatal("expected the view and both functions")
+	}
+	save := func() {
+		t.Helper()
+		e, err := json.Marshal(excluded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.yaml = base + "policy: {exclusions: " + string(e) + "}\n"
+		writeFile(t, m.file("migration.yaml"), []byte(m.yaml))
+	}
+	save()
+	for _, o := range m.generatorPlan(t, "draft", 3).Objects {
+		for i := range excluded {
+			if o.StableID == excluded[i].ObjectID {
+				excluded[i].Hash = o.Exclusion.Hash
+			}
+		}
+	}
+	save()
+	m.plan = m.generatorPlan(t, "approved", 0)
+	m.capture(t, "prior.json", 0)
+	m.bin = testkit.BuildTagged(t, "dbark", "dm8")
+	m.capture(t, "capture.json", 0)
+	m.db.SQL(t, `USE dbark8
+GO
+ALTER VIEW compat.v AS SELECT compat.fn(id)+compat.other(id)+1 AS i FROM compat.items`)
+	m.capture(t, "drift.json", 7)
 }
 
 func viewFixture(t *testing.T) (testkit.DM8, *migration) {

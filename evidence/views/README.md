@@ -11,6 +11,12 @@
 
 清单保留原定义的 SQL Server SHA-256 和通过筛选的词法单元。注释、任意字符串常量和被拒绝的语句原文不写入清单。对象名、数值、表达式、审批说明、计划和 DDL 仍是受限工件。禁止在审批说明中放入业务数据、密钥或连接串。
 
+### 定位有歧义的函数引用
+
+[试点 F09](https://github.com/whynpc9/dbark/issues/71) 中，SQL Server 2022 CU27 对普通视图中的标量函数调用同时给出本库 `referenced_id` 和 `is_ambiguous=1`。此时查阅清单 `dependencies` 中的 `ambiguous_function`，可按 `object_id` 逐个定位候选函数。计划 `bindings` 仍为 `unresolved`，不分配目标名。自动转换、人工覆盖和单独排除函数均不能放行该视图。带服务器名、数据库名、由调用方决定或没有目录 ID 的引用不按名称推断。
+
+[实库回归](../../internal/plan/views_sqlserver_test.go)验证单函数、同一视图内两个不同函数、CTE 调用及带数据库名的引用。[结构回归](../../internal/catalog/structure_test.go)核对 DEFAULT、CHECK 和计算列中目录已确定的函数依赖。函数本身仍不支持迁移。
+
 ## 自动转换边界
 
 [绑定器](../../internal/plan/view_bind.go)只在目录已经确认的依赖中解析表和列。引用的对象集合必须与目录一致。星号按来源顺序和列序号展开，核对视图的列名、列数及类型后使用带引号的目标物理名。连接条件只能看到此处已引入的来源。未解析、越过审批范围、跨库、动态数据源、UDF、索引视图及循环依赖都不能自动执行。视图依赖已批准的有损列转换时也会阻断。
@@ -83,8 +89,16 @@ verification:
 ```sh
 make integration-views
 DBARK_V9_ROOT=/path/to/previous-build make integration-views
+
+# 用修复前的 v10 二进制生成排除审批，再用当前版本采集
+prior=$(mktemp -d)
+git archive d467ed6 | tar -x -C "$prior"
+make -C "$prior" build TAGS=dm8
+DBARK_EARLY_V10_ROOT="$prior" DBARK_INTEGRATION=1 CGO_ENABLED=0 \
+  go test -tags=dm8 -count=1 -run '^TestViewsSQLServerDM8PriorExclusions$' ./cmd/dbark
 ```
 
 - [源目录拒绝测试](../../internal/plan/views_sqlserver_test.go)覆盖 UDF、CTE 内引用 UDF、跨库名、索引视图、失效星号、常量及会话模式。另有[解析、绑定与审批单测](../../internal/plan/views_test.go)和[结构化消息及首包断线测试](../../internal/source/messages_test.go)。
 - [端到端测试](../../cmd/dbark/views_dm8_test.go)检查依赖投影、左连接、分组、负数、精确小数、日期、UUID、二进制、空串、NULL、重复行、纯视图范围、审批覆盖、离线改值、权限撤销、进程中断、同名替换及验收分级。数据均为独立测试库中的合成值。生产视图语料和业务验收查询仍须由部署方提供。
 - 新建工件使用 inventory v5、plan v10、capture v6、verify v8。配置、规范值、包、运行和恢复协议版本不变。旧计划按原规则重建，旧审批不会自动得到视图能力。已用合并前的 v9 作业复测状态、恢复与复验。需要新增视图时重新检查、规划和封存。
+- 早期 v10 计划将同一视图的两个有歧义调用合并为一条匿名依赖。实测旧版已批准排除该视图和两个函数后，新版复用原计划及其目标档案采集成功。修改视图表达式后采集返回 7。[兼容路径](../../internal/capture/epoch.go)仅为这类已批准排除的视图还原匿名依赖，仍须匹配完整清单和计划摘要。新检查会记录候选 ID，需按新清单重新审批。清单 v1 至 v4 的发现规则不变。
