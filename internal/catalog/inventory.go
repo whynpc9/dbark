@@ -93,6 +93,14 @@ func QuoteSQLServer(name string) string {
 	return "[" + strings.ReplaceAll(name, "]", "]]") + "]"
 }
 
+func QuotePostgres(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
+func (o Object) PostgresName() string {
+	return QuotePostgres(o.Schema) + "." + QuotePostgres(o.Name)
+}
+
 func (o Object) Qualified() string {
 	q := QuoteSQLServer(o.Schema) + "."
 	if o.Kind == "index" {
@@ -139,10 +147,14 @@ func (o *Object) identify(s Source, verify bool) error {
 	if err != nil {
 		return err
 	}
-	if verify && (o.QualifiedName != o.Qualified() || o.StableID != id || o.Fingerprint != fingerprint) {
+	name := o.Qualified()
+	if s.Kind == "postgresql" {
+		name = o.PostgresName()
+	}
+	if verify && (o.QualifiedName != name || o.StableID != id || o.Fingerprint != fingerprint) {
 		return artifact.ErrInvalid
 	}
-	o.QualifiedName, o.StableID, o.Fingerprint = o.Qualified(), id, fingerprint
+	o.QualifiedName, o.StableID, o.Fingerprint = name, id, fingerprint
 	return nil
 }
 
@@ -182,7 +194,8 @@ func sealVersion(s Snapshot, version int) (Inventory, error) {
 }
 
 func (i *Inventory) normalize(verify bool) error {
-	if i.Source.Kind != "sqlserver" || i.Source.Database == "" || i.Source.ServerFingerprint == "" ||
+	if i.Source.Kind != "sqlserver" && (i.Source.Kind != "postgresql" || i.FormatVersion < ViewVersion) ||
+		i.Source.Database == "" || i.Source.ServerFingerprint == "" ||
 		i.Source.ProductVersion == "" {
 		return artifact.ErrInvalid
 	}

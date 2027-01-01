@@ -44,7 +44,7 @@ func evidenceAt(path string, p plan.Plan, at time.Time) (Freeze, string, error) 
 }
 
 func checkEvidence(f Freeze, p plan.Plan, now time.Time) (string, error) {
-	if !SupportedEvidence(f.Level) || p.Policy.Consistency != f.Level ||
+	if p.Rules == plan.KingbaseRules && f.FormatVersion != 1 || !SupportedEvidence(f.Level) || p.Policy.Consistency != f.Level ||
 		(f.FormatVersion != 1 && f.FormatVersion != 2) ||
 		f.FormatVersion == 1 && (f.Level != "frozen_writes" || f.AuditID != "") ||
 		f.FormatVersion == 2 && (strings.TrimSpace(f.AuditID) == "" || f.ValidUntil == nil) ||
@@ -108,7 +108,7 @@ func OpenRun(ctx context.Context, c config.Config, p plan.Plan, path, dir string
 }
 
 func openLive(ctx context.Context, c config.Config, p plan.Plan, path, dir string, approved *Epoch) (*Reader, error) {
-	if !p.Executable || p.Source.Kind != source.SQLServer || p.Target.Kind != "dm8" ||
+	if !p.Executable || !plan.Supports(p.Source.Kind, p.Target.Kind) ||
 		c.Source.Kind != p.Source.Kind || c.Target.Kind != p.Target.Kind {
 		return nil, artifact.ErrInvalid
 	}
@@ -146,7 +146,7 @@ func openLive(ctx context.Context, c config.Config, p plan.Plan, path, dir strin
 	if err := r.admit(); err != nil {
 		return nil, err
 	}
-	driver, _ := source.Driver(source.SQLServer)
+	driver, _ := source.Driver(p.Source.Kind)
 	if build, ok := debug.ReadBuildInfo(); !ok || !driver.Linked(build) ||
 		approved != nil && approved.DriverSHA256 != driver.SHA256 {
 		return nil, artifact.ErrInvalid
@@ -155,7 +155,7 @@ func openLive(ctx context.Context, c config.Config, p plan.Plan, path, dir strin
 	if err != nil {
 		return nil, err
 	}
-	db, err := source.Open(source.SQLServer, dsn, c.Source.CAFile)
+	db, err := source.Open(p.Source.Kind, dsn, c.Source.CAFile)
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +222,7 @@ func (r *Reader) initialize(ctx context.Context, c config.Config) error {
 	} else if r.Plan.FormatVersion < plan.ViewVersion {
 		inv, err = catalog.InspectGeneratorSQLServer(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
 	} else {
-		inv, err = catalog.InspectSQLServer(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
+		inv, err = catalog.Inspect(ctx, r.db, c.Source.Kind, c.Source.Schemas, c.Source.ExpectedObjects)
 	}
 	if err != nil {
 		return r.sourceError(ctx, err)
@@ -253,7 +253,7 @@ func matchLiveInventory(p plan.Plan, live catalog.Inventory) (catalog.Inventory,
 	if live.InventoryHash == p.InventoryHash {
 		return live, nil
 	}
-	if p.FormatVersion != plan.ViewVersion || live.FormatVersion != catalog.ViewVersion || !live.Complete {
+	if p.Rules == plan.KingbaseRules || p.FormatVersion != plan.ViewVersion || live.FormatVersion != catalog.ViewVersion || !live.Complete {
 		return catalog.Inventory{}, artifact.ErrInvalid
 	}
 	legacy := make(map[string]bool)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/whynpc9/dbark/internal/profile"
 	"github.com/whynpc9/dbark/internal/target"
+	"github.com/whynpc9/dbark/internal/target/kbdriver"
 )
 
 func TestVendorArchiveAndSessionOptions(t *testing.T) {
@@ -19,7 +20,7 @@ func TestVendorArchiveAndSessionOptions(t *testing.T) {
 	if _, err := profile.New("kingbasees", "target", KingbaseDriver); err != nil {
 		t.Fatal(err)
 	}
-	if kbQuote("p' \\ sslmode=disable") != "'p\\' \\\\ sslmode=disable'" {
+	if kbdriver.Quote("p' \\ sslmode=disable") != "'p\\' \\\\ sslmode=disable'" {
 		t.Fatal("Gokb keyword injection")
 	}
 	for _, key := range []string{"KINGBASE_SERVICE", "KINGBASE_OPTIONS", "KINGBASE_SSLMODE", "KCITZ"} {

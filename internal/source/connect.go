@@ -82,7 +82,7 @@ func Open(kind, dsn, caFile string) (*sql.DB, error) {
 		cfg.RuntimeParams = map[string]string{
 			"application_name": "dbark", "client_encoding": "UTF8",
 			"TimeZone": "UTC", "DateStyle": "ISO, YMD",
-			"search_path": "pg_catalog", "default_transaction_read_only": "on",
+			"search_path": "pg_catalog", "default_transaction_read_only": "on", "row_security": "off",
 		}
 		// The default deadline handler can abandon the client's socket while
 		// a long statement is still running. Request cancellation server-side.

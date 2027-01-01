@@ -47,6 +47,9 @@ func newScope(inv catalog.Inventory, mappings []config.SchemaMapping, r profile.
 	d := inv.Discovery
 	s := &Scope{Rules: nameRules, Schemas: mappings, Environment: d.Environment,
 		Unverified: slices.Clone(d.Environment.Unverified)}
+	if inv.Source.Kind == "postgresql" {
+		s.Rules = kingbaseNames
+	}
 	v := &s.Coverage
 	v.Observed, v.Expected, v.Outside, v.Approved = []string{}, []string{}, []string{}, []string{}
 	v.Basis = "visible_catalog"
@@ -100,7 +103,7 @@ type scopeInput struct {
 
 func (p Contract) decideScope(objects []catalog.Object) ([]Entry, *Approval, []string, error) {
 	var blockers []string
-	input := scopeInput{nameRules, p.InventoryHash, p.Target.Namespace, p.Target.ProfileID, p.Scope.Schemas}
+	input := scopeInput{p.Scope.Rules, p.InventoryHash, p.Target.Namespace, p.Target.ProfileID, p.Scope.Schemas}
 	schemas := map[string]bool{}
 	for _, schema := range p.Source.Schemas {
 		schemas[schema] = true
@@ -157,7 +160,11 @@ func (p Contract) decideScope(objects []catalog.Object) ([]Entry, *Approval, []s
 		o := &entries[i]
 		*o = Entry{Object: obj, Decision: Auto}
 		pre := prefixes[o.Schema]
-		o.planNames(p.Target.Namespace, pre)
+		if p.Rules == KingbaseRules {
+			o.kingbaseNames(p.Target.Namespace, pre)
+		} else {
+			o.planNames(p.Target.Namespace, pre)
+		}
 		if request, ok := requests[o.StableID]; ok {
 			delete(requests, o.StableID)
 			hash, err := artifact.Hash(struct {
@@ -226,7 +233,8 @@ func (p Plan) validScope() bool {
 		}
 		return true
 	}
-	if p.Scope == nil || p.Scope.Rules != nameRules {
+	kingbase := p.Rules == KingbaseRules
+	if p.Scope == nil || (kingbase && (p.Scope.Rules != kingbaseNames || !p.validKingbase())) || !kingbase && p.Scope.Rules != nameRules {
 		return false
 	}
 	c := config.Config{Policy: p.Policy}
@@ -245,10 +253,10 @@ func (p Plan) validScope() bool {
 	if err != nil || !reflect.DeepEqual(prefix, p.Scope.Prefix) || p.Executable && len(blockers) != 0 {
 		return false
 	}
-	if p.FormatVersion >= StructureVersion && !p.planStructures(want) && p.Executable {
+	if !kingbase && p.FormatVersion >= StructureVersion && !p.planStructures(want) && p.Executable {
 		return false
 	}
-	if p.FormatVersion >= ViewVersion {
+	if !kingbase && p.FormatVersion >= ViewVersion {
 		order, matched := p.planViews(want)
 		if !slices.Equal(order, p.ViewOrder) || p.Executable && !matched {
 			return false
@@ -323,8 +331,8 @@ func (p Plan) MatchesSourceScope(src config.Source) bool {
 // MatchesConfig checks the semantic settings that live capture normally
 // rechecks by rebuilding the plan. Credentials and batch sizes are local.
 func (p Plan) MatchesConfig(c config.Config) bool {
-	if p.Scope == nil || p.Source.Kind != "sqlserver" || !p.MatchesSourceScope(c.Source) ||
-		p.Target.Kind != "dm8" || c.Target.Kind != p.Target.Kind || c.Target.Namespace != p.Target.Namespace ||
+	if p.Scope == nil || !Supports(p.Source.Kind, p.Target.Kind) || !p.MatchesSourceScope(c.Source) ||
+		c.Target.Kind != p.Target.Kind || c.Target.Namespace != p.Target.Namespace ||
 		c.Verification != p.Verification || c.Limits.ChunkTargetRows != p.Chunking.TargetRows ||
 		p.FormatVersion >= BudgetVersion && c.Limits.ChunkMaxBytes != p.Chunking.MaxBytes ||
 		!slices.Equal(c.Target.SchemaMappings, p.Scope.Schemas) {

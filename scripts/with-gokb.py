@@ -48,7 +48,7 @@ def stage(tmp, archive):
         + f"{MODULE} {VERSION} {SUM}\n{MODULE} {VERSION}/go.mod {MOD_SUM}\n"
     )
     # Keep go mod tidy and public builds independent of private source.
-    src = Path("internal/target/sqlprobe/_gokb.go").resolve()
+    src = Path("internal/target/kbdriver/_gokb.go").resolve()
     overlay = tmp / "overlay.json"
     overlay.write_text(
         json.dumps({"Replace": {str(src.with_name("gokb.go")): str(src)}})

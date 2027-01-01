@@ -178,6 +178,9 @@ func decodeField(c catalog.Column, raw any, canonical bool) (any, int64, int64, 
 		size = 32
 	case string:
 		switch c.Type {
+		case "character varying":
+			size = int64(len(x))
+			storage = size
 		case "char", "varchar", "nchar", "nvarchar":
 			if !canonical {
 				return nil, 0, 0, ErrValue
@@ -362,7 +365,14 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, evidence 
 		return err
 	}
 	defer conn.Close()
-	q, args, pk := readSQL(o, bounds)
+	var q string
+	var args []any
+	var pk int
+	if r.Plan.Rules == plan.KingbaseRules {
+		q, args, pk = postgresRead(o, bounds)
+	} else {
+		q, args, pk = readSQL(o, bounds)
+	}
 	if pk < 0 && (o.Direct == nil && !o.Spool && (o.Kind != "view" || o.Conversion == nil || !o.Conversion.Supported) || len(o.PrimaryKey) != 0 || bounds != (Chunk{})) {
 		return ErrValue
 	}
@@ -427,4 +437,27 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, evidence 
 		}
 	}
 	return r.CheckFreeze()
+}
+
+func postgresRead(o plan.Entry, bounds Chunk) (string, []any, int) {
+	pk := primaryIndex(o)
+	q := "SELECT " + plan.PostgresColumns(o.Columns) + " FROM ONLY " + o.PostgresName()
+	if pk < 0 {
+		return q, nil, -1
+	}
+	key := catalog.QuotePostgres(o.PrimaryKey[0])
+	var conditions []string
+	var args []any
+	if bounds.After != nil {
+		conditions = append(conditions, key+"> $1")
+		args = append(args, *bounds.After)
+	}
+	if bounds.Through != nil {
+		conditions = append(conditions, fmt.Sprintf("%s<= $%d", key, len(args)+1))
+		args = append(args, *bounds.Through)
+	}
+	if len(conditions) > 0 {
+		q += " WHERE " + strings.Join(conditions, " AND ")
+	}
+	return q + " ORDER BY " + key + " ASC", args, pk
 }

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/catalog"
+	"github.com/whynpc9/dbark/internal/source"
 )
 
 // Audit is an assertion from a separately operated monitor. Its path is
@@ -70,9 +72,20 @@ func (r *Reader) checkAudit() error {
 	return nil
 }
 
-// Reinitialize each pinned SQL Server session before trusting it. A read
+// Check each pinned source session before trusting it. A read
 // preference in a connection string is not evidence of a fixed copy.
 func (r *Reader) identify(ctx context.Context, c *sql.Conn) (string, error) {
+	if r.Plan.Source.Kind == source.Postgres {
+		actual, _, identified, err := catalog.PostgresIdentity(ctx, c)
+		if err != nil {
+			return "", err
+		}
+		want := r.Plan.Source
+		if !identified || actual.Database != want.Database || actual.ServerFingerprint != want.ServerFingerprint || actual.ProductVersion != want.ProductVersion || r.Epoch.Audit != nil {
+			return "", artifact.ErrInvalid
+		}
+		return artifact.Hash(actual)
+	}
 	if _, err := c.ExecContext(ctx, `SET IMPLICIT_TRANSACTIONS OFF; SET ANSI_NULLS ON; SET ANSI_WARNINGS ON;
 SET QUOTED_IDENTIFIER ON; SET XACT_ABORT ON; SET TRANSACTION ISOLATION LEVEL READ COMMITTED;`); err != nil {
 		return "", err

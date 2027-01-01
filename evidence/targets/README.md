@@ -1,6 +1,6 @@
 # KingbaseES 与 OceanBase MySQL 目标契约
 
-对应 [#5](https://github.com/whynpc9/dbark/issues/5) 及 PRD T001、T002、T003。2026-12-31 在 Linux amd64 上用 Go 1.27.4 和两个单独构建的 `adapter-probe` 运行。每份报告绑定自己的驱动、环境、程序和测试结果。所有会话使用新建的物理连接和原生 TLS。
+对应 [#5](https://github.com/whynpc9/dbark/issues/5) 及 PRD T001、T002、T003。2026-12-31 测试 OceanBase，2027-01-01 为 [#25](https://github.com/whynpc9/dbark/issues/25) 重新测试 KingbaseES。在 Linux amd64 上用 Go 1.27.4 分别构建并运行 `adapter-probe`。每份报告绑定自己的驱动、环境、程序和测试结果。所有会话使用新建的物理连接和原生 TLS。
 
 | 实测环境 | 独立结果 | 档案与证据 |
 | --- | --- | --- |
@@ -22,6 +22,8 @@ CREATE SCHEMA dbark_probe AUTHORIZATION dbark_probe;
 ```
 
 [金仓适配器](../../internal/target/sqlprobe/kingbase.go)在初始化前读取 `database_mode` 和 `ora_input_emptystr_isnull`，只接受 `pg` 与 `off`。每条连接都设置搜索路径、UTC、读已提交和语句超时，再核对身份、schema OID、角色、TLS、主库状态、只读标记、编码、模式、空串参数及空串表达式。驱动的环境配置可能改变连接行为，启动前清除 `KINGBASE_*`（凭据引用 `KINGBASE_DSN` 除外）、`KCITZ`、`KCIGEQO`。
+
+为[PostgreSQL 基础表迁移](../postgresql-kingbasees/README.md)补测 63 字节标识符上限、38 位定点小数及 `kingbase_basic_v1`。迁移使用单行预编译写入，独立检查每条物理连接的空串设置、相关角色和数据库默认值及原生表达式。缺少本轮所需实测证据的旧档案会阻断计划。
 
 直接绑定零长度字节切片时，原生 SQL 检测到 NULL。档案保留 `direct_empty_binary=unverified`。金仓黄金记录改用十六进制文本参数和数据库端 `decode` 写入 bytea，零长度、零字节、非空值和 NULL 可区分。大二进制测试只覆盖非空直接绑定。COPY 默认关闭。
 
@@ -56,7 +58,7 @@ GRANT SELECT ON oceanbase.GV$OB_TRANSACTION_SCHEDULERS TO 'dbark_probe'@'%';
 资料和安装介质核对日期为 2026-12-31。厂商说明用于选定接口和测试条件，支持结论以本目录的独立实测为准。
 
 - 金仓驱动来自[电科金仓下载中心的 GOLANG 分类](https://www.kingbase.com.cn/download.html#drive)，选用 [KingbaseES_V009R004C019B0004_GOLANG.zip](https://kingbase.oss-cn-beijing.aliyuncs.com/upload/KESV9-baseline/sqlserver/V009R004C019/KingbaseES_V009R004C019B0004_Interface/GOLANG/KingbaseES_V009R004C019B0004_GOLANG.zip)。原始 ZIP 实测 SHA256 为 `4dc11d4a114737e83554acb8efba3cf71067d93aab0cd601693cb77e1a06eee6`。下载页归在 V9R4C19 的 SQL Server 兼容版下。本轮以这份源码实连 V9R2C12 的 pg 模式，其他模式尚未验证。再分发许可为 `unverified`，需人工核实，仓库未收录厂商源码、程序、镜像或授权文件。
-- [构建辅助程序](../../scripts/with-gokb.py)只接受哈希相符的原始 ZIP，将其中未修改的 `golang/kingbase.com/gokb` 包装为临时本机模块源。内部版本标记为 `v0.0.0-kes.9.4.19.4`。通过临时 mod、sum 和 overlay 接入[厂商接口](../../internal/target/sqlprobe/_gokb.go)，使用 Go 自带的模块验证。档案中的 ZIP SHA256 对应厂商原包，`go_sum` 对应模块文件内容。Go 模块缓存会保留编译依赖，仅在获授权的构建环境运行。生成的程序无 Python 运行时依赖。
+- [构建辅助程序](../../scripts/with-gokb.py)只接受哈希相符的原始 ZIP，将其中未修改的 `golang/kingbase.com/gokb` 包装为临时本机模块源。内部版本标记为 `v0.0.0-kes.9.4.19.4`。通过临时 mod、sum 和 overlay 接入[厂商接口](../../internal/target/kbdriver/_gokb.go)，使用 Go 自带的模块验证。档案中的 ZIP SHA256 对应厂商原包，`go_sum` 对应模块文件内容。Go 模块缓存会保留编译依赖，仅在获授权的构建环境运行。生成的程序无 Python 运行时依赖。
 - 同时试过 [V009R002C017B0006 原包](https://kingbase.oss-cn-beijing.aliyuncs.com/upload/KESV9-baseline/oracle/V009R002C017/V009R002C017_Interface/GOLANG/KingbaseES_V009R002C017B0006_GOLANG.zip)，SHA256 为 `b92fbbe9ceb9a73b6c341ab940403e2a7bf920e04ed2a4e9a4f588f16a37f49d`。在 Go 1.27.4、CGO 关闭时，darwin/amd64 的 `d_unix.go:19` 报 `undefined: syscall.TCP_KEEPCNT`，darwin/arm64 可编译。该候选未用于本目录发布的能力档案。
 - OceanBase 使用 [go-sql-driver/mysql](https://github.com/go-sql-driver/mysql/releases/tag/v1.11.0) v1.11.0，MPL-2.0，Go 模块 ZIP SHA256 为 `8dec3a0e7bf03757224eefc6131683193ee0c5547be60118ea43d1382caf7a41`。参阅 [OceanBase 单机测试说明](https://www.oceanbase.com/docs/common-oceanbase-database-cn-1000000002012693)、[锁视图](https://docs.oceanbase.com/oceanbase-database/gv-ob_locks-mysql-compatible-mode)和[会话锁释放](https://docs.oceanbase.com/oceanbase-database/V4.3.5-release_lock-mysql-compatible-mode)。
 - 两个锁定驱动各自通过 Linux、Windows、macOS 的 amd64 和 arm64 交叉构建，`CGO_ENABLED=0`。构建检查核对实际链接的驱动版本与内容校验和、ELF 静态属性、PE 和 Mach-O 导入表、可执行文件 SHA256。只在 Linux amd64 上执行了完整契约，构建成功不代表其他平台能连接或恢复。
@@ -73,7 +75,9 @@ GRANT SELECT ON oceanbase.GV$OB_TRANSACTION_SCHEDULERS TO 'dbark_probe'@'%';
 export GOKB_ZIP=/path/to/KingbaseES_V009R004C019B0004_GOLANG.zip
 export DBARK_TEST_KINGBASE_SERVER=/path/to/Kingbase/Server
 out=$(mktemp -d)
-git archive efcf521aa7be0da24471606dc98aaf2b726e0687 | tar -x -C "$out"
+# 金仓使用随档案一并提交的源码，OceanBase 的历史记录使用下方注明的提交。
+rev=$(git log -1 --format=%H -- evidence/targets/kingbasees/profile.json)
+git archive "$rev" | tar -x -C "$out"
 cd "$out"
 mkdir results
 export DBARK_TARGET_EVIDENCE="$out/results"
@@ -81,11 +85,22 @@ go mod download
 make cross TAGS=kingbasees
 make integration-kingbasees
 cp bin/probe-builds.json results/kingbasees/builds.json
-make cross TAGS=oceanbase
-make integration-oceanbase
-cp bin/probe-builds.json results/oceanbase_mysql/builds.json
 CGO_ENABLED=1 DBARK_KINGBASEES_INTEGRATION=1 DBARK_OCEANBASE_INTEGRATION=1 \
   python3 scripts/with-gokb.py go test -race -count=1 -tags=kingbasees,oceanbase ./internal/target/sqlprobe
 ```
 
 最后一条命令单独检查竞态和失锁。它故意放弃命名空间锁，确认旧写事务无法提交、新会话无法启动、清理被拒绝。只有整个测试容器会被销毁。竞态检测需要 CGO，结果不参与无 CGO 可执行文件指纹。
+
+复现 OceanBase 的程序指纹时，从仓库根目录另建干净归档。
+
+```sh
+out=$(mktemp -d)
+git archive efcf521aa7be0da24471606dc98aaf2b726e0687 | tar -x -C "$out"
+cd "$out"
+mkdir results
+export DBARK_TARGET_EVIDENCE="$out/results"
+go mod download
+make cross TAGS=oceanbase
+make integration-oceanbase
+cp bin/probe-builds.json results/oceanbase_mysql/builds.json
+```

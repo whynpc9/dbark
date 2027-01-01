@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "profile_id": "dd32ac8a9082b735aacd13113df0c9c051851fb74e1513020158cae2f53c7524",
+  "profile_id": "1a0cd2d617eacc34d042041aeeec24eb2d4f0f7779aa0cbdfeca713d3eae3c37",
   "environment": {
     "adapter": "kingbasees",
     "role": "target",
@@ -30,7 +30,7 @@
   },
   "environment_fingerprint": "bcc4ab5e76c04b7da0b95801d1cef8f2a2c69b5e4b478cc144a5e7a78ac26227",
   "evidence_file": "evidence.json",
-  "evidence_sha256": "af6758e717defcfa202f09f3f09f53ba53b2fb7abb621ece1679744fb2820dfc",
+  "evidence_sha256": "a884f1d036ea2b60506c2ac92193be325571ac406014f19ee856bb1064ec7b96",
   "capabilities": {
     "authentication": {
       "state": "supported",
@@ -162,6 +162,11 @@
       "provenance": "documented",
       "limitation": "outside this probe"
     },
+    "kingbase_basic_v1": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "prepared single rows, signed integers, boolean, bounded varchar and numeric(38,8)"
+    },
     "lob_read_mode": {
       "state": "supported",
       "provenance": "tested",
@@ -187,6 +192,18 @@
       "provenance": "tested",
       "limitation": "tested IN predicate, not engine maximum",
       "verified_count": 1024
+    },
+    "max_decimal_precision": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "tested bound, not the server maximum",
+      "verified_count": 38
+    },
+    "max_identifier_bytes": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "quoted identifiers only",
+      "verified_bytes": 63
     },
     "max_rows_unlimited": {
       "state": "supported",
@@ -235,7 +252,7 @@
       "state": "supported",
       "provenance": "tested",
       "limitation": "process high-water mark before publication, not a memory bound",
-      "verified_bytes": 167714816
+      "verified_bytes": 175816704
     },
     "query_timeout": {
       "state": "supported",

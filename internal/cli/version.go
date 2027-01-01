@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"maps"
 	"runtime"
 	"runtime/debug"
+	"slices"
 
 	"github.com/whynpc9/dbark/internal/capture"
 	"github.com/whynpc9/dbark/internal/catalog"
@@ -30,11 +32,9 @@ type versionResult struct {
 
 func versionInfo(verbose bool) versionResult {
 	v := versionResult{
-		Result: Result{Status: "version"}, Version: "dev", Adapters: []string{"sqlserver"},
+		Result: Result{Status: "version"}, Version: "dev", Adapters: []string{"sqlserver", "postgresql"},
 	}
-	if openDestination != nil {
-		v.Adapters = append(v.Adapters, "dm8")
-	}
+	v.Adapters = append(v.Adapters, slices.Sorted(maps.Keys(adapters))...)
 	b := &build{GoVersion: runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		if info.Main.Version != "" && info.Main.Version != "(devel)" {

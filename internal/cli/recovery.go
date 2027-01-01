@@ -16,11 +16,6 @@ import (
 	"github.com/whynpc9/dbark/internal/profile"
 )
 
-var (
-	openRecovery func(context.Context, config.Target, profile.Report) (load.Destination, error)
-	openObserver func(context.Context, config.Target, profile.Report) (load.Observer, error)
-)
-
 type runFiles struct {
 	dir, config, plan, capture, proof, archive string
 }
@@ -124,8 +119,8 @@ func recovery(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stderr, "expected --run-dir DIR [--config FILE] [--format json]")
 		return Usage
 	}
-	if openRecovery == nil || openObserver == nil {
-		fmt.Fprintln(stderr, "resume and status require a dm8 build")
+	if len(adapters) == 0 {
+		fmt.Fprintln(stderr, "requires a dm8 or kingbasees build")
 		return Blocked
 	}
 	c, err := paths.loadConfig(!resume)
@@ -133,8 +128,14 @@ func recovery(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stderr, err)
 		return Usage
 	}
+	openRecovery := adapters[c.Target.Kind].recovery
+	openObserver := adapters[c.Target.Kind].observer
+	if openRecovery == nil || openObserver == nil {
+		fmt.Fprintln(stderr, "resume and status require a build with the configured target adapter")
+		return Blocked
+	}
 	b, err := load.ReadResumeBinding(paths.dir)
-	if err != nil || c.Target.Kind != "dm8" || c.Target.Namespace != b.Namespace {
+	if err != nil || c.Target.Namespace != b.Namespace {
 		fmt.Fprintln(stderr, "invalid recovery binding or target")
 		return Unsafe
 	}

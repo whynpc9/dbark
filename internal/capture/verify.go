@@ -46,7 +46,11 @@ func (r *Reader) Count(ctx context.Context, o plan.Entry) (int64, error) {
 		return n, r.sourceError(ctx, rows.Err())
 	}
 	ctx, check := source.CheckMessages(ctx)
-	err = conn.QueryRowContext(ctx, "SELECT COUNT_BIG(*) FROM "+o.Qualified()).Scan(&n)
+	query := "SELECT COUNT_BIG(*) FROM " + o.Qualified()
+	if r.Plan.Rules == plan.KingbaseRules {
+		query = "SELECT COUNT(*) FROM ONLY " + o.PostgresName()
+	}
+	err = conn.QueryRowContext(ctx, query).Scan(&n)
 	if err != nil {
 		return 0, r.sourceError(ctx, err)
 	}

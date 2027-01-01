@@ -75,6 +75,9 @@ func run(ctx context.Context, adapter string, d profile.Driver, engine backend, 
 }
 
 func passed(r *profile.Report) bool {
+	if r.Profile.Environment.Adapter == "kingbasees" && (!r.Tested("kingbase_basic_v1") || !r.Tested("max_identifier_bytes") || !r.Tested("max_decimal_precision")) {
+		return false
+	}
 	for _, k := range required {
 		c := r.Profile.Capabilities[k]
 		if c.Provenance != "tested" {
@@ -125,6 +128,13 @@ func (f *fixture) exercise(ctx context.Context, r *profile.Report, n int) {
 	}
 	if !record(r, "disposable_schema", "isolated test database and account", "created randomly named objects under both guards", f.setup(ctx)) {
 		return
+	}
+	if probe, ok := f.engine.(interface {
+		basic(context.Context, *session, *profile.Report) error
+	}); ok {
+		if !record(r, "kingbase_basic_v1", "prepared single rows, signed integers, boolean, bounded varchar and numeric(38,8)", "native boundary values and empty string read back exactly, physical cluster identity visible", probe.basic(ctx, f.control, r)) {
+			return
+		}
 	}
 	implicit, err := f.ddl(ctx)
 	if record(r, "ddl_reconciliation", "one-column CREATE, DROP and recreate", "catalog matched expected shape, absence and replacement", err) {

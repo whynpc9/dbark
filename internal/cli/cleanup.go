@@ -16,8 +16,6 @@ import (
 	"github.com/whynpc9/dbark/internal/verify"
 )
 
-var openCleaner func(context.Context, config.Target, profile.Report) (load.Cleaner, error)
-
 type cleanupInventory struct {
 	RunID        string               `json:"run_id"`
 	BindingHash  string               `json:"binding_hash"`
@@ -78,7 +76,7 @@ func cleanup(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: dbark cleanup --run-dir DIR [--config FILE] [--package DIR | --plan FILE --capture FILE] [--include-verify-details] [--dry-run | --yes --expected-cleanup-hash SHA256]")
 		return Usage
 	}
-	if openCleaner == nil {
+	if len(adapters) == 0 {
 		fmt.Fprintln(stderr, "cleanup requires a dm8 build")
 		return Blocked
 	}
@@ -87,9 +85,14 @@ func cleanup(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return Usage
 	}
+	openCleaner := adapters[c.Target.Kind].cleaner
+	if openCleaner == nil {
+		fmt.Fprintln(stderr, "cleanup requires a build with the configured target adapter")
+		return Blocked
+	}
 	defer measureResources(c.Limits, stderr)()
 	b, err := load.ReadBinding(paths.dir)
-	if err != nil || c.Target.Kind != "dm8" || b.Namespace != c.Target.Namespace {
+	if err != nil || b.Namespace != c.Target.Namespace {
 		return transferError(stderr, artifact.ErrInvalid, Unsafe)
 	}
 	report, err := profile.Read(c.Target.ProfileFile)

@@ -51,6 +51,9 @@ func (o Entry) OrderedIntegerKey() (int, bool) {
 		}
 		m := o.Mappings[i]
 		want := mapping(o.Physical().Columns[i])
+		if m.Rules == KingbaseRules {
+			want = kingbaseMapping(c)
+		}
 		return i, (want.Canonical.Kind == "int" || want.Canonical.Kind == "uint") &&
 			m.Column == c.Ordinal && m.Source == c.Type && m.Target == want.Target && m.Canonical == want.Canonical &&
 			m.Read == want.Read && m.Bind == want.Bind && m.Decision == Auto && m.LossPolicy == "exact_only" && !m.Narrowing && m.Transform == nil
