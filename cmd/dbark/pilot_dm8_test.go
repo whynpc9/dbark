@@ -172,18 +172,7 @@ func TestPilotSQLServerDM8(t *testing.T) {
 // transactions on either side of the rejected attempts to reuse the run.
 func pilotHandoff(t *testing.T, m *migration, dest testkit.DM8, r verify.Report) string {
 	t.Helper()
-	run, err := load.Read(m.file("run"))
-	if err != nil || run.IdentityHash != r.IdentityHash || run.RunID != r.RunID || run.Status != r.Status || !run.ReadyForCutover {
-		t.Fatal("run differs from verification evidence", err)
-	}
-	dest.Admin(t, `UPDATE DBARK_PROBE.MIGRATION_JOBS SET JOB_STATE='WRITES_OPEN'
-WHERE JOB_STATE='READY_FOR_CUTOVER' AND NAMESPACE_KEY='`+run.NamespaceKey+`' AND OWNER_RUN_ID='`+run.RunID+`'
-  AND PLAN_HASH='`+r.PlanHash+`' AND CAPTURE_HASH='`+r.CaptureHash+`';
-COMMIT;`)
-	var handoff load.Status
-	if json.Unmarshal([]byte(m.cli(t, 0, "status", "--run-dir", "run")), &handoff) != nil || handoff.Status != "WRITES_OPEN" || handoff.ReadyForCutover || handoff.RunID != r.RunID {
-		t.Fatal("handoff not visible")
-	}
+	state := openDMWrites(t, m, dest, r)
 	dest.Admin(t, `INSERT INTO DBARK_PROBE."client24"("tenant","code") VALUES(9,1);
 INSERT INTO DBARK_PROBE."bill24"("tenant","code","units","price") VALUES(9,1,3,10);
 COMMIT;`)
@@ -196,5 +185,22 @@ COMMIT;`)
 	dest.AssertSQL(t, `EXISTS (SELECT 1 FROM DBARK_PROBE."lines24" WHERE "id"=704 AND "client_id"=43 AND "extended"=30)
 AND EXISTS (SELECT 1 FROM DBARK_PROBE."lines24" WHERE "id"=705 AND "client_id"=44 AND "extended"=34)
 AND EXISTS (SELECT 1 FROM DBARK_PROBE.MIGRATION_JOBS WHERE JOB_STATE='WRITES_OPEN')`)
+	return state
+}
+
+func openDMWrites(t *testing.T, m *migration, dest testkit.DM8, r verify.Report) string {
+	t.Helper()
+	run, err := load.Read(m.file("run"))
+	if err != nil || run.IdentityHash != r.IdentityHash || run.RunID != r.RunID || run.Status != r.Status || !run.ReadyForCutover {
+		t.Fatal("run differs from verification evidence", err)
+	}
+	dest.Admin(t, `UPDATE DBARK_PROBE.MIGRATION_JOBS SET JOB_STATE='WRITES_OPEN'
+WHERE JOB_STATE='READY_FOR_CUTOVER' AND NAMESPACE_KEY='`+run.NamespaceKey+`' AND OWNER_RUN_ID='`+run.RunID+`'
+  AND PLAN_HASH='`+r.PlanHash+`' AND CAPTURE_HASH='`+r.CaptureHash+`';
+COMMIT;`)
+	var handoff load.Status
+	if json.Unmarshal([]byte(m.cli(t, 0, "status", "--run-dir", "run")), &handoff) != nil || handoff.Status != "WRITES_OPEN" || handoff.ReadyForCutover || handoff.RunID != r.RunID {
+		t.Fatal("handoff not visible")
+	}
 	return handoff.Status
 }

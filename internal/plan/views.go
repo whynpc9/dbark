@@ -110,9 +110,9 @@ func (c Contract) planViews(entries []Entry) ([]string, bool) {
 
 func (c Contract) compileView(o *Entry, byID map[string]*Entry, review config.ViewOverride, names map[string]string) (*ViewPlan, string) {
 	v := &ViewPlan{ID: o.StableID, Grammar: sqlsyntax.Grammar, Rules: viewRules}
-	pg := c.Rules == KingbaseStructureRules
-	if pg {
-		v.Rules = KingbaseStructureRules
+	pg := c.postgresStructure()
+	if pg || KingbaseStructure(c.Rules) {
+		v.Rules = c.Rules
 	}
 	var def sqlsyntax.ViewDefinition
 	if o.View != nil {
@@ -150,7 +150,9 @@ func (c Contract) compileView(o *Entry, byID map[string]*Entry, review config.Vi
 	v.Dependencies = slices.Compact(v.Dependencies)
 	for i, col := range o.Columns {
 		m := mapping(col)
-		if pg {
+		if c.Rules == PostgresDM8Rules {
+			m = postgresDMMapping(col)
+		} else if IsKingbase(c.Rules) {
 			m = kingbaseMapping(col, c.Rules)
 		}
 		if m.Decision == Blocked || !viewType(col) || pg && (len(col.Features) > 0 || col.Generated != nil) {

@@ -25,7 +25,7 @@ func (r *Reader) Count(ctx context.Context, o plan.Entry) (int64, error) {
 	}
 	defer conn.Close()
 	var n int64
-	if o.Kind == "view" && !plan.IsKingbase(r.Plan.Rules) {
+	if o.Kind == "view" && !r.Plan.PostgresSource() {
 		rows, err := source.ViewRows(ctx, conn, "SELECT COUNT_BIG(*) FROM "+o.Qualified())
 		if err != nil {
 			return 0, r.sourceError(ctx, err)
@@ -47,7 +47,7 @@ func (r *Reader) Count(ctx context.Context, o plan.Entry) (int64, error) {
 	}
 	ctx, check := source.CheckMessages(ctx)
 	query := "SELECT COUNT_BIG(*) FROM " + o.Qualified()
-	if plan.IsKingbase(r.Plan.Rules) {
+	if r.Plan.PostgresSource() {
 		query = "SELECT COUNT(*) FROM ONLY " + o.PostgresName()
 	}
 	err = conn.QueryRowContext(ctx, query).Scan(&n)

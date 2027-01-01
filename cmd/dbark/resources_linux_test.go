@@ -30,12 +30,43 @@ CREATE TABLE dbo.wide20 (id int PRIMARY KEY,payload varbinary(7168) NOT NULL)
 INSERT dbo.wide20
 SELECT TOP (16384) ROW_NUMBER() OVER(ORDER BY (SELECT NULL)),CONVERT(varbinary(7168),REPLICATE('x',7168))
 FROM sys.all_objects AS a CROSS JOIN sys.all_objects AS b`)
+	dmPressure(t, m, db, dsn)
+}
+
+func TestPostgresDM8Backpressure(t *testing.T) {
+	f, d := pgToDM8(t)
+	f.db.SQL(t, `CREATE TABLE src.wide20(id int PRIMARY KEY,payload varchar(7168) NOT NULL);
+ INSERT INTO src.wide20 SELECT i,repeat('x',7168) FROM generate_series(1,16384) i;
+ GRANT SELECT ON src.wide20 TO reader25;`)
+	// An unrelated unbounded bytea needs the full guarded source
+	// frame even if all the current values happen to be small.
+	m := f.migration(t)
+	m.yaml = strings.Replace(m.yaml, "workers: 1", "workers: 2, memory_budget_bytes: 100663296", 1)
+	m.crossApprove(t, m.crossInspect(t))
+	m.capture(t, "refused.json", 3)
+	if _, err := os.Stat(m.file("refused.json")); !os.IsNotExist(err) {
+		t.Fatal("memory refusal published an approval")
+	}
+	f.db.SQL(t, `ALTER TABLE src."order""line]s" DROP COLUMN bin;`)
+	dmPressure(t, f.migration(t), d, f.dsn)
+}
+
+func dmPressure(t *testing.T, m *migration, db testkit.DM8, dsn string) {
+	t.Helper()
 	const budget = 96 << 20
 	m.dir = t.TempDir()
-	m.yaml = strings.Replace(m.yaml, "security: {", "security: {spool_dir: scratch, ", 1)
+	if m.db.Kind == "sqlserver" {
+		m.yaml = strings.Replace(m.yaml, "security: {", "security: {spool_dir: scratch, ", 1)
+	} else {
+		m.yaml = strings.Replace(m.yaml, "workers: 1, batch_rows: 1", "workers: 2, batch_rows: 2", 1)
+	}
 	m.yaml = strings.Replace(m.yaml, "chunk_target_rows: 2, workers: 2, batch_rows: 2",
 		fmt.Sprintf("chunk_target_rows: 4096, chunk_max_bytes: 33554432, workers: 2, batch_rows: 64, batch_bytes: 32768, memory_budget_bytes: %d", budget), 1)
-	m.approve(t)
+	if m.db.Kind == "postgresql" {
+		m.crossApprove(t, m.crossInspect(t))
+	} else {
+		m.approve(t)
+	}
 	sealed := m.capture(t, "capture.json", 0)
 	c := recoveryCase{migration: m, db8: db, sealed: sealed, user: "DBARK_PROBE"}
 	for _, table := range sealed.Tables {

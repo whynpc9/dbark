@@ -53,7 +53,7 @@ func (m *migration) definitions(p plan.Plan) ([]definition, error) {
 	}
 	for _, c := range controls {
 		d := definition{Name: c.name, Key: "dbk_pk_control_" + strings.ToLower(c.name), Ordinal: 1}
-		if c.name == jobs && p.Rules == plan.KingbaseStructureRules {
+		if c.name == jobs && plan.KingbaseStructure(p.Rules) {
 			c.fields += ",final_hash text"
 		}
 		var fields []string
@@ -82,7 +82,7 @@ func (m *migration) definitions(p plan.Plan) ([]definition, error) {
 			d.Key = entry.KingbasePK()
 		}
 		for i, c := range obj.Columns {
-			col := column{Name: c.Name, Mod: -1, Required: !c.Nullable}
+			col := column{Name: c.Name, Mod: -1, Required: entry.Kind != "view" && !c.Nullable}
 			switch c.Type {
 			case "smallint":
 				col.Type = "int2"
@@ -102,7 +102,7 @@ func (m *migration) definitions(p plan.Plan) ([]definition, error) {
 				if precision, scale := plan.KingbaseNumeric(c); precision != 0 {
 					col.Mod = 4 + (precision << 16) + scale
 				}
-			case "text", "bytea", "uuid", "json", "jsonb":
+			case "date", "text", "bytea", "uuid", "json", "jsonb":
 				col.Type = c.Type
 			case "time", "timestamp", "timestamptz":
 				col.Type, col.Mod = c.Type, c.Postgres.Modifier
@@ -180,7 +180,7 @@ func (m *migration) empty(ctx context.Context, q reader) (bool, error) {
 // key validity and the complete namespace, including non-table objects.
 // RelFileNode changes on truncate and table rewrites even if the OID survives.
 func (m *migration) catalog(ctx context.Context, q reader, rules string) (schema, string, error) {
-	extended := rules == plan.KingbaseStructureRules
+	extended := plan.KingbaseStructure(rules)
 	s := schema{}
 	err := each(ctx, q, `SELECT c.relname,c.oid::bigint,c.relfilenode::bigint,COALESCE(k.oid::bigint,0),
  COALESCE(idx.oid::bigint,0),COALESCE(idx.relfilenode::bigint,0),COALESCE(k.conname::text,''),COALESCE(k.conkey[1],0),a.attnum,a.attname,t.typname,a.atttypmod,a.attnotnull,

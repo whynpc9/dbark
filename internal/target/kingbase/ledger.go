@@ -190,7 +190,7 @@ func (m *migration) Loaded(ctx context.Context, tables, completed int, rows int6
 	if err != nil || len(ledger.Published) != tables || len(ledger.Completed) != completed || total != rows {
 		return errors.Join(target.ErrReceipt, err)
 	}
-	if b.Rules == plan.KingbaseStructureRules {
+	if plan.KingbaseStructure(b.Rules) {
 		if err := m.createMembers(ctx, tx, m.plan, true, nil); err != nil {
 			return err
 		}

@@ -7,12 +7,14 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/target"
 	"github.com/whynpc9/dbark/internal/target/kbdriver"
+	"github.com/whynpc9/dbark/internal/value"
 )
 
 type chunkStore struct {
@@ -156,6 +158,7 @@ func (t *chunkTx) Append(ctx context.Context, rows []capture.Row) (target.WriteS
 		}
 		t.stmt = stmt
 	}
+	columns := t.work.Entry.Physical().Columns
 	for _, row := range rows {
 		if len(row) != len(t.work.Entry.Columns) {
 			return stats, target.ErrIncomplete
@@ -165,8 +168,15 @@ func (t *chunkTx) Append(ctx context.Context, rows []capture.Row) (target.WriteS
 			if !t.work.Entry.Writable(t.work.Entry.Columns[i].Ordinal) {
 				continue
 			}
-			if b, ok := v.([]byte); ok {
-				v = hex.EncodeToString(b)
+			switch x := v.(type) {
+			case []byte:
+				v = hex.EncodeToString(x)
+			case time.Time:
+				text, err := value.CivilText(columns[i].Type, x)
+				if err != nil {
+					return stats, err
+				}
+				v = text
 			}
 			args = append(args, v)
 		}

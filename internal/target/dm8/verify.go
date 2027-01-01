@@ -6,7 +6,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/whynpc9/dbark/internal/value"
 	"strings"
+	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
@@ -345,7 +347,8 @@ type queryer interface {
 // either the transactional readback or the independent full scan.
 func scanStored(ctx context.Context, c queryer, o plan.Entry, suffix string, args []any, visit func([]any) error) error {
 	fields := make([]string, len(o.Columns))
-	for i, col := range o.Physical().Columns {
+	columns := o.Physical().Columns
+	for i, col := range columns {
 		q := quoteColumn(col.Name)
 		switch col.Type {
 		case "decimal", "numeric", "money", "smallmoney":
@@ -375,7 +378,10 @@ func scanStored(ctx context.Context, c queryer, o plan.Entry, suffix string, arg
 			return err
 		}
 		for i, col := range o.Columns {
-			row[i], err = readValue(col.Type, row[i])
+			row[i], err = readValue(columns[i].Type, row[i])
+			if t, ok := row[i].(time.Time); ok && err == nil && col.Postgres != nil {
+				row[i], err = value.CivilText(col.Type, t)
+			}
 			if err != nil {
 				return err
 			}

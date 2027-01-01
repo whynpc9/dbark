@@ -16,6 +16,7 @@ import (
 	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/source"
+	"github.com/whynpc9/dbark/internal/spool"
 	"github.com/whynpc9/dbark/internal/value"
 )
 
@@ -153,7 +154,7 @@ func fitsDM8(t time.Time, kind string) bool {
 	return true
 }
 
-func decodeField(c catalog.Column, raw any, canonical bool) (any, int64, int64, error) {
+func decodeField(c catalog.Column, raw any, canonical bool, rules string) (any, int64, int64, error) {
 	t, err := value.Describe(c)
 	if err != nil {
 		return nil, 0, 0, ErrValue
@@ -174,6 +175,9 @@ func decodeField(c catalog.Column, raw any, canonical bool) (any, int64, int64, 
 		case bool:
 			n = 1
 		}
+		if rules == plan.PostgresDM8Rules {
+			return dm8Field(c, raw, n)
+		}
 		return raw, n, n, nil
 	}
 	v := raw
@@ -190,7 +194,7 @@ func decodeField(c catalog.Column, raw any, canonical bool) (any, int64, int64, 
 		}
 		size = 8
 	case time.Time:
-		if !fitsDM8(x, c.Type) {
+		if rules == plan.SQLServerKingbaseRules && x.Nanosecond()%1000 != 0 || rules != plan.SQLServerKingbaseRules && !fitsDM8(x, c.Type) {
 			return nil, 0, 0, ErrValue
 		}
 		size = 32
@@ -243,10 +247,39 @@ func decodeField(c catalog.Column, raw any, canonical bool) (any, int64, int64, 
 	default:
 		return nil, 0, 0, ErrValue
 	}
+	if s, ok := v.(string); rules == plan.SQLServerKingbaseRules && ok && strings.ContainsRune(s, 0) {
+		return nil, 0, 0, ErrValue
+	}
 	if err != nil || t.Check(v) != nil {
 		return nil, 0, 0, ErrValue
 	}
 	return v, size, storage, nil
+}
+
+func dm8Field(c catalog.Column, v any, n int64) (any, int64, int64, error) {
+	used := plan.InlineSlot(c, plan.PostgresDM8Rules)
+	switch c.Type {
+	case "character varying", "text":
+		if (c.MaxBytes == -1 || c.Type == "text") && utf8.RuneCountInString(v.(string)) > plan.DMTextCharacters {
+			return nil, 0, 0, ErrValue
+		}
+		used = n
+	case "bytea":
+		if n > plan.DMBinaryBytes {
+			return nil, 0, 0, ErrValue
+		}
+		used = n
+	case "numeric":
+		if v == "NaN" {
+			return nil, 0, 0, ErrValue
+		}
+	case "time", "timestamp", "timestamptz":
+		t, err := value.ParseCivil(c.Type, v)
+		if err != nil || !fitsDM8(t, c.Type) {
+			return nil, 0, 0, ErrValue
+		}
+	}
+	return v, n, used, nil
 }
 
 // Only the source reader may apply a rule. Validate the original declaration
@@ -311,7 +344,7 @@ func (r *Reader) validateRow(o plan.Entry, row Row, observations []Domain, canon
 				return decoded{}, ErrValue
 			}
 			if r.Plan.Rules != plan.LegacyRules {
-				storage += plan.FixedInline(c)
+				storage += plan.InlineSlot(c, r.Plan.Rules)
 			}
 			continue
 		}
@@ -324,7 +357,7 @@ func (r *Reader) validateRow(o plan.Entry, row Row, observations []Domain, canon
 				return decoded{}, &PreflightError{o.StableID, c.Ordinal, "transformation", ErrValue}
 			}
 		}
-		v, n, used, err := decodeField(c, raw, canonical)
+		v, n, used, err := decodeField(c, raw, canonical, r.Plan.Rules)
 		if err != nil {
 			if i < len(o.Mappings) {
 				return decoded{}, &PreflightError{o.StableID, c.Ordinal, o.Mappings[i].Preflight, ErrValue}
@@ -365,6 +398,25 @@ func (r *Reader) validateRow(o plan.Entry, row Row, observations []Domain, canon
 	if r.Plan.Rules == plan.LegacyRules {
 		inline = 8192
 	}
+	if r.Plan.Rules == plan.SQLServerKingbaseRules {
+		// The SQL Server projection does not have PostgreSQL's native
+		// frame guard. Reserve the same framing used by PostgresSelect
+		// before sealing a row that the target could not read back.
+		frame := out.size + 4 + 5*int64(len(row))
+		for i, c := range o.Columns {
+			if row[i] == nil {
+				switch c.Type {
+				case "smallint", "int", "bigint", "tinyint":
+					frame += 4
+				case "uniqueidentifier":
+					frame += 16
+				}
+			}
+		}
+		if frame > spool.MaxFrame {
+			return decoded{}, errTargetLimit
+		}
+	}
 	if storage > inline || out.size > caps["max_verified_row_bytes"].VerifiedBytes {
 		return decoded{}, errTargetLimit
 	}
@@ -386,7 +438,7 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, evidence 
 	var q string
 	var args []any
 	var pk int
-	if plan.IsKingbase(r.Plan.Rules) {
+	if r.Plan.PostgresSource() {
 		q, args, pk = postgresRead(o, bounds)
 	} else {
 		q, args, pk = readSQL(o, bounds)
@@ -396,7 +448,7 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, evidence 
 	}
 	var rows source.Rows
 	var check func() error
-	if o.Kind == "view" && !plan.IsKingbase(r.Plan.Rules) {
+	if o.Kind == "view" && !r.Plan.PostgresSource() {
 		rows, err = source.ViewRows(ctx, conn, q)
 	} else {
 		ctx, check = source.CheckMessages(ctx)
@@ -406,7 +458,7 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, evidence 
 		return r.sourceError(ctx, err)
 	}
 	n := len(o.Columns)
-	if plan.IsKingbaseTyped(r.Plan.Rules) {
+	if plan.PostgresTypes(r.Plan.Rules) {
 		n++
 	}
 	stream := source.NewStream(scanCheckpoint(rows, evidence.purpose, bounds), n)
@@ -425,7 +477,7 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, evidence 
 		if err != nil {
 			return err
 		}
-		if plan.IsKingbaseTyped(r.Plan.Rules) {
+		if plan.PostgresTypes(r.Plan.Rules) {
 			if values[n-1] != true {
 				return r.rowFailure(evidence, &PreflightError{o.StableID, 0, "postgresql_frame_bytes", errTargetLimit})
 			}

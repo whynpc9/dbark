@@ -15,7 +15,7 @@ import (
 
 // CI can check the archived evidence even on hosts without an authorized
 // database image. It cannot certify new test results or replace a real run.
-func published(t *testing.T, r route, seed int) pilot.Record {
+func published(t *testing.T, r route, seed int, files ...string) pilot.Record {
 	t.Helper()
 	const root = "../../.."
 	if err := r.validate(); err != nil {
@@ -57,7 +57,9 @@ func published(t *testing.T, r route, seed int) pilot.Record {
 			t.Fatal("stale or unsuccessful evidence for", want.ID)
 		}
 	}
-	files := []string{r.Source + ".sql", r.Source + "-objects.json", r.Source + "-golden.sql", r.Target + "-golden.sql"}
+	if len(files) == 0 {
+		files = []string{r.Source + ".sql", r.Source + "-objects.json", r.Source + "-golden.sql", r.Target + "-golden.sql"}
+	}
 	if len(doc.Pilot.Inputs) != len(files) || doc.Pilot.Seed != seed {
 		t.Fatal("wrong pilot fixture")
 	}
@@ -102,7 +104,12 @@ func TestPublishedPostgresKingbase(t *testing.T) {
 		}) {
 		t.Fatal("incorrect PostgreSQL protocol binding")
 	}
-	for path, endpoint := range map[string]pilot.Endpoint{"source/postgresql": p.Source, "targets/kingbasees": p.Target} {
+	checkProfiles(t, p, "targets/kingbasees")
+}
+
+func checkProfiles(t *testing.T, p pilot.Record, target string) {
+	t.Helper()
+	for path, endpoint := range map[string]pilot.Endpoint{"source/" + p.Source.Adapter: p.Source, target: p.Target} {
 		r, err := profile.Read(filepath.Join("../../..", "evidence", path, "profile.json"))
 		if err != nil {
 			t.Fatal(err)
@@ -113,5 +120,40 @@ func TestPublishedPostgresKingbase(t *testing.T) {
 			e.OS != p.Client.OS || e.Arch != p.Client.Arch || e.CGO != p.Client.CGO {
 			t.Fatal("published result does not match adapter probe", path)
 		}
+	}
+}
+
+func TestPublishedCrossRoutes(t *testing.T) {
+	for _, tc := range []struct {
+		r                         route
+		target, mapping, encoding string
+		inventory, canonical      int
+		changes                   []string
+	}{
+		{sqlServerKingbase(), "targets/kingbasees", "sqlserver_kingbasees_v1", "dbark-canonical-v2", 5, 2,
+			[]string{"accept_nulls", "binary_width_to_bytea", "microsecond_precision", "no_embedded_nul", "utf16_units_to_characters"}},
+		{postgresDM8(), "dm8/gateway", "postgresql_dm8_v1", "dbark-canonical-v3", 7, 3,
+			[]string{"accept_nulls", "finite_calendar_years_1_to_9999_except_1582_gap", "inline_row_budget", "numeric_nan_not_supported", "unbounded_bytea_to_varbinary_7800", "unbounded_text_to_varchar_2000", "utc_instant_fixed_offset_zero", "virtualize"}},
+	} {
+		name := tc.r.Source + "-" + tc.r.Target
+		t.Run(name, func(t *testing.T) {
+			p := published(t, tc.r, 29, name+".sql", name+"-objects.json", name+"-source.sql", name+"-target.sql")
+			checkProfiles(t, p, tc.target)
+			if p.Mapping != tc.mapping || p.Encoding != tc.encoding || !maps.Equal(p.Protocols, map[string]int{
+				"cli": 1, "config": 1, "inventory": tc.inventory, "plan": 13, "capture": 6, "canonical": tc.canonical, "package": 1, "run": 1, "recovery": 3, "verify": 8,
+			}) {
+				t.Fatal("wrong protocol or mapping")
+			}
+			if p.Observed != 13 || p.Approved != 13 || p.Outside != 0 ||
+				!maps.Equal(p.Tables, map[string]int64{"account29": 2, "bill29": 3, "heap29": 5, "empty29": 0}) ||
+				!maps.Equal(p.Views, map[string]int64{"lines29": 3, "totals29": 2, "echo29": 5}) {
+				t.Fatal("scope or row counts differ from the native fixtures")
+			}
+			if p.Conclusion != "passed_with_approved_changes" || !slices.Equal(p.Changes, tc.changes) ||
+				p.Evidence != "frozen_writes" || !slices.Contains(p.Pending, "source_unchanged_not_guaranteed_without_independent_audit") ||
+				len(p.Unverified) != 15 || len(p.Pending) != 5 {
+				t.Fatal("missing approved change or site checks", p.Changes)
+			}
+		})
 	}
 }

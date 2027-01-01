@@ -19,6 +19,11 @@ func TestKingbaseVerification(t *testing.T) {
 	db := pgSource25(t)
 	d := testkit.StartSQLTarget(t, "kingbasees")
 	bin := testkit.BuildTagged(t, "dbark", "kingbasees")
+	kbVerification(t, db, d, bin)
+}
+
+func kbVerification(t *testing.T, db testkit.Database, d testkit.SQLTarget, bin testkit.Binary) {
+	t.Helper()
 	fault := testkit.BuildTagged(t, "dbark", "kingbasees,dbarkfaults")
 	t.Run("short_capture", func(t *testing.T) {
 		m := kbIsolated(t, db, d, fault, "dbark_short28")
@@ -58,16 +63,26 @@ func TestKingbaseVerification(t *testing.T) {
 		m := kbIsolated(t, db, d, bin, "dbark_verify28")
 		m.verifyMissingRange(t)
 	})
-	db.SQL(t, `UPDATE src."sale""25" SET label='Z',id=101 WHERE id=9223372036854775807;
+	var m *migration
+	sourceOrder := `SET search_path=src; SELECT string_agg(label, '' ORDER BY label) FROM "sale""25" WHERE label IN ('a','Z');`
+	if db.Kind == "sqlserver" {
+		db.SQL(t, `UPDATE dbark8.dbo.[sale"25] SET label='Z',id=101 WHERE id=9223372036854775807;
+UPDATE dbark8.dbo.[sale"25] SET label='a' WHERE id=-1;`)
+		sourceOrder = `SELECT STRING_AGG(label,'') WITHIN GROUP (ORDER BY label) FROM dbark8.dbo.[sale"25] WHERE label IN ('a','Z')`
+		m = sqlKBConfig(db, bin, "dbark_probe", d.URL(), d.CAFile).migration(t)
+		m.crossApprove(t, m.crossInspect(t))
+	} else {
+		db.SQL(t, `UPDATE src."sale""25" SET label='Z',id=101 WHERE id=9223372036854775807;
  UPDATE src."sale""25" SET label='a' WHERE id=-1;`)
-	m := pgMigration(t, db, bin, "dbark_probe", d.URL(), d.CAFile)
-	m.pgApprove(t)
+		m = pgMigration(t, db, bin, "dbark_probe", d.URL(), d.CAFile)
+		m.pgApprove(t)
+	}
 	m.capture(t, "capture.json", 0)
 	m.cli(t, 0, m.applyArgs("run")...)
 	m.planForResume(t)
 	t.Run("opposite_order", func(t *testing.T) {
 		const ordered = `SELECT string_agg(label, '' ORDER BY label) FROM "sale""25" WHERE label IN ('a','Z');`
-		if db.SQL(t, "SET search_path=src; "+ordered) != "aZ" || kbSQL(t, d, "SET search_path=dbark_probe; "+ordered) != "Za" {
+		if db.SQL(t, sourceOrder) != "aZ" || kbSQL(t, d, "SET search_path=dbark_probe; "+ordered) != "Za" {
 			t.Fatal("fixture failed to demonstrate different collation order")
 		}
 		m.kbReady(t)

@@ -37,6 +37,10 @@ func main() {
 
 func suite(name string) (route, bool) {
 	switch name {
+	case "sqlserver-kingbasees":
+		return sqlServerKingbase(), true
+	case "postgresql-dm8":
+		return postgresDM8(), true
 	case "sqlserver-dm8":
 		return sqlServerDM8(), true
 	case "postgresql-kingbasees":

@@ -91,8 +91,8 @@ func pilotCoverage(t *testing.T, inv catalog.Inventory, sealed capture.Manifest,
 		seen[name] = true
 	}
 	identity := "validated"
-	if inv.Source.Kind == "postgresql" {
-		identity = "not_applicable" // The PG pilot uses sequences, no identity columns.
+	if !slices.ContainsFunc(r.Generators, func(g verify.Generator) bool { return g.Kind == "identity" }) {
+		identity = "not_applicable"
 	}
 	if r.Identities != identity || r.Sequences != "validated" || len(r.Generators) == 0 || len(r.Generators) != len(sealed.Generators) {
 		t.Fatal("generator verification incomplete")
@@ -147,12 +147,16 @@ func measureClient(t *testing.T, m *migration, faults testkit.Binary, sourceProf
 		t.Fatal("missing version report")
 	}
 	// Publish the protocols of the selected route, not the default adapter.
-	if inv.Source.Kind == "postgresql" {
-		for _, key := range []string{"inventory", "plan", "canonical"} {
+	for _, key := range []string{"inventory", "plan", "canonical"} {
+		if inv.Source.Kind == "postgresql" {
 			v.Protocols[key] = v.Protocols["postgresql_"+key]
-			delete(v.Protocols, "postgresql_"+key)
 		}
+		delete(v.Protocols, "postgresql_"+key)
 	}
+	if m.plan.FormatVersion == v.Protocols["cross_plan"] {
+		v.Protocols["plan"] = v.Protocols["cross_plan"]
+	}
+	delete(v.Protocols, "cross_plan")
 	if v.Protocols["inventory"] != inv.FormatVersion || r.Encoding != "dbark-canonical-v"+strconv.Itoa(v.Protocols["canonical"]) ||
 		v.Protocols["plan"] != m.plan.FormatVersion || v.Protocols["capture"] != sealed.FormatVersion || v.Protocols["verify"] != r.FormatVersion {
 		t.Fatal("protocols differ from issued artifacts")

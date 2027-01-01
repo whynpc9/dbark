@@ -58,8 +58,35 @@ func TestIndependentPostgresKingbaseSuite(t *testing.T) {
 	if !ok || !slices.Equal(testCommand(dm, []string{"test"}).Args, []string{"go", "test"}) {
 		t.Fatal("unexpected dependency on the KingbaseES driver")
 	}
-	if _, ok := suite("postgresql-dm8"); ok {
+	if _, ok := suite("postgresql-unknown"); ok {
 		t.Fatal("unregistered route fell back to another suite")
+	}
+}
+
+func TestIndependentCrossRoutes(t *testing.T) {
+	for _, pair := range []struct{ name, root, release string }{
+		{"sqlserver-kingbasees", "SQLServerKingbase", "Kingbase"},
+		{"postgresql-dm8", "PostgresDM8", "DM8"},
+	} {
+		r, ok := suite(pair.name)
+		if !ok || r.validate() != nil || r.Source+"-"+r.Target != pair.name || r.Target != r.Tags ||
+			!slices.Equal(r.Env, []string{"DBARK_INTEGRATION=1", "DBARK_" + strings.ToUpper(r.Target) + "_INTEGRATION=1"}) ||
+			r.Pilot != "cmd/dbark.TestPilot"+pair.root {
+			t.Fatal("missing independent acceptance suite", pair.name)
+		}
+		for _, tc := range r.Cases {
+			paired := false
+			for _, name := range tc.Tests {
+				if strings.HasPrefix(name, "cmd/dbark.Test"+pair.root) || name == r.Pilot {
+					paired = true
+				} else if strings.HasPrefix(name, "cmd/dbark.") && name != "cmd/dbark.Test"+pair.release+"ReleaseExcludesFaults" {
+					t.Fatal("borrowed CLI results", pair.name, name)
+				}
+			}
+			if len(tc.Tests) > 0 && !paired {
+				t.Fatal("missing paired test", pair.name, tc.ID)
+			}
+		}
 	}
 }
 

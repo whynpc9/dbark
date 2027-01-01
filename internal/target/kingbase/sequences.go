@@ -61,7 +61,7 @@ func (m *migration) verifySequences(ctx context.Context, q reader, p plan.Plan, 
 			return nil, err
 		}
 		matches := !rel.Position.Called && rel.Position.Last == g.Next
-		result = append(result, verify.Generator{ObjectID: g.ID, Kind: "sequence", SourceCalled: pos.Called, Usage: sealed.Epoch.Evidence.SequenceUsage[g.ID],
+		result = append(result, verify.Generator{ObjectID: g.ID, Kind: "sequence", TableID: o.Counter.TableID, Column: o.Counter.Column, SourceCalled: pos.Called, Usage: sealed.Epoch.Evidence.SequenceUsage[g.ID],
 			PhysicalID: rel.OID, StructureMatches: true, StepConfirmed: matches, ContinuationMatches: matches, HighWaterMatches: high})
 	}
 	return result, nil
@@ -72,7 +72,7 @@ func (m *migration) verifySequences(ctx context.Context, q reader, p plan.Plan, 
 // only the untouched start state, and never rewind an allocated sequence.
 func (m *migration) FinalizeGenerators(ctx context.Context, p plan.Plan, sealed capture.Manifest, tables []load.Generation) error {
 	b := m.binding
-	if p.Rules != plan.KingbaseStructureRules || !slices.Equal(tables, b.Tables) {
+	if !plan.KingbaseStructure(p.Rules) || !slices.Equal(tables, b.Tables) {
 		return artifact.ErrInvalid
 	}
 	tx, err := m.control.BeginTx(ctx, nil)

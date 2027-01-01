@@ -20,6 +20,11 @@ func TestVerifySQLServerDM8SourceEOF(t *testing.T) {
 	dest := testkit.StartDM8(t)
 	dsn, root := dest.Gateway(t)
 	m := prepare(t, testkit.BuildTagged(t, "dbark", "dm8,dbarkfaults"), dsn, root)
+	dmEOF(t, dest, m)
+}
+
+func dmEOF(t *testing.T, dest testkit.DM8, m *migration) {
+	t.Helper()
 	t.Run("short initial cursor", func(t *testing.T) {
 		bad := *m
 		bad.env = append(slices.Clone(m.env), "DBARK_TEST_POINT=capture_short_cursor")

@@ -63,7 +63,7 @@ func (p *structurePlanner) change(o *Entry, column int, action, impact string, t
 		delete(p.requests, k)
 		c.Ref = r.Ref
 		rules := structureRules
-		if IsKingbaseTyped(p.contract.Rules) {
+		if IsKingbaseTyped(p.contract.Rules) || p.contract.Rules == PostgresDM8Rules {
 			rules = p.contract.Rules
 		}
 		c.Hash, _ = artifact.Hash(struct {
@@ -75,6 +75,16 @@ func (p *structurePlanner) change(o *Entry, column int, action, impact string, t
 		c.Approved = c.Hash == r.Hash
 	}
 	o.Changes = append(o.Changes, c)
+}
+
+func (c Contract) structures(entries []Entry) bool {
+	if PostgresTypes(c.Rules) {
+		return c.postgresChanges(entries)
+	}
+	if c.Rules == KingbaseRules {
+		return true
+	}
+	return c.planStructures(entries)
 }
 
 // Keys must be decided before references, independent of catalog row order.
@@ -90,8 +100,8 @@ func (c Contract) planStructures(entries []Entry) bool {
 
 func (p *structurePlanner) layouts(entries []Entry) {
 	c := p.contract
-	pg := c.Rules == KingbaseStructureRules
-	if !pg {
+	pg := c.postgresStructure()
+	if !IsKingbase(c.Rules) {
 		rejectDuplicateIndexes(entries)
 	}
 	for i := range entries {
@@ -101,17 +111,23 @@ func (p *structurePlanner) layouts(entries []Entry) {
 		}
 		p.tables[[2]string{o.Schema, o.Name}] = o
 		o.Layout = &Layout{Rules: structureRules}
-		if pg {
+		if pg || KingbaseStructure(c.Rules) {
 			o.Layout.Rules = c.Rules
-			p.pgPrimary(o)
-			for _, col := range o.Columns {
-				if col.Generated != nil {
+		}
+		for j, col := range o.Columns {
+			if col.Generated != nil {
+				if KingbaseStructure(c.Rules) {
 					p.pgGenerated(o, col)
+				} else {
+					p.generated(o, j)
 				}
 			}
+		}
+		if pg {
+			p.pgPrimary(o)
 			continue
 		}
-		if c.FormatVersion >= DirectVersion && len(o.PrimaryKey) == 0 && o.PrimaryIndex == nil && c.Policy.NoStableKey == "table_generation" {
+		if !IsKingbase(c.Rules) && c.FormatVersion >= DirectVersion && len(o.PrimaryKey) == 0 && o.PrimaryIndex == nil && c.Policy.NoStableKey == "table_generation" {
 			o.Direct = &Direct{Strategy: "table_generation", OnInterruption: "restart_whole_table", Publication: "full_verify_then_rename"}
 		}
 		o.Spool = c.FormatVersion >= PackageVersion && len(o.PrimaryKey) == 0 && o.PrimaryIndex == nil && c.Policy.NoStableKey == "table_spool"
@@ -119,11 +135,6 @@ func (p *structurePlanner) layouts(entries []Entry) {
 			d.IgnoreDuplicate || d.Filter || len(d.Include) > 0 || len(o.PrimaryKey) != 1 || len(d.Keys) != 1 ||
 			d.Keys[0].Descending || d.Keys[0].Name != o.PrimaryKey[0] || d.Method != "CLUSTERED" && d.Method != "NONCLUSTERED") {
 			o.refuse("nonstandard_primary_key")
-		}
-		for j, col := range o.Columns {
-			if col.Generated != nil {
-				p.generated(o, j)
-			}
 		}
 	}
 	if pg {
@@ -299,7 +310,7 @@ func (p *structurePlanner) member(o, t *Entry) structure.Rule {
 	}
 	switch d.Kind {
 	case structure.Index, structure.Unique:
-		if p.contract.Rules == KingbaseStructureRules {
+		if p.contract.postgresStructure() {
 			return p.pgIndex(o, t, d)
 		}
 		return p.index(o, t, d)
@@ -352,7 +363,7 @@ func (p *structurePlanner) index(o, t *Entry, d structure.Rule) structure.Rule {
 		o.refuse("unsupported_index_semantics")
 	}
 	d.Keys = slices.Clone(d.Keys)
-	allNullable := true
+	allNullable, nullable := true, false
 	for i, k := range d.Keys {
 		c, name, ok := column(t, k.Name)
 		switch {
@@ -370,6 +381,17 @@ func (p *structurePlanner) index(o, t *Entry, d structure.Rule) structure.Rule {
 		}
 		d.Keys[i].Name = name
 		allNullable = allNullable && c.Nullable
+		nullable = nullable || c.Nullable
+	}
+	if KingbaseStructure(p.contract.Rules) {
+		d.Method = "btree"
+		if d.Unique {
+			d.Nulls = structure.Distinct
+			if nullable && len(o.Reasons) == 0 {
+				p.change(o, 0, "accept_nulls", "duplicate_keys_with_any_null_component_allowed", d)
+			}
+		}
+		return d
 	}
 	d.Method = "NORMAL"
 	if d.Unique {
@@ -410,7 +432,7 @@ func (p *structurePlanner) foreign(o, t *Entry, d structure.Rule) structure.Rule
 	}
 	valid := slices.Equal(r.Columns, parent.Physical().PrimaryKey)
 	for _, it := range parent.Layout.Items {
-		if (it.Rule.Kind == structure.Unique || p.contract.Rules == KingbaseStructureRules && it.Rule.Kind == structure.Index && it.Rule.Unique) && slices.EqualFunc(it.Rule.Keys, r.Columns, func(k structure.Key, name string) bool { return k.Name == name }) {
+		if (it.Rule.Kind == structure.Unique || KingbaseStructure(p.contract.Rules) && it.Rule.Kind == structure.Index && it.Rule.Unique) && slices.EqualFunc(it.Rule.Keys, r.Columns, func(k structure.Key, name string) bool { return k.Name == name }) {
 			valid = true
 		}
 	}

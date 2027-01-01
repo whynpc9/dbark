@@ -185,6 +185,8 @@ func driverRow(o plan.Entry) (int64, error) {
 			n = int64(t.Width)
 			if t.Kind == "fixed_text" || t.Kind == "text" {
 				n *= 4
+			} else if len(o.Mappings) > 0 && plan.IsKingbase(o.Mappings[0].Rules) {
+				n *= 2 // native bytes on the source, hex on the target
 			}
 		}
 		width += n + 64
@@ -227,7 +229,7 @@ func (r *Reader) admit() error {
 	// DM8 v1.8.23 uses rowPrefetch=8 and fetch buffers up to 64 KiB.
 	// Charge two copies for driver growth and transport buffers.
 	prefetch := 2 * (7*widest + max(64<<10, 8*widest))
-	if plan.IsKingbase(r.Plan.Rules) {
+	if r.Plan.PostgresSource() && plan.IsKingbase(r.Plan.Rules) {
 		// Both PostgreSQL-protocol readers stream rows. Reserve framing,
 		// decoded row and driver scratch on both sides, including large rows.
 		prefetch = 4 * max(256<<10, 4*widest)

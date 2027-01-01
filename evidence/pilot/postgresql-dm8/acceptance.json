@@ -1,0 +1,532 @@
+{
+  "route": "postgresql-dm8",
+  "scope": "restricted_pilot",
+  "started_at": "2027-01-01T11:52:58.637033248Z",
+  "finished_at": "2027-01-01T12:00:39.364295877Z",
+  "pilot": {
+    "source": {
+      "adapter": "postgresql",
+      "product_version": "170006",
+      "mode": "postgresql",
+      "driver": {
+        "module": "github.com/jackc/pgx/v5",
+        "version": "v5.14.1",
+        "zip_sha256": "29c05af28e1a75e7d02e892c66dff34d48b37727e873096412cd0a3af5326f1e",
+        "go_sum": "h1:9d8C8r51W0ehTV8b2CcssGzmSZxBMR0lUxgmFpGvVOI="
+      },
+      "profile_id": "d27ec22014e27e64e23ae6a3745be4481ae8639ba082f463e39ce13c35fa218a"
+    },
+    "target": {
+      "adapter": "dm8",
+      "product_version": "1-4-6-2024.10.09-244896-20119-ENT",
+      "mode": "NORMAL, COMPATIBLE_MODE=0",
+      "driver": {
+        "module": "gitee.com/chunanyong/dm",
+        "version": "v1.8.23",
+        "zip_sha256": "2e394c2500561c1525bff6b0d7bfb23666cab08db831a82535d9589bd069c526",
+        "go_sum": "h1:IadSVTP3l1qv41yzTaHffpsAdNtyR3Bl2FwR9Xpgpb8="
+      },
+      "profile_id": "fb41fcc704434ab3a433f9d07a280613b823bb41805438d1dc63308b73f06ec4"
+    },
+    "client": {
+      "go_version": "go1.27.4",
+      "os": "linux",
+      "arch": "amd64",
+      "cgo_enabled": "0",
+      "executable_sha256": "76f7be630e914c78b35b840edf4161645c86f7cb063d8c2e50438ceb2b18c428",
+      "fault_injection_executable_sha256": "fe6b24a69fc63354a7b382d17e9f0198747b184dc6dc371701ef14610b1bbb11"
+    },
+    "protocols": {
+      "canonical": 3,
+      "capture": 6,
+      "cli": 1,
+      "config": 1,
+      "inventory": 7,
+      "package": 1,
+      "plan": 13,
+      "recovery": 3,
+      "run": 1,
+      "verify": 8
+    },
+    "encoding": "dbark-canonical-v3",
+    "mapping": "postgresql_dm8_v1",
+    "seed": 29,
+    "fixture_sha256": {
+      "postgresql-dm8-objects.json": "7923def8fd054464adf083b850d1aa5f3bde4c64f41aef8139fdb1fb099685b2",
+      "postgresql-dm8-source.sql": "333ebca2505881480a02a6c66dd2fe829d5118bf5e247d6f6dc40aab10175ab9",
+      "postgresql-dm8-target.sql": "dfcdea74d32018c6c51bd2a916f17d5b70caa3925404c4175c5a662470abec65",
+      "postgresql-dm8.sql": "1838cbe3f0520e578861fcdfd2fee12aeaf10aad670d8a0c60a72aefbf813795"
+    },
+    "inventory_hash": "b2df3cc012414c118c53ae42a8795c63465e9fa890b9b1ca4a41d81a5dfa611c",
+    "plan_hash": "d2b25cc5c4c57976d403566371b8f87dff775be5bc5dc8a8a9a99c0880363d2d",
+    "capture_hash": "85c0ef3daa8234e51d84a1a5a6b4eac22b9b28509773ae38ff573aadb53839ff",
+    "verification_report_sha256": "935477bcd6881e1479f19cc1e14acea34c2b8ed1f3d45d52536d60ca564aa75c",
+    "source_evidence": "frozen_writes",
+    "source_proof": "independent_scan",
+    "content_mode": "sorted_row_digest_multiset",
+    "checklist_matched": 13,
+    "approved_objects": 13,
+    "outside_selected_schemas": 0,
+    "matched_table_rows": {
+      "account29": 2,
+      "bill29": 3,
+      "empty29": 0,
+      "heap29": 5
+    },
+    "result_validated_view_rows": {
+      "echo29": 5,
+      "lines29": 3,
+      "totals29": 2
+    },
+    "constraints": "validated",
+    "identity": "not_applicable",
+    "sequence": "validated",
+    "approved_changes": [
+      "accept_nulls",
+      "finite_calendar_years_1_to_9999_except_1582_gap",
+      "inline_row_budget",
+      "numeric_nan_not_supported",
+      "unbounded_bytea_to_varbinary_7800",
+      "unbounded_text_to_varchar_2000",
+      "utc_instant_fixed_offset_zero",
+      "virtualize"
+    ],
+    "unknown_chunks": 0,
+    "full_verification": "passed_with_approved_changes",
+    "ready_for_cutover": true,
+    "post_handoff_status": "WRITES_OPEN",
+    "environment_unverified": [
+      "control_table_permission",
+      "dedicated_namespace_permission",
+      "freeze_owner",
+      "freeze_window",
+      "largest_row_bytes",
+      "largest_table_bytes",
+      "largest_value_bytes",
+      "network_baseline",
+      "source_tls_details",
+      "staging_table_permission",
+      "target_collation",
+      "target_driver_redistribution",
+      "target_free_disk",
+      "target_log_capacity",
+      "temporary_free_disk"
+    ],
+    "application_cutover_pending": [
+      "permissions",
+      "functions_and_triggers",
+      "application_sql_and_transactions",
+      "manual_cutover_decision",
+      "source_unchanged_not_guaranteed_without_independent_audit"
+    ]
+  },
+  "cases": [
+    {
+      "id": "F01",
+      "exercise": "exact numeric extrema, precision guards and declared scale",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Basic",
+        "cmd/dbark.TestPostgresDM8Gates/objects",
+        "internal/plan.TestCrossPostgresDM8Contract",
+        "cmd/dbark.TestPostgresDM8Hierarchy"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F02",
+      "exercise": "temporal range and precision, UUID and source-specific history or offset semantics",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Basic",
+        "cmd/dbark.TestPostgresDM8Gates/values",
+        "cmd/dbark.TestPostgresDM8Gates/objects"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F03",
+      "exercise": "NULL, empty values, padding, Unicode and binary",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Basic",
+        "cmd/dbark.TestPilotPostgresDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F04",
+      "exercise": "nullable unique key with an explicit behavior decision",
+      "tests": [
+        "cmd/dbark.TestPilotPostgresDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F05",
+      "exercise": "filtered composite unique key and collation gates",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Gates/objects"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F06",
+      "exercise": "permissions and an independent expected object checklist",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Gates/gaps",
+        "cmd/dbark.TestPilotPostgresDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F07",
+      "exercise": "PostgreSQL partitions and multiple inheritance scanned once per physical relation",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Hierarchy"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F08",
+      "exercise": "name collisions across schemas and target identifier rules",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Gates/objects",
+        "internal/plan.TestNameRulesAndCollisionBoundaries"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F09",
+      "exercise": "out-of-scope function dependencies in a default, check and view",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Gates/objects"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F10",
+      "exercise": "generated values and untrusted constraint validation",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Gates/objects",
+        "cmd/dbark.TestPilotPostgresDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F11",
+      "exercise": "empty tables, shared, descending, non-unit and cyclic sequences, next application values",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Basic",
+        "cmd/dbark.TestPostgresDM8Gates/objects",
+        "cmd/dbark.TestPilotPostgresDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F12",
+      "exercise": "overrides, grammar, namespace, rule set, plan and DDL edits",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Gates/contracts",
+        "internal/plan.TestCrossPostgresDM8Contract"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T01",
+      "exercise": "kill before_claim",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Recovery/R-T01"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T02",
+      "exercise": "kill after_claim",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Recovery/R-T02"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T03",
+      "exercise": "cancel first_row",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Recovery/R-T03"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T04",
+      "exercise": "disconnect before_receipt",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Recovery/R-T04"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T05",
+      "exercise": "disconnect before_commit",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Recovery/R-T05"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T06",
+      "exercise": "forward COMMIT and discard the reply",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Recovery/R-T06"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T07",
+      "exercise": "hold COMMIT, observe competing claim and lose reply",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Recovery/R-T07"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T08",
+      "exercise": "refuse a lagging physical standby",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Recovery/R-T08_standby"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T09",
+      "exercise": "competing controllers for one run",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Recovery/R-T09_concurrent_controllers"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T10",
+      "exercise": "second run in an owned namespace",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Recovery/R-T10_durable_owner"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T11",
+      "exercise": "lost control session with work in flight",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Recovery/R-T11_cancel_active_writer",
+        "cmd/dbark.TestPostgresDM8Recovery/R-T11_unclaimed_transaction"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T12",
+      "exercise": "missing, corrupt and forged checkpoints",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Recovery/R-T12/missing",
+        "cmd/dbark.TestPostgresDM8Recovery/R-T12/corrupt",
+        "cmd/dbark.TestPostgresDM8Recovery/R-T12/ahead"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T13",
+      "exercise": "reconcile interrupted DDL",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Recovery/R-T13_initial_DDL",
+        "cmd/dbark.TestPostgresDM8Recovery/R-T13_intent",
+        "cmd/dbark.TestPostgresDM8Recovery/R-T13_replaced",
+        "cmd/dbark.TestPostgresDM8Recovery/R-T13_altered",
+        "cmd/dbark.TestPostgresDM8Recovery/R-T13_unowned"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T14",
+      "exercise": "same-shape replacement and altered receipts",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Recovery/R-T14_recreated_table",
+        "cmd/dbark.TestPostgresDM8Recovery/identity_and_ledger"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T15",
+      "exercise": "interrupt the unsealed table spool and restart",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Spool/R-T15"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T16",
+      "exercise": "kill before the whole-table receipt",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Spool/R-T16"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T17",
+      "exercise": "lose the table receipt commit reply and reconcile",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Spool/R-T17"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T18",
+      "exercise": "revoke frozen-writes evidence",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Recovery/R-T18"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T19",
+      "exercise": "change content while preserving count and maximum key",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Recovery/R-T19"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V01",
+      "exercise": "short capture, omitted tail, abnormal EOF and independent scan",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Verification/short_initial_cursor",
+        "cmd/dbark.TestPostgresDM8Verification/transfer_omit_tail",
+        "cmd/dbark.TestPostgresDM8Verification/transfer_abnormal_eof",
+        "cmd/dbark.TestPostgresDM8Verification/independent_coverage_rejects_missing_range"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V02",
+      "exercise": "opposite native sort orders",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Basic/opposite_order"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V03",
+      "exercise": "extra row outside the source range",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Basic/extra_row"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V04",
+      "exercise": "heap multiplicity drift",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Spool/R-T17/multiplicity"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V05",
+      "exercise": "same count with changed text",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Basic/same_count"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V06",
+      "exercise": "canonical golden vectors and independent native queries",
+      "tests": [
+        "internal/value.TestPostgresGoldenFields",
+        "cmd/dbark.TestPostgresDM8Basic",
+        "cmd/dbark.TestPilotPostgresDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V07",
+      "exercise": "queued values survive driver buffer reuse",
+      "tests": [
+        "internal/source.TestQueuedRowsOwnReusedBytes",
+        "cmd/dbark.TestPostgresDM8Basic"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V08",
+      "exercise": "batch and process budgets with a blocked writer",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Backpressure",
+        "cmd/dbark.TestPostgresDM8Gates/values"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V09",
+      "exercise": "short writes, disk quota and interrupted publication",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Package",
+        "cmd/dbark.TestPostgresDM8Spool/R-T15",
+        "internal/spool.TestPublicationFailureLeavesNoSealedManifest"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V10",
+      "exercise": "missing, swapped, corrupt and duplicate blocks",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Package/authentication",
+        "internal/spool.TestCompleteInventoryAndNonceDomain"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V11",
+      "exercise": "paths, links, lengths and decompression bounds",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Package/authentication",
+        "internal/spool.TestPublicationFailureLeavesNoSealedManifest",
+        "internal/spool.TestCompleteInventoryAndNonceDomain",
+        "internal/spool.TestBlockTypedRoundTrip"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V12",
+      "exercise": "redaction in public artifacts and fault hook isolation",
+      "tests": [
+        "cmd/dbark.TestDM8ReleaseExcludesFaults",
+        "cmd/dbark.TestPostgresDM8Package",
+        "cmd/dbark.TestPostgresDM8Spool/R-T17",
+        "cmd/dbark.TestPilotPostgresDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V13",
+      "exercise": "wrong key, substitution and authenticated nonce reuse",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Package/authentication",
+        "internal/spool.TestSealRejectsRepeatedAuthenticatedNonces",
+        "internal/spool.TestSealAuditsPendingManifestInLaterWindow"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V14",
+      "exercise": "sampled verification refused at both gates",
+      "tests": [
+        "cmd/dbark.TestPostgresDM8Gates/contracts",
+        "cmd/dbark.TestPilotPostgresDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V15",
+      "exercise": "WRITES_OPEN refuses migration operations between application inserts",
+      "tests": [
+        "cmd/dbark.TestPilotPostgresDM8"
+      ],
+      "outcome": "passed"
+    }
+  ]
+}

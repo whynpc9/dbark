@@ -61,7 +61,11 @@ func dm8Target(namespace string, r profile.Report, objects []catalog.Object, ver
 				t.Required = append(t.Required, "integer_structure")
 			}
 			for _, col := range o.Columns {
-				t.Required = append(t.Required, mapping(col).Required...)
+				m := mapping(col)
+				if rules == PostgresDM8Rules {
+					m = postgresDMMapping(col)
+				}
+				t.Required = append(t.Required, m.Required...)
 			}
 		}
 		slices.Sort(t.Required)

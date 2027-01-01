@@ -37,6 +37,7 @@ func (p *structurePlanner) pgGenerated(o *Entry, c catalog.Column) {
 		return
 	}
 	d.Expression = expr
+	_, d.Column, _ = column(o, c.Name)
 	o.Layout.Items = append(o.Layout.Items, Item{ID: o.StableID, Column: c.Ordinal, Rule: d})
 }
 
@@ -51,9 +52,12 @@ func (p *structurePlanner) pgIndex(o, t *Entry, d structure.Rule) structure.Rule
 		d.Kind == structure.Unique && !d.Unique || d.Unique && d.Nulls != structure.NotDistinct && d.Nulls != structure.Distinct {
 		o.refuse("unsupported_index_semantics")
 	}
-	nullable := false
-	for _, k := range d.Keys {
-		c, _, ok := column(t, k.Name)
+	nullable, allNullable := false, true
+	d.Keys = slices.Clone(d.Keys)
+	for i, k := range d.Keys {
+		c, name, ok := column(t, k.Name)
+		d.Keys[i].Name = name
+		allNullable = allNullable && c.Nullable
 		if !ok || !integer(c) {
 			o.refuse("index_comparison_unverified")
 		}
@@ -64,6 +68,22 @@ func (p *structurePlanner) pgIndex(o, t *Entry, d structure.Rule) structure.Rule
 			o.refuse("descending_unique_constraint")
 		}
 		nullable = nullable || c.Nullable
+	}
+	if p.contract.Rules == PostgresDM8Rules {
+		d.Method = "NORMAL"
+		if d.Unique {
+			was := d.Nulls
+			d.Nulls = structure.AllNullDistinct
+			if len(o.Reasons) == 0 {
+				switch {
+				case was == structure.NotDistinct && allNullable:
+					p.change(o, 0, "accept_nulls", "duplicate_all_null_keys_allowed", d)
+				case was == structure.Distinct && nullable && len(d.Keys) > 1:
+					p.change(o, 0, "accept_nulls", "duplicate_partial_null_keys_rejected", d)
+				}
+			}
+		}
+		return d
 	}
 	if d.Unique && d.Nulls == structure.NotDistinct {
 		d.Nulls = structure.Distinct
@@ -132,6 +152,18 @@ func (p *structurePlanner) pgSequences(entries []Entry) {
 				o.refuse("sequence_owner_column_required")
 			} else {
 				c.Owner = &catalog.SequenceOwner{Schema: p.contract.Target.Namespace, Table: t.PhysicalName(), Column: name}
+			}
+		}
+		if p.contract.Rules == PostgresDM8Rules {
+			c.Dialect = p.contract.Rules
+			if c.Increment != 1 || c.Cached || c.Owner != nil || len(c.Bindings) > 1 || o.Generator.Type == "smallint" {
+				o.refuse("unsupported_sequence_domain")
+			} else if len(c.Bindings) == 1 {
+				b := c.Bindings[0]
+				if b.Type != o.Generator.Type {
+					o.refuse("unverified_sequence_consumer")
+				}
+				c.TableID, c.Column = b.TableID, b.Column
 			}
 		}
 		if len(o.Reasons) == 0 {

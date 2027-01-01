@@ -43,11 +43,11 @@ type Scope struct {
 	Unverified  []string               `json:"unverified"`
 }
 
-func newScope(inv catalog.Inventory, mappings []config.SchemaMapping, r profile.Report) *Scope {
+func newScope(inv catalog.Inventory, mappings []config.SchemaMapping, r profile.Report, rules string) *Scope {
 	d := inv.Discovery
 	s := &Scope{Rules: nameRules, Schemas: mappings, Environment: d.Environment,
 		Unverified: slices.Clone(d.Environment.Unverified)}
-	if inv.Source.Kind == "postgresql" {
+	if IsKingbase(rules) {
 		s.Rules = kingbaseNames
 	}
 	v := &s.Coverage
@@ -160,7 +160,7 @@ func (p Contract) decideScope(objects []catalog.Object) ([]Entry, *Approval, []s
 		o := &entries[i]
 		*o = Entry{Object: obj, Decision: Auto}
 		pre := prefixes[o.Schema]
-		if p.Rules == KingbaseStructureRules && o.Rule != nil {
+		if (KingbaseStructure(p.Rules) || p.postgresStructure()) && o.Rule != nil {
 			// Constraint and default names are table-local in PostgreSQL.
 			// Reserve a deterministic relation name for backing indexes too.
 			o.Names = &NameMap{Name: "dbk_rule_" + artifact.SHA256([]byte(o.StableID))[:32]}
@@ -195,7 +195,7 @@ func (p Contract) decideScope(objects []catalog.Object) ([]Entry, *Approval, []s
 				index[key] = o
 			}
 		}
-		if p.Rules != KingbaseStructureRules || o.Rule == nil {
+		if !KingbaseStructure(p.Rules) && !p.postgresStructure() || o.Rule == nil {
 			collide(before, pre+o.Name)
 		}
 		collide(after, o.Names.Name)
@@ -260,13 +260,10 @@ func (p Plan) validScope() bool {
 	if err != nil || !reflect.DeepEqual(prefix, p.Scope.Prefix) || p.Executable && len(blockers) != 0 {
 		return false
 	}
-	if IsKingbaseTyped(p.Rules) && !p.postgresChanges(want) && p.Executable {
+	if p.FormatVersion >= StructureVersion && !p.structures(want) && p.Executable {
 		return false
 	}
-	if !kingbase && p.FormatVersion >= StructureVersion && !p.planStructures(want) && p.Executable {
-		return false
-	}
-	if (!kingbase || p.Rules == KingbaseStructureRules) && p.FormatVersion >= ViewVersion {
+	if (!kingbase || KingbaseStructure(p.Rules)) && p.FormatVersion >= ViewVersion {
 		order, matched := p.planViews(want)
 		if !slices.Equal(order, p.ViewOrder) || p.Executable && !matched {
 			return false
@@ -276,6 +273,14 @@ func (p Plan) validScope() bool {
 	observed := slices.Clone(p.Scope.Coverage.Outside)
 	for i, o := range p.Objects {
 		w := want[i]
+		if p.Rules == PostgresDM8Rules && w.Kind == "table" && w.Decision != Excluded {
+			pending, err := w.mapTypes(p.Target, p.Policy.TypeApprovals, p.Rules)
+			if err != nil || !reflect.DeepEqual(w.Mappings, o.Mappings) || w.TypeApprovalHash != o.TypeApprovalHash ||
+				o.BehaviorChanged != (w.TypeApprovalHash != "" || len(w.Changes) > 0) ||
+				p.Executable && (pending || slices.ContainsFunc(w.Mappings, func(m Mapping) bool { return m.Decision != Auto })) {
+				return false
+			}
+		}
 		if !reflect.DeepEqual(o.Conversion, w.Conversion) || o.Spool != w.Spool || !reflect.DeepEqual(o.Direct, w.Direct) || !reflect.DeepEqual(o.Counter, w.Counter) || !reflect.DeepEqual(o.Layout, w.Layout) || !reflect.DeepEqual(o.Changes, w.Changes) ||
 			p.Executable && o.Decision != Excluded && (o.Decision != Auto || w.structurePending() || len(o.Reasons) != 0 ||
 				o.Kind != "table" && (o.Rule == nil && o.Counter == nil && o.Conversion == nil || o.BehaviorChanged != (len(o.Changes) > 0))) {

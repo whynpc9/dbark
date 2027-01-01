@@ -33,6 +33,11 @@ func TestKingbaseStandby(t *testing.T) {
 	d := testkit.StartKingbasePrimary(t)
 	m := pgMigration(t, db, testkit.BuildTagged(t, "dbark", "kingbasees"), "dbark_probe", d.URL(), d.CAFile)
 	m.pgApprove(t)
+	kbStandby(t, d, m)
+}
+
+func kbStandby(t *testing.T, d testkit.SQLTarget, m *migration) {
+	t.Helper()
 	c := kbInterrupted(t, d, m)
 	c.disrupt(t, testkit.BuildTagged(t, "dbark", "kingbasees,dbarkfaults"), "after_claim", "kill", kbRelay(t, d))
 	if err := os.Rename(m.file("approved"), m.file("plan")); err != nil {
@@ -59,32 +64,6 @@ func TestKingbaseStandby(t *testing.T) {
 	m.kbReady(t)
 }
 
-func (m migration) planForResume(t *testing.T) {
-	t.Helper()
-	if err := os.Rename(m.file("approved"), m.file("plan")); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func (p pausedChunk) proceed(t *testing.T, m *migration, code int) {
-	t.Helper()
-	if _, err := p.stdin.Write([]byte("g")); err != nil {
-		t.Fatal(err)
-	}
-	p.stdin.Close()
-	for p.scan.Scan() {
-		m.safe(t, p.scan.Text())
-	}
-	if err := p.scan.Err(); err != nil {
-		t.Fatal(err)
-	}
-	_ = p.cmd.Wait()
-	m.safe(t, p.out.String())
-	if got := p.cmd.ProcessState.ExitCode(); got != code {
-		t.Fatalf("interrupted writer exit %d, want %d", got, code)
-	}
-}
-
 func TestKingbaseOwnership(t *testing.T) {
 	if os.Getenv("DBARK_INTEGRATION") != "1" || os.Getenv("DBARK_KINGBASEES_INTEGRATION") != "1" {
 		t.Skip("requires PostgreSQL and KingbaseES")
@@ -92,7 +71,11 @@ func TestKingbaseOwnership(t *testing.T) {
 	db := pgSource25(t)
 	d := testkit.StartSQLTarget(t, "kingbasees")
 	bin := testkit.BuildTagged(t, "dbark", "kingbasees")
-	fault := testkit.BuildTagged(t, "dbark", "kingbasees,dbarkfaults")
+	kbOwnership(t, db, d, bin, testkit.BuildTagged(t, "dbark", "kingbasees,dbarkfaults"))
+}
+
+func kbOwnership(t *testing.T, db testkit.Database, d testkit.SQLTarget, bin, fault testkit.Binary) {
+	t.Helper()
 	for i, scenario := range []string{"R-T09", "R-T10", "R-T11", "R-T18", "R-T19"} {
 		t.Run(scenario, func(t *testing.T) {
 			ns := fmt.Sprintf("dbark_control28_%d", i)
@@ -132,14 +115,18 @@ SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype='advisory' AND cla
 					m.cli(t, 3, "resume", "--run-dir", "run")
 					writeFile(t, m.file("freeze.json"), []byte(m.proof))
 				} else {
-					const facts = `SELECT count(*),max(id) FROM src."sale""25";`
+					table := `src."sale""25"`
+					if db.Kind == "sqlserver" {
+						table = `dbark8.dbo.[sale"25]`
+					}
+					facts := "SELECT count(*),max(id) FROM " + table + ";"
 					before := db.SQL(t, facts)
-					db.SQL(t, `UPDATE src."sale""25" SET qty=42 WHERE id=0;`)
+					db.SQL(t, `UPDATE `+table+` SET qty=42 WHERE id=0;`)
 					if db.SQL(t, facts) != before {
 						t.Fatal("count or max changed")
 					}
 					m.cli(t, 7, "resume", "--run-dir", "run")
-					db.SQL(t, `UPDATE src."sale""25" SET qty=1 WHERE id=0;`)
+					db.SQL(t, `UPDATE `+table+` SET qty=1 WHERE id=0;`)
 				}
 				if _, err := os.Stat(m.file("run/source-interrupted")); err != nil {
 					t.Fatal("missing continuity marker", err)

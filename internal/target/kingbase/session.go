@@ -196,7 +196,7 @@ func open(ctx context.Context, c config.Target, r profile.Report, guarded bool) 
 }
 
 func OpenDestination(ctx context.Context, c config.Target, r profile.Report, p plan.Plan) (load.Destination, error) {
-	if !plan.IsKingbase(p.Rules) || p.Rules == plan.KingbaseTypesRules && !plan.KingbaseTypesVerified(r) || p.Rules == plan.KingbaseStructureRules && !plan.KingbaseStructureVerified(r) || p.Target.ProfileID != r.Profile.ID || p.Target.Namespace != c.Namespace || !p.Executable {
+	if !plan.IsKingbase(p.Rules) || p.Rules == plan.KingbaseTypesRules && !plan.KingbaseTypesVerified(r) || plan.KingbaseStructure(p.Rules) && !plan.KingbaseStructureVerified(r) || p.Target.ProfileID != r.Profile.ID || p.Target.Namespace != c.Namespace || !p.Executable {
 		return nil, artifact.ErrInvalid
 	}
 	m, err := open(ctx, c, r, true)

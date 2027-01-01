@@ -20,6 +20,7 @@ type CounterBinding struct {
 // Counter is the approved target domain. Existing single-binding approvals
 // retain their original representation. PostgreSQL may have many consumers.
 type Counter struct {
+	Dialect   string                 `json:"target_rules,omitempty"`
 	Bindings  []CounterBinding       `json:"bindings,omitempty"`
 	CacheSize int64                  `json:"cache_size,omitempty"`
 	Owner     *catalog.SequenceOwner `json:"owner,omitempty"`
@@ -47,7 +48,7 @@ func (c Contract) Generators() []Entry {
 
 func (o Entry) SequenceDDL() string {
 	g := o.Counter
-	if g.Rule == PostgresContinuation {
+	if g.Rule == PostgresContinuation && g.Dialect == "" || g.Dialect == SQLServerKingbaseRules {
 		if o.Generator == nil {
 			return ""
 		}
@@ -153,6 +154,13 @@ func (p *structurePlanner) generators(entries []Entry) {
 		if dst == nil {
 			continue
 		}
+		if p.contract.Rules == SQLServerKingbaseRules {
+			if o.Kind == "table" {
+				o.refuse("unsupported_identity_column")
+				continue
+			}
+			dst.Dialect, dst.CacheSize = p.contract.Rules, 1
+		}
 		if o.Kind == "table" {
 			o.Counter = dst
 			p.change(o, dst.Column, "reseed_identity", "sealed_restart_seed_and_target_identity_domain", structure.Rule{Kind: "identity", Method: dst.Rule})
@@ -163,6 +171,9 @@ func (p *structurePlanner) generators(entries []Entry) {
 			if !bindSequence(o, d, dst, p.tables) {
 				o.refuse("unverified_sequence_consumer")
 				continue
+			}
+			if dst.Dialect == SQLServerKingbaseRules {
+				dst.Bindings = []CounterBinding{{TableID: dst.TableID, Column: dst.Column, Type: o.Generator.Type}}
 			}
 			p.sequences[d.StableID] = o
 		}

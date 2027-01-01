@@ -14,7 +14,7 @@ import (
 // session. JSON is preserved lexically. JSONB uses each server's native
 // decimal-preserving representation, with exact readback comparison.
 func PostgresSelect(table string, columns []catalog.Column, readback bool) string {
-	var fields, nulls, lengths []string
+	var fields, nulls, lengths, guards []string
 	typed := len(columns) > 0 && columns[0].Postgres != nil
 	room := spool.MaxFrame - 4
 	for _, c := range columns {
@@ -32,8 +32,14 @@ func PostgresSelect(table string, columns []catalog.Column, readback bool) strin
 			room -= 21
 		case "bytea":
 			size = name
+			// SQL Server binary declarations become BYTEA. Check the
+			// approved bound on the server before hex expansion, even
+			// if the destination was edited after loading.
+			if readback && c.MaxBytes > 0 {
+				guards = append(guards, fmt.Sprintf("COALESCE(octet_length(%s),0)<=%d", name, c.MaxBytes))
+			}
 			field = "encode(" + name + ",'hex')"
-		case "numeric", "json", "jsonb", "time", "timestamp", "timestamptz":
+		case "date", "numeric", "json", "jsonb", "time", "timestamp", "timestamptz":
 			field += "::text"
 			size = field
 		default:
@@ -58,7 +64,8 @@ func PostgresSelect(table string, columns []catalog.Column, readback bool) strin
 		if len(lengths) > 0 {
 			charge = strings.Join(lengths, "+")
 		}
-		from += fmt.Sprintf(" CROSS JOIN LATERAL (SELECT (%s)<=%d AS fits OFFSET 0) AS g", charge, room)
+		guards = append(guards, fmt.Sprintf("(%s)<=%d", charge, room))
+		from += " CROSS JOIN LATERAL (SELECT " + strings.Join(guards, " AND ") + " AS fits OFFSET 0) AS g"
 		fields = append(fields, "g.fits")
 	}
 	if readback {

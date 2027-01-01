@@ -21,7 +21,11 @@ import (
 func kbIsolated(t *testing.T, db testkit.Database, d testkit.SQLTarget, bin testkit.Binary, ns string) *migration {
 	t.Helper()
 	m := kbFresh(t, db, d, bin, ns)
-	m.pgApprove(t)
+	if db.Kind == "sqlserver" {
+		m.crossApprove(t, m.crossInspect(t))
+	} else {
+		m.pgApprove(t)
+	}
 	return m
 }
 
@@ -34,6 +38,9 @@ func kbFresh(t *testing.T, db testkit.Database, d testkit.SQLTarget, bin testkit
 		t.Fatal("fixture URL")
 	}
 	u.User = url.UserPassword(ns, password)
+	if db.Kind == "sqlserver" {
+		return sqlKBConfig(db, bin, ns, u.String(), d.CAFile).migration(t)
+	}
 	return pgMigration(t, db, bin, ns, u.String(), d.CAFile)
 }
 
@@ -103,7 +110,11 @@ func TestPostgresKingbaseRecovery(t *testing.T) {
 	db := pgSource25(t)
 	d := testkit.StartSQLTarget(t, "kingbasees")
 	bin := testkit.BuildTagged(t, "dbark", "kingbasees")
-	fault := testkit.BuildTagged(t, "dbark", "kingbasees,dbarkfaults")
+	kbRecovery(t, db, d, bin, testkit.BuildTagged(t, "dbark", "kingbasees,dbarkfaults"))
+}
+
+func kbRecovery(t *testing.T, db testkit.Database, d testkit.SQLTarget, bin, fault testkit.Binary) {
+	t.Helper()
 	t.Run("after_ddl_commit", func(t *testing.T) {
 		const ns = "dbark_preparing_25"
 		m := kbIsolated(t, db, d, bin, ns)
