@@ -8,13 +8,11 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/whynpc9/dbark/internal/faultproxy"
-	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/testkit"
 )
 
@@ -192,51 +190,16 @@ func kbRecovery(t *testing.T, db testkit.Database, d testkit.SQLTarget, bin, fau
 		c.resume(t, nil, false)
 		m.kbReady(t)
 	})
-	for i, tc := range []struct{ name, point, action string }{
-		{"R-T01", "before_claim", "kill"},
-		{"R-T02", "after_claim", "kill"},
-		{"R-T03", "first_row", "cancel"},
-		{"R-T04", "before_receipt", "disconnect"},
-		{"R-T05", "before_commit", "disconnect"},
-		{"R-T06", "before_commit", "drop"},
-		{"R-T07", "before_commit", "delay"},
-		{"R-T12/missing", "after_claim", "kill"},
-		{"R-T12/corrupt", "before_commit", "drop"},
-		{"R-T12/ahead", "before_receipt", "disconnect"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ns := fmt.Sprintf("dbark_recovery_%02d", i)
-			m := kbIsolated(t, db, d, bin, ns)
-			c := kbInterrupted(t, d, m)
-			proxy, err := faultproxy.Start(t.Context(), d.Address)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer proxy.Close()
-			before := c.disrupt(t, fault, tc.point, tc.action, proxy)
-			if err := os.Rename(m.file("approved"), m.file("plan")); err != nil {
-				t.Fatal(err)
-			}
-			if damage, ok := strings.CutPrefix(tc.name, "R-T12/"); ok {
-				m.damageCache(t, damage, before)
-			}
-			if tc.action == "delay" {
-				// Cancelling the wait must leave the old commit UNKNOWN.
-				c.resume(t, proxy, true)
-				c.resume(t, proxy, false)
-			} else {
-				c.resume(t, nil, false)
-			}
-			r, err := load.Read(m.file("run"))
-			if err != nil || r.Identity != before.Identity || !slices.Equal(r.Tables, before.Tables) || r.AttemptID == before.AttemptID ||
-				r.Status != "DATA_LOADED" || r.ReadyForCutover || r.CompletedChunks != 4 || r.LoadedRows != 5 || len(r.UnknownChunks) != 0 {
-				t.Fatal("resume failed to reconstruct original run")
-			}
-			if got := kbSQL(t, d, fmt.Sprintf(`SELECT count(*),count(DISTINCT chunk_id),sum(row_qty),bool_and(completed AND claim_pid=final_pid AND claim_xid=final_xid),
+	exerciseChunkRecovery(t, d.Address, fault, func(t *testing.T, i int) interruptedChunk {
+		ns := fmt.Sprintf("dbark_recovery_%02d", i)
+		m := kbIsolated(t, db, d, bin, ns)
+		return kbInterrupted(t, d, m)
+	}, func(t *testing.T, m *migration) {
+		ns := m.plan.Target.Namespace
+		if got := kbSQL(t, d, fmt.Sprintf(`SELECT count(*),count(DISTINCT chunk_id),sum(row_qty),bool_and(completed AND claim_pid=final_pid AND claim_xid=final_xid),
     (SELECT count(*) FROM %[1]s."TABLE_RECEIPTS"),(SELECT count(*) FROM %[1]s."sale""25") FROM %[1]s."CHUNK_RECEIPTS";`, ns)); got != "4|4|5|t|2|5" {
-				t.Fatal("ledger or native data mismatch", got)
-			}
-			m.kbReady(t)
-		})
-	}
+			t.Fatal("ledger or native data mismatch", got)
+		}
+		m.kbReady(t)
+	})
 }

@@ -111,7 +111,7 @@ func (c Contract) planViews(entries []Entry) ([]string, bool) {
 func (c Contract) compileView(o *Entry, byID map[string]*Entry, review config.ViewOverride, names map[string]string) (*ViewPlan, string) {
 	v := &ViewPlan{ID: o.StableID, Grammar: sqlsyntax.Grammar, Rules: viewRules}
 	pg := c.postgresStructure()
-	if pg || KingbaseStructure(c.Rules) {
+	if pg || KingbaseStructure(c.Rules) || IsOceanBase(c.Rules) {
 		v.Rules = c.Rules
 	}
 	var def sqlsyntax.ViewDefinition
@@ -150,7 +150,9 @@ func (c Contract) compileView(o *Entry, byID map[string]*Entry, review config.Vi
 	v.Dependencies = slices.Compact(v.Dependencies)
 	for i, col := range o.Columns {
 		m := mapping(col)
-		if c.Rules == PostgresDM8Rules {
+		if IsOceanBase(c.Rules) {
+			m = oceanMapping(col, c.Rules)
+		} else if c.Rules == PostgresDM8Rules {
 			m = postgresDMMapping(col)
 		} else if IsKingbase(c.Rules) {
 			m = kingbaseMapping(col, c.Rules)
@@ -159,7 +161,7 @@ func (c Contract) compileView(o *Entry, byID map[string]*Entry, review config.Vi
 			return reject("output_type")
 		}
 		typ := m.Target
-		if col.Type == "tinyint" {
+		if col.Type == "tinyint" && !IsOceanBase(c.Rules) {
 			typ = "SMALLINT"
 		}
 		v.Columns = append(v.Columns, config.ViewColumn{Name: o.Names.Columns[i].Name, Type: typ})
@@ -203,7 +205,11 @@ func (c Contract) compileView(o *Entry, byID map[string]*Entry, review config.Vi
 		return v, ""
 	}
 	v.Supported = true
-	v.StatementBytes = int64(len(viewDDL(*o, sql)))
+	stmt := viewDDL(*o, sql)
+	if IsOceanBase(c.Rules) {
+		stmt, _ = o.OceanBaseViewDDL(sql, "")
+	}
+	v.StatementBytes = int64(len(stmt))
 	v.SelectHash = artifact.SHA256([]byte(sql))
 	return v, sql
 }

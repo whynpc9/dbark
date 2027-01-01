@@ -47,6 +47,9 @@ func newScope(inv catalog.Inventory, mappings []config.SchemaMapping, r profile.
 	d := inv.Discovery
 	s := &Scope{Rules: nameRules, Schemas: mappings, Environment: d.Environment,
 		Unverified: slices.Clone(d.Environment.Unverified)}
+	if IsOceanBase(rules) {
+		s.Rules = oceanNames
+	}
 	if IsKingbase(rules) {
 		s.Rules = kingbaseNames
 	}
@@ -160,11 +163,13 @@ func (p Contract) decideScope(objects []catalog.Object) ([]Entry, *Approval, []s
 		o := &entries[i]
 		*o = Entry{Object: obj, Decision: Auto}
 		pre := prefixes[o.Schema]
-		if (KingbaseStructure(p.Rules) || p.postgresStructure()) && o.Rule != nil {
+		if (KingbaseStructure(p.Rules) || IsOceanBase(p.Rules) || p.postgresStructure()) && o.Rule != nil {
 			// Constraint and default names are table-local in PostgreSQL.
 			// Reserve a deterministic relation name for backing indexes too.
 			o.Names = &NameMap{Name: "dbk_rule_" + artifact.SHA256([]byte(o.StableID))[:32]}
 			o.TargetName = quote(p.Target.Namespace) + "." + quote(o.Names.Name)
+		} else if IsOceanBase(p.Rules) {
+			o.oceanNames(p.Target.Namespace, pre)
 		} else if IsKingbase(p.Rules) {
 			o.kingbaseNames(p.Target.Namespace, pre)
 		} else {
@@ -195,7 +200,7 @@ func (p Contract) decideScope(objects []catalog.Object) ([]Entry, *Approval, []s
 				index[key] = o
 			}
 		}
-		if !KingbaseStructure(p.Rules) && !p.postgresStructure() || o.Rule == nil {
+		if !KingbaseStructure(p.Rules) && !IsOceanBase(p.Rules) && !p.postgresStructure() || o.Rule == nil {
 			collide(before, pre+o.Name)
 		}
 		collide(after, o.Names.Name)
@@ -241,8 +246,22 @@ func (p Plan) validScope() bool {
 		return true
 	}
 	kingbase := IsKingbase(p.Rules)
-	if p.Scope == nil || (kingbase && (p.Scope.Rules != kingbaseNames || !p.validKingbase())) || !kingbase && p.Scope.Rules != nameRules {
+	if p.Scope == nil {
 		return false
+	}
+	switch {
+	case kingbase:
+		if p.Scope.Rules != kingbaseNames || !p.validKingbase() {
+			return false
+		}
+	case IsOceanBase(p.Rules):
+		if p.Scope.Rules != oceanNames || !p.validOceanBase() {
+			return false
+		}
+	default:
+		if p.Scope.Rules != nameRules {
+			return false
+		}
 	}
 	c := config.Config{Policy: p.Policy}
 	c.Policy.Exclusions = slices.Clone(c.Policy.Exclusions)

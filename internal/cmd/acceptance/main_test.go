@@ -67,11 +67,17 @@ func TestIndependentCrossRoutes(t *testing.T) {
 	for _, pair := range []struct{ name, root, release string }{
 		{"sqlserver-kingbasees", "SQLServerKingbase", "Kingbase"},
 		{"postgresql-dm8", "PostgresDM8", "DM8"},
+		{"sqlserver-oceanbase_mysql", "SQLServerOceanBase", "OceanBase"},
+		{"postgresql-oceanbase_mysql", "PostgresOceanBase", "OceanBase"},
 	} {
 		r, ok := suite(pair.name)
-		if !ok || r.validate() != nil || r.Source+"-"+r.Target != pair.name || r.Target != r.Tags ||
-			!slices.Equal(r.Env, []string{"DBARK_INTEGRATION=1", "DBARK_" + strings.ToUpper(r.Target) + "_INTEGRATION=1"}) ||
-			r.Pilot != "cmd/dbark.TestPilot"+pair.root {
+		tag, pilot := r.Target, "cmd/dbark.TestPilot"+pair.root
+		if pair.release == "OceanBase" {
+			tag, pilot = "oceanbase", "cmd/dbark.Test"+pair.root+"/Pilot"
+		}
+		if !ok || r.validate() != nil || r.Source+"-"+r.Target != pair.name || tag != r.Tags ||
+			!slices.Equal(r.Env, []string{"DBARK_INTEGRATION=1", "DBARK_" + strings.ToUpper(tag) + "_INTEGRATION=1"}) ||
+			r.Pilot != pilot {
 			t.Fatal("missing independent acceptance suite", pair.name)
 		}
 		for _, tc := range r.Cases {

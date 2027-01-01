@@ -139,7 +139,7 @@ func domains(o plan.Entry) []Domain {
 
 func EncodingFor(rules string) string {
 	switch rules {
-	case plan.SQLServerKingbaseRules, plan.PostgresDM8Rules:
+	case plan.SQLServerKingbaseRules, plan.PostgresDM8Rules, plan.SQLServerOceanBaseRules, plan.PostgresOceanBaseRules:
 		return rules
 	case plan.KingbaseStructureRules:
 		return "postgresql_structure_v3"
@@ -413,5 +413,5 @@ func (e envelope) open(p plan.Plan, key cipher.AEAD) (Manifest, error) {
 // A composite integer key remains a real constraint but cannot be used
 // as a one-dimensional range cursor. PG v3 seals its whole table instead.
 func spoolKey(p plan.Plan, o plan.Entry) bool {
-	return len(o.PrimaryKey) == 0 || plan.KingbaseStructure(p.Rules) && len(o.PrimaryKey) > 1 && o.Spool
+	return len(o.PrimaryKey) == 0 || (plan.KingbaseStructure(p.Rules) || plan.IsOceanBase(p.Rules)) && len(o.PrimaryKey) > 1 && o.Spool
 }

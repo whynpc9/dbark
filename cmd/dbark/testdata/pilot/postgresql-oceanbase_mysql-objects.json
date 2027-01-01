@@ -1,0 +1,15 @@
+[
+  {"schema":"src","kind":"table","name":"account29"},
+  {"schema":"src","kind":"unique_constraint","parent":"account29","name":"external29"},
+  {"schema":"src","kind":"table","name":"bill29"},
+  {"schema":"src","kind":"default_constraint","parent":"bill29","name":"units"},
+  {"schema":"src","kind":"foreign_key_constraint","parent":"bill29","name":"owner29"},
+  {"schema":"src","kind":"check_constraint","parent":"bill29","name":"valid29"},
+  {"schema":"src","kind":"index","parent":"bill29","name":"sort29"},
+  {"schema":"src","kind":"table","name":"heap29"},
+  {"schema":"src","kind":"table","name":"empty29"},
+  {"schema":"src","kind":"index","parent":"bill29","name":"price30"},
+  {"schema":"src","kind":"view","name":"lines29"},
+  {"schema":"src","kind":"view","name":"recent30"},
+  {"schema":"src","kind":"view","name":"echo29"}
+]

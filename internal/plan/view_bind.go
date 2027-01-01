@@ -77,6 +77,9 @@ func (b *viewBinder) relation(r sqlsyntax.Relation, left bool, used map[string]b
 			return
 		}
 		found = viewRelation{source: o, schema: schema, name: name, alias: "T" + strconv.Itoa(len(b.relations)), sql: o.TargetName, nullable: left}
+		if IsOceanBase(b.plan.Rules) {
+			found.alias = quote(found.alias)
+		}
 		if stage, ok := b.names[id]; ok {
 			found.sql = quote(stage)
 		}
@@ -185,6 +188,10 @@ func (b *viewBinder) compile(q *sqlsyntax.Query) string {
 	}
 	for _, item := range q.Select {
 		e := item.Expr
+		if IsOceanBase(b.plan.Rules) && (e.Kind != "column" && e.Kind != "star" || len(q.GroupBy) > 0) {
+			b.fail(e.Span, e.Kind, "projection_semantics")
+			return ""
+		}
 		if e.Kind == "star" {
 			for _, f := range b.fields[e] {
 				if !b.outputColumn(q, e, len(projection), f.name, f.col) {
@@ -216,6 +223,13 @@ func (b *viewBinder) compile(q *sqlsyntax.Query) string {
 	if len(projection) != len(b.output.Columns) {
 		b.fail(q.Select[0].Expr.Span, "SELECT", "projection_width")
 		return ""
+	}
+	if IsOceanBase(b.plan.Rules) {
+		// The target publishes this query through a run-specific derived
+		// table. Even a join that selects two IDs needs unique field names.
+		for i := range projection {
+			projection[i] += " AS " + quote(b.output.Names.Columns[i].Name)
+		}
 	}
 	var out strings.Builder
 	out.WriteString("SELECT " + strings.Join(projection, ", "))

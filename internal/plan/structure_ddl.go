@@ -60,6 +60,9 @@ func (o Entry) StructureSteps() ([]StructureStep, error) {
 		d := it.Rule
 		switch d.Kind {
 		case structure.Index:
+			if IsOceanBase(o.Layout.Rules) {
+				continue // OceanBase creates indexes inline before loading any data.
+			}
 			create := "CREATE "
 			if d.Unique {
 				create += "UNIQUE "

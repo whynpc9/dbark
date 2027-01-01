@@ -68,6 +68,25 @@ func (b *viewBinder) expr(e *sqlsyntax.Expr) viewValue {
 // Operators originate in the grammar. Types below come from the catalog or
 // a checked rule, never from the spelling of an output column in an override.
 func (b *viewBinder) evaluate(e *sqlsyntax.Expr) viewValue {
+	if IsOceanBase(b.plan.Rules) {
+		// Admit only fields and predicates whose operators and result types
+		// agree. In particular / and || have different MySQL semantics.
+		switch e.Kind {
+		case "column", "number", "is_null":
+		case "unary":
+			if e.Text != "NOT" {
+				return viewValue{}
+			}
+		case "binary":
+			switch e.Text {
+			case "AND", "OR", "=", "<", ">", "<=", ">=", "<>", "!=":
+			default:
+				return viewValue{}
+			}
+		default:
+			return viewValue{}
+		}
+	}
 	switch e.Kind {
 	case "column":
 		f := b.fields[e][0]

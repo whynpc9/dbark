@@ -131,6 +131,7 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;`)
 	d.Admin(t, `CREATE DATABASE dbark_probe CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
 CREATE USER 'dbark_probe'@'%' IDENTIFIED BY '`+d.probe+`';
 GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,DROP ON dbark_probe.* TO 'dbark_probe'@'%';
+GRANT SELECT ON oceanbase.DBA_OBJECTS TO 'dbark_probe'@'%';
 GRANT SELECT ON oceanbase.DBA_OB_TENANTS TO 'dbark_probe'@'%';
 GRANT SELECT ON oceanbase.DBA_OB_TABLE_LOCATIONS TO 'dbark_probe'@'%';
 GRANT SELECT ON oceanbase.GV$OB_LOCKS TO 'dbark_probe'@'%';

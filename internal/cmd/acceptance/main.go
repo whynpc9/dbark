@@ -37,6 +37,10 @@ func main() {
 
 func suite(name string) (route, bool) {
 	switch name {
+	case "sqlserver-oceanbase_mysql":
+		return sqlServerOceanBase(), true
+	case "postgresql-oceanbase_mysql":
+		return postgresOceanBase(), true
 	case "sqlserver-kingbasees":
 		return sqlServerKingbase(), true
 	case "postgresql-dm8":

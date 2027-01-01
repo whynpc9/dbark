@@ -102,16 +102,21 @@ func (r Record) Validate(source, target string) error {
 			return errors.New("missing fixture hash")
 		}
 	}
-	identity := "validated"
+	identity, sequence := "validated", "validated"
 	if source == "postgresql" || target == "kingbasees" {
 		// SERIAL and explicit nextval defaults use the sequence proof.
 		// No identity column is included in this route's pilot.
 		identity = "not_applicable"
 	}
+	if target == "oceanbase_mysql" {
+		// The pilot uses application-supplied keys. The refusal matrix
+		// covers both identity and sequence continuation separately.
+		identity, sequence = "not_applicable", "not_applicable"
+	}
 	if len(r.Inputs) == 0 || r.Seed == 0 || r.Encoding == "" || r.Mapping == "" || !slices.Contains([]string{"immutable_source", "frozen_writes"}, r.Evidence) ||
 		r.Proof != "independent_scan" || r.Mode != "sorted_row_digest_multiset" || r.Observed != r.Approved+r.Outside || r.Outside < 0 ||
 		r.Approved < len(r.Tables)+len(r.Views) || len(r.Tables) == 0 || len(r.Views) == 0 ||
-		r.Constraints != "validated" || r.Identity != identity || r.Sequence != "validated" ||
+		r.Constraints != "validated" || r.Identity != identity || r.Sequence != sequence ||
 		!slices.Contains([]string{"passed", "passed_with_approved_changes"}, r.Conclusion) ||
 		!r.Ready || r.Unknown != 0 || r.Handoff != "WRITES_OPEN" {
 		return errors.New("incomplete pilot verification")

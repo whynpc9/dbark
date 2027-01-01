@@ -63,7 +63,7 @@ func (p *structurePlanner) change(o *Entry, column int, action, impact string, t
 		delete(p.requests, k)
 		c.Ref = r.Ref
 		rules := structureRules
-		if IsKingbaseTyped(p.contract.Rules) || p.contract.Rules == PostgresDM8Rules {
+		if IsKingbaseTyped(p.contract.Rules) || p.contract.Rules == PostgresDM8Rules || IsOceanBase(p.contract.Rules) {
 			rules = p.contract.Rules
 		}
 		c.Hash, _ = artifact.Hash(struct {
@@ -101,7 +101,7 @@ func (c Contract) planStructures(entries []Entry) bool {
 func (p *structurePlanner) layouts(entries []Entry) {
 	c := p.contract
 	pg := c.postgresStructure()
-	if !IsKingbase(c.Rules) {
+	if !IsKingbase(c.Rules) && !IsOceanBase(c.Rules) {
 		rejectDuplicateIndexes(entries)
 	}
 	for i := range entries {
@@ -111,12 +111,12 @@ func (p *structurePlanner) layouts(entries []Entry) {
 		}
 		p.tables[[2]string{o.Schema, o.Name}] = o
 		o.Layout = &Layout{Rules: structureRules}
-		if pg || KingbaseStructure(c.Rules) {
+		if pg || KingbaseStructure(c.Rules) || IsOceanBase(c.Rules) {
 			o.Layout.Rules = c.Rules
 		}
 		for j, col := range o.Columns {
 			if col.Generated != nil {
-				if KingbaseStructure(c.Rules) {
+				if KingbaseStructure(c.Rules) || IsOceanBase(c.Rules) {
 					p.pgGenerated(o, col)
 				} else {
 					p.generated(o, j)
@@ -127,7 +127,7 @@ func (p *structurePlanner) layouts(entries []Entry) {
 			p.pgPrimary(o)
 			continue
 		}
-		if !IsKingbase(c.Rules) && c.FormatVersion >= DirectVersion && len(o.PrimaryKey) == 0 && o.PrimaryIndex == nil && c.Policy.NoStableKey == "table_generation" {
+		if !IsKingbase(c.Rules) && !IsOceanBase(c.Rules) && c.FormatVersion >= DirectVersion && len(o.PrimaryKey) == 0 && o.PrimaryIndex == nil && c.Policy.NoStableKey == "table_generation" {
 			o.Direct = &Direct{Strategy: "table_generation", OnInterruption: "restart_whole_table", Publication: "full_verify_then_rename"}
 		}
 		o.Spool = c.FormatVersion >= PackageVersion && len(o.PrimaryKey) == 0 && o.PrimaryIndex == nil && c.Policy.NoStableKey == "table_spool"
@@ -137,7 +137,13 @@ func (p *structurePlanner) layouts(entries []Entry) {
 			o.refuse("nonstandard_primary_key")
 		}
 	}
-	if pg {
+	if IsOceanBase(c.Rules) {
+		for i := range entries {
+			if o := &entries[i]; o.Decision != Excluded && (o.Kind == "sequence" || o.HasGenerator() || slices.ContainsFunc(o.Columns, func(c catalog.Column) bool { return slices.Contains(c.Features, "identity") })) {
+				o.refuse("generator_continuation_unverified")
+			}
+		}
+	} else if pg {
 		p.pgSequences(entries)
 	} else if c.FormatVersion >= GeneratorVersion {
 		p.generators(entries)
@@ -310,6 +316,9 @@ func (p *structurePlanner) member(o, t *Entry) structure.Rule {
 	}
 	switch d.Kind {
 	case structure.Index, structure.Unique:
+		if IsOceanBase(p.contract.Rules) {
+			oceanIndex(o, t, d, p.contract.Rules)
+		}
 		if p.contract.postgresStructure() {
 			return p.pgIndex(o, t, d)
 		}
@@ -383,7 +392,7 @@ func (p *structurePlanner) index(o, t *Entry, d structure.Rule) structure.Rule {
 		allNullable = allNullable && c.Nullable
 		nullable = nullable || c.Nullable
 	}
-	if KingbaseStructure(p.contract.Rules) {
+	if KingbaseStructure(p.contract.Rules) || IsOceanBase(p.contract.Rules) {
 		d.Method = "btree"
 		if d.Unique {
 			d.Nulls = structure.Distinct
@@ -432,7 +441,7 @@ func (p *structurePlanner) foreign(o, t *Entry, d structure.Rule) structure.Rule
 	}
 	valid := slices.Equal(r.Columns, parent.Physical().PrimaryKey)
 	for _, it := range parent.Layout.Items {
-		if (it.Rule.Kind == structure.Unique || KingbaseStructure(p.contract.Rules) && it.Rule.Kind == structure.Index && it.Rule.Unique) && slices.EqualFunc(it.Rule.Keys, r.Columns, func(k structure.Key, name string) bool { return k.Name == name }) {
+		if (it.Rule.Kind == structure.Unique || (KingbaseStructure(p.contract.Rules) || IsOceanBase(p.contract.Rules)) && it.Rule.Kind == structure.Index && it.Rule.Unique) && slices.EqualFunc(it.Rule.Keys, r.Columns, func(k structure.Key, name string) bool { return k.Name == name }) {
 			valid = true
 		}
 	}

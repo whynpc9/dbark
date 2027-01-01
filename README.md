@@ -10,6 +10,8 @@ dbark 是用 Go 编写的离线全量迁移 CLI。它检查 SQL Server 和 Postg
 | PostgreSQL → KingbaseES | [记录与黄金值](evidence/pilot/postgresql-kingbasees/README.md) | [试点手册](docs/postgresql-kingbasees-pilot.md) |
 | SQL Server → KingbaseES | [记录与黄金值](evidence/pilot/sqlserver-kingbasees/README.md) | [交叉线路操作步骤](docs/cross-routes.md) |
 | PostgreSQL → DM8 | [记录与黄金值](evidence/pilot/postgresql-dm8/README.md) | [交叉线路操作步骤](docs/cross-routes.md) |
+| SQL Server → OceanBase MySQL | [记录与黄金值](evidence/pilot/sqlserver-oceanbase_mysql/README.md) | [直连迁移手册](docs/oceanbase-mysql.md) |
+| PostgreSQL → OceanBase MySQL | [记录与黄金值](evidence/pilot/postgresql-oceanbase_mysql/README.md) | [直连迁移手册](docs/oceanbase-mysql.md) |
 
 ## 构建与运行
 
@@ -39,6 +41,10 @@ bin/dbark check-config --config examples/postgresql-kingbasees.yaml
 支持高精度小数、时间、UUID、二进制、文本、布尔、JSON 和 JSONB。单列整数主键可按范围读取，复合整数主键和无键表使用加密整表暂存。支持受控的 B-tree、唯一约束、外键、整数 CHECK 与默认值、存储生成列和普通视图。金仓对可空唯一键的 NULL 处理可能与 PostgreSQL 17 不同，计划会要求逐项审批。包含序列时还须冻结分配并声明每个序列的使用范围。
 
 按物理表分别读取分区和继承层级，展平成独立表前须逐表批准。负尺度等会改变未来写入行为的小数声明也须逐列批准。保持源库停写和目标独占。每条目标连接都检查空串与 NULL 的处理。见[操作步骤、实库结果和故障恢复记录](evidence/postgresql-kingbasees/README.md)。该线路仅支持全量校验，未开放清理和自动接管。
+
+## SQL Server 和 PostgreSQL → OceanBase MySQL
+
+用 `make build TAGS=oceanbase` 构建，选择 [SQL Server 配置](examples/sqlserver-oceanbase_mysql.yaml)或 [PostgreSQL 配置](examples/postgresql-oceanbase_mysql.yaml)。两条线路使用独立的 v14 映射规则，直连 OceanBase CE 4.3.5.6 可写 MySQL 用户租户。要求同名账号、专用空库、停写和全量校验。使用强一致回执、单行预编译写入和加密整表暂存。自增和序列续接会阻断计划。`LOAD DATA` 和外部加载器保持关闭。见[探测权限、类型边界和隐式提交恢复步骤](docs/oceanbase-mysql.md)。
 
 ## SQL Server → KingbaseES 和 PostgreSQL → DM8
 
@@ -298,6 +304,8 @@ make integration-keyless    # 无键表整表重跑、改名协调与重复行�
 make integration-package    # 单表 spool、完整包恢复、离线导入与敏感工件保护
 make cross TAGS=dm8    # 六个平台的 DM8 探测构建与导入检查
 make integration-kingbasees  # 还需 GOKB_ZIP 和 DBARK_TEST_KINGBASE_SERVER
+make acceptance ROUTE=sqlserver-oceanbase_mysql
+make acceptance ROUTE=postgresql-oceanbase_mysql
 make integration-oceanbase   # 要求已有锁定版本的 OceanBase CE 镜像
 ```
 

@@ -12,91 +12,11 @@ import (
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/target"
+	"github.com/whynpc9/dbark/internal/target/receipts"
 )
 
-func (m *migration) eachPublication(ctx context.Context, q reader, visit func(load.Generation, string, string, int, int64) error) error {
-	return each(ctx, q, "SELECT table_id,run_id,generation_no,physical_id,table_hash,chunk_qty,row_qty FROM "+m.table(publications), func(rows *sql.Rows) error {
-		var g load.Generation
-		var run, digest string
-		var n int
-		var count int64
-		if err := rows.Scan(&g.TableID, &run, &g.Number, &g.PhysicalID, &digest, &n, &count); err != nil {
-			return err
-		}
-		return visit(g, run, digest, n, count)
-	})
-}
-
-// A single attempt schedules tables serially. Only the first unpublished
-// table can have committed chunks. A later receipt would prove that the
-// ledger no longer describes an execution of the approved schedule.
-func (m *migration) ledger(ctx context.Context, q reader, b load.Binding, p plan.Plan, sealed capture.Manifest, status string) (load.Ledger, int64, error) {
-	out := load.Ledger{Status: status, Completed: map[string]bool{}, Published: map[string]bool{}}
-	entries := p.Tables()
-	type position struct{ table, chunk int }
-	tables := map[string]int{}
-	expected := map[string]position{}
-	for i, t := range sealed.Tables {
-		tables[t.ID] = i
-		for j, c := range t.Chunks {
-			expected[c.ID] = position{i, j}
-		}
-	}
-	err := m.eachPublication(ctx, q, func(g load.Generation, run, digest string, n int, count int64) error {
-		i, ok := tables[g.TableID]
-		if !ok || out.Published[g.TableID] || run != b.RunID || b.Tables[i] != g {
-			return target.ErrReceipt
-		}
-		t := sealed.Tables[i]
-		want, err := artifact.Hash(t)
-		if err != nil || digest != want || count != t.Rows || n != len(t.Chunks) {
-			return target.ErrReceipt
-		}
-		out.Published[t.ID] = true
-		return nil
-	})
-	if err != nil {
-		return out, 0, err
-	}
-	var total int64
-	err = each(ctx, q, "SELECT "+receiptFields+" FROM "+m.table(chunks), func(rows *sql.Rows) error {
-		var r receipt
-		if err := r.scan(rows); err != nil {
-			return err
-		}
-		pos, ok := expected[r.ID]
-		if !ok || out.Completed[r.ID] {
-			return target.ErrReceipt
-		}
-		i := pos.table
-		w, err := b.Identity.Work(entries[i], b.Tables[i], sealed.Tables[i].Chunks[pos.chunk])
-		if err != nil || !r.matches(b.RunID, w) {
-			return target.ErrReceipt
-		}
-		out.Completed[r.ID] = true
-		total += r.Rows
-		return nil
-	})
-	if err != nil {
-		return out, 0, err
-	}
-	if status == "PREPARING" && (len(out.Completed) > 0 || len(out.Published) > 0) {
-		return out, 0, target.ErrReceipt
-	}
-	pending := false
-	for _, t := range sealed.Tables {
-		published := out.Published[t.ID]
-		if published && pending || !published && status != "LOADING" && status != "PREPARING" {
-			return out, 0, target.ErrReceipt
-		}
-		for _, c := range t.Chunks {
-			if published && !out.Completed[c.ID] || pending && out.Completed[c.ID] {
-				return out, 0, target.ErrReceipt
-			}
-		}
-		pending = !published
-	}
-	return out, total, nil
+func (m *migration) book() receipts.Tables {
+	return receipts.Tables{Select: "SELECT ", Chunks: m.table(chunks), Generations: m.table(generations), Publications: m.table(publications)}
 }
 
 func (m *migration) InspectLoad(ctx context.Context, _ string, b *load.Binding, p plan.Plan, sealed capture.Manifest, freeze func() error) (load.Ledger, error) {
@@ -116,7 +36,7 @@ func (m *migration) InspectLoad(ctx context.Context, _ string, b *load.Binding, 
 	if status != "PREPARING" && status != "LOADING" && status != "DATA_LOADED" {
 		return empty, artifact.ErrInvalid
 	}
-	ledger, _, err := m.ledger(ctx, tx, *b, p, sealed, status)
+	ledger, _, err := m.book().Check(ctx, tx, *b, p, sealed, status)
 	if err != nil {
 		return empty, err
 	}
@@ -165,7 +85,7 @@ func (m *migration) CompleteTable(ctx context.Context, g load.Generation, t capt
 	}
 	// Validate the prospective publication, including empty tables, inside
 	// its transaction. No local number of successful sends authorizes it.
-	if _, _, err := m.ledger(ctx, tx, b, m.plan, m.sealed, status); err != nil {
+	if _, _, err := m.book().Check(ctx, tx, b, m.plan, m.sealed, status); err != nil {
 		return err
 	}
 	beforeTableCommit()
@@ -186,7 +106,7 @@ func (m *migration) Loaded(ctx context.Context, tables, completed int, rows int6
 	if err != nil || status != "LOADING" {
 		return errors.Join(artifact.ErrInvalid, err)
 	}
-	ledger, total, err := m.ledger(ctx, tx, b, m.plan, m.sealed, "DATA_LOADED")
+	ledger, total, err := m.book().Check(ctx, tx, b, m.plan, m.sealed, "DATA_LOADED")
 	if err != nil || len(ledger.Published) != tables || len(ledger.Completed) != completed || total != rows {
 		return errors.Join(target.ErrReceipt, err)
 	}
@@ -244,73 +164,9 @@ func (m *migration) Progress(ctx context.Context, _ string, b load.Binding) (loa
 		}
 		return p, m.control.clean()
 	}
-	type observed struct {
-		g         load.Generation
-		hash      string
-		chunks    int
-		rows      int64
-		published bool
-	}
-	expected := map[string]*observed{}
-	for _, g := range b.Tables {
-		expected[g.TableID] = &observed{g: g}
-	}
-	err = each(ctx, tx, "SELECT table_id,generation_no,physical_id,run_id,table_hash FROM "+m.table(generations), func(rows *sql.Rows) error {
-		var run, hash string
-		var g load.Generation
-		if err := rows.Scan(&g.TableID, &g.Number, &g.PhysicalID, &run, &hash); err != nil {
-			return err
-		}
-		o := expected[g.TableID]
-		if run != b.RunID || o == nil || g != o.g || g.PhysicalID <= 0 || len(hash) != 64 || o.hash != "" {
-			return artifact.ErrInvalid
-		}
-		o.hash = hash
-		return nil
-	})
+	p, err = m.book().Progress(ctx, tx, b, p.Status)
 	if err != nil {
 		return p, err
-	}
-	err = each(ctx, tx, "SELECT "+receiptFields+" FROM "+m.table(chunks), func(rows *sql.Rows) error {
-		var r receipt
-		if err := r.scan(rows); err != nil {
-			return err
-		}
-		o := expected[r.generation.TableID]
-		if o == nil || p.Status == "PREPARING" {
-			return target.ErrReceipt
-		}
-		w, err := b.Identity.Work(plan.Entry{}, o.g, capture.Chunk{ID: r.ID, Rows: r.Rows, Digest: r.Digest})
-		if err != nil || !r.matches(b.RunID, w) {
-			return target.ErrReceipt
-		}
-		o.chunks++
-		o.rows += r.Rows
-		return nil
-	})
-	if err != nil {
-		return p, err
-	}
-	err = m.eachPublication(ctx, tx, func(g load.Generation, run, digest string, n int, count int64) error {
-		o := expected[g.TableID]
-		if o == nil || run != b.RunID || g != o.g || digest != o.hash || n <= 0 || n != o.chunks || count != o.rows {
-			return target.ErrReceipt
-		}
-		o.published = true
-		return nil
-	})
-	if err != nil {
-		return p, err
-	}
-	pending := false
-	for _, g := range b.Tables {
-		o := expected[g.TableID]
-		if o.hash == "" || pending && o.chunks != 0 || !o.published && p.Status != "LOADING" && p.Status != "PREPARING" {
-			return p, target.ErrReceipt
-		}
-		pending = !o.published
-		p.CompletedChunks += o.chunks
-		p.LoadedRows += o.rows
 	}
 	return p, m.control.clean()
 }

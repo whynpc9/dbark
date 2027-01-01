@@ -1,0 +1,29 @@
+-- Disposable PostgreSQL database with UTC instants and exact decimal text.
+CREATE SCHEMA src;
+CREATE TABLE src.account29 (
+  id integer PRIMARY KEY, external_id integer,
+  CONSTRAINT external29 UNIQUE NULLS NOT DISTINCT(external_id));
+CREATE TABLE src.bill29 (
+  id integer PRIMARY KEY,
+  acct integer NOT NULL, units integer NOT NULL DEFAULT 1, price integer NOT NULL,
+  extended integer GENERATED ALWAYS AS (units * price) STORED, amount numeric(38,8),
+  posted timestamptz(6), label text, payload bytea,
+  CONSTRAINT owner29 FOREIGN KEY(acct) REFERENCES src.account29(id));
+ALTER TABLE src.bill29 ADD CONSTRAINT valid29 CHECK(units>0) NOT VALID;
+CREATE INDEX price30 ON src.bill29(price);
+CREATE INDEX sort29 ON src.bill29(acct,id);
+CREATE TABLE src.heap29(n integer, memo varchar(16));
+CREATE TABLE src.empty29(id bigint PRIMARY KEY);
+INSERT INTO src.account29 VALUES (7,NULL),(8,8);
+INSERT INTO src.bill29(id,acct,units,price,amount,posted,label,payload)
+VALUES (701,7,1+{{seed}}*48271%9,11,-123456789012345678901234567890.12345678,'2024-03-01 07:59:59.123456+08','中文🧪é  ',decode('00ff0100','hex'));
+INSERT INTO src.bill29(id,acct,units,price,amount,posted,label,payload)
+VALUES (702,7,3,19,0.00000001,'2000-01-01 00:00:00+00','',''::bytea);
+INSERT INTO src.bill29(id,acct,units,price) VALUES(703,8,2,7);
+INSERT INTO src.heap29 VALUES (4,'NEVER_LOG'),(NULL,NULL),(4,'NEVER_LOG'),(NULL,NULL),(0,'');
+CREATE VIEW src.lines29 AS
+ SELECT b.id,a.id AS acct,b.extended
+ FROM src.bill29 b JOIN src.account29 a ON b.acct=a.id;
+CREATE VIEW src.recent30 AS
+ SELECT id,acct,extended FROM src.lines29 WHERE acct=7;
+CREATE VIEW src.echo29 AS SELECT n,memo FROM src.heap29;

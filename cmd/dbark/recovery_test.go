@@ -1,4 +1,4 @@
-//go:build dm8 || kingbasees
+//go:build dm8 || kingbasees || oceanbase
 
 package main_test
 
@@ -317,5 +317,50 @@ func (p pausedChunk) proceed(t *testing.T, m *migration, code int) {
 	m.safe(t, p.out.String())
 	if got := p.cmd.ProcessState.ExitCode(); got != code {
 		t.Fatalf("interrupted writer exit %d, want %d", got, code)
+	}
+}
+
+// Each route uses its own native waiter and committed-data assertions.
+func exerciseChunkRecovery(t *testing.T, address string, fault testkit.Binary, fixture func(*testing.T, int) interruptedChunk, confirm func(*testing.T, *migration)) {
+	t.Helper()
+	for i, tc := range []struct{ name, point, action string }{
+		{"R-T01", "before_claim", "kill"},
+		{"R-T02", "after_claim", "kill"},
+		{"R-T03", "first_row", "cancel"},
+		{"R-T04", "before_receipt", "disconnect"},
+		{"R-T05", "before_commit", "disconnect"},
+		{"R-T06", "before_commit", "drop"},
+		{"R-T07", "before_commit", "delay"},
+		{"R-T12/missing", "after_claim", "kill"},
+		{"R-T12/corrupt", "before_commit", "drop"},
+		{"R-T12/ahead", "before_receipt", "disconnect"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := fixture(t, i)
+			m := c.migration
+			proxy, err := faultproxy.Start(t.Context(), address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer proxy.Close()
+			before := c.disrupt(t, fault, tc.point, tc.action, proxy)
+			m.planForResume(t)
+			if damage, ok := strings.CutPrefix(tc.name, "R-T12/"); ok {
+				m.damageCache(t, damage, before)
+			}
+			if tc.action == "delay" {
+				// Cancelling the wait must leave the old commit UNKNOWN.
+				c.resume(t, proxy, true)
+				c.resume(t, proxy, false)
+			} else {
+				c.resume(t, nil, false)
+			}
+			r, err := load.Read(m.file("run"))
+			if err != nil || r.Identity != before.Identity || !slices.Equal(r.Tables, before.Tables) || r.AttemptID == before.AttemptID ||
+				r.Status != "DATA_LOADED" || r.ReadyForCutover || r.CompletedChunks != 4 || r.LoadedRows != 5 || len(r.UnknownChunks) != 0 {
+				t.Fatal("resume failed to reconstruct original run")
+			}
+			confirm(t, m)
+		})
 	}
 }

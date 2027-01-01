@@ -1,4 +1,4 @@
-//go:build dm8 || kingbasees
+//go:build dm8 || kingbasees || oceanbase
 
 package main_test
 
@@ -101,7 +101,7 @@ func (m *migration) packageProof(t *testing.T, drop string, emptyTarget func(*te
 	}
 	first := m.exportPackage(t, "first")
 	fault := *m
-	fault.bin = testkit.BuildTagged(t, "dbark", m.plan.Target.Kind+",dbarkfaults")
+	fault.bin = testkit.BuildTagged(t, "dbark", targetTag(m.plan.Target.Kind)+",dbarkfaults")
 	fault.env = append(slices.Clone(m.env), "DBARK_TEST_POINT=after_package_seal")
 	if fault.cli(t, 99, m.exportArgs("offline")...) != "" {
 		t.Fatal("published unconfirmed seal")

@@ -1,0 +1,35 @@
+format_version: 1
+source:
+  kind: sqlserver
+  dsn_env: MIGRATE_SOURCE_DSN
+  schemas: [dbo]
+target:
+  kind: oceanbase_mysql
+  dsn_env: MIGRATE_TARGET_DSN
+  namespace: migration_target
+  schema_mappings:
+    - source: dbo
+  # 将同一轮实测的 profile.json 和 evidence.json 放在此目录。
+  profile_file: ./profiles/oceanbase_mysql/profile.json
+policy:
+  consistency: frozen_writes
+  existing_objects: fail
+  no_stable_key: table_spool
+  unsupported: fail
+  allow_lossy: false
+  auto_takeover: false
+verification:
+  level: full
+  views: result_validated
+  content_mode: sorted_row_digest_multiset
+  source_proof: independent_scan
+limits:
+  workers: 2
+  batch_rows: 500
+  chunk_target_rows: 20000
+security:
+  tls_verify: true
+  log_row_values: false
+  spool_dir: ./private_spool
+  sensitive_artifacts_encryption: required
+  encryption_key_env: MIGRATE_ARTIFACT_KEY

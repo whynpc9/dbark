@@ -2,7 +2,6 @@ package plan
 
 import (
 	"fmt"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -272,84 +271,7 @@ func (p Plan) buildKingbase(entries []Entry, r profile.Report) (Plan, error) {
 		p.Blockers = append(p.Blockers, "unsupported_route_policy")
 		p.Executable = false
 	}
-	usedApprovals := 0
-	for _, e := range entries {
-		if e.Decision == Excluded {
-			p.Objects = append(p.Objects, e)
-			continue
-		}
-		ddl, maps, reasons := kingbaseObject(e, p.Rules)
-		e.Mappings = maps
-		pending, err := e.approveTypes(p.Target, p.Policy.TypeApprovals)
-		if err != nil {
-			return Plan{}, err
-		}
-		if e.TypeApprovalHash != "" && !pending {
-			usedApprovals++
-		}
-		e.BehaviorChanged = e.TypeApprovalHash != "" || len(e.Changes) > 0
-		e.Reasons = append(e.Reasons, reasons...)
-		caps := r.Profile.Capabilities
-		if ddl != "" && e.Kind == "table" {
-			binds, insert := e.writeShape()
-			if n := caps["max_bind_parameters"].VerifiedCount; n > 0 && binds > n {
-				e.refuse("bind_limit")
-			}
-			if n := caps["max_statement_bytes"].VerifiedBytes; n > 0 && max(int64(len(ddl)), insert) > n {
-				e.refuse("statement_limit")
-			}
-		}
-		if n := caps["max_statement_bytes"].VerifiedBytes; n > 0 && KingbaseStructure(p.Rules) {
-			if int64(len(ddl)) > n || int64(len(e.SequenceOwnership())) > n || e.Conversion != nil && e.Conversion.StatementBytes > n {
-				e.refuse("statement_limit")
-			}
-			steps, err := e.StructureSteps()
-			if err != nil || slices.ContainsFunc(steps, func(s StructureStep) bool { return int64(len(s.SQL)) > n }) {
-				e.refuse("statement_limit")
-			}
-		}
-		if len(p.Target.Unsupported) > 0 {
-			e.refuse("unsupported_capability")
-		}
-		switch {
-		case e.Exclusion != nil:
-			e.Decision = OverrideRequired
-			e.refuse("exclusion_approval_required")
-		case len(e.Reasons) > 0:
-			e.Decision = Blocked
-		case e.structurePending() || pending:
-			e.Decision = OverrideRequired
-			if e.structurePending() {
-				e.refuse("structure_approval_required")
-			}
-			if pending {
-				e.refuse("type_behavior_approval_required")
-			}
-		case len(p.Blockers) > 0:
-			e.Decision = OverrideRequired
-			e.Reasons = slices.Clone(p.Blockers)
-		case !p.InventoryComplete || len(p.Target.Missing) > 0:
-			e.Decision = Unverified
-			if !p.InventoryComplete {
-				e.refuse("incomplete_inventory")
-			}
-			if len(p.Target.Missing) > 0 {
-				e.refuse("target_evidence_required")
-			}
-		default:
-			p.Scope.Coverage.Approved = append(p.Scope.Coverage.Approved, e.StableID)
-		}
-		if e.Decision != Auto {
-			p.Executable = false
-		}
-		p.Objects = append(p.Objects, e)
-	}
-	if usedApprovals != len(p.Policy.TypeApprovals) {
-		p.Executable = false
-		p.Blockers = append(p.Blockers, "unmatched_type_approval")
-	}
-	slices.Sort(p.Scope.Coverage.Approved)
-	return p.finish()
+	return p.finishTyped(entries, r, kingbaseObject)
 }
 
 func kingbaseObject(e Entry, rules string) (string, []Mapping, []string) {
@@ -371,20 +293,7 @@ func (p Plan) validKingbase() bool {
 			IsKingbaseTyped(p.Rules) && (p.Target.DecimalPrecision < 1000 || !slices.Contains(p.Target.Required, "kingbase_types_v2"))) {
 		return false
 	}
-	for _, e := range p.Objects {
-		if e.Decision == Excluded {
-			continue
-		}
-		_, mappings, reasons := kingbaseObject(e, p.Rules)
-		want := e
-		want.Mappings, want.TypeApprovalHash = mappings, ""
-		pending, err := want.approveTypes(p.Target, p.Policy.TypeApprovals)
-		if err != nil || !reflect.DeepEqual(e.Mappings, want.Mappings) || e.BehaviorChanged != (len(e.Changes) > 0 || want.TypeApprovalHash != "") ||
-			e.TypeApprovalHash != want.TypeApprovalHash || (p.Executable && (pending || len(reasons) > 0)) {
-			return false
-		}
-	}
-	return true
+	return p.validTypedObjects(kingbaseObject)
 }
 
 // KingbaseVerified rechecks evidence even for status and package import,

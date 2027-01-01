@@ -51,7 +51,7 @@ func versionInfo(verbose bool) versionResult {
 	}
 	if verbose {
 		v.Build = b
-		v.Protocols = map[string]int{"cli": 1, "config": 1, "inventory": catalog.FormatVersion, "plan": plan.FormatVersion, "capture": capture.FormatVersion, "package": spool.Version, "run": load.FormatVersion, "recovery": load.RecoveryVersion, "canonical": 2, "postgresql_canonical": 3, "postgresql_inventory": catalog.PostgresStructureVersion, "postgresql_plan": plan.PostgresStructureVersion, "cross_plan": plan.CrossVersion, "verify": verify.FormatVersion}
+		v.Protocols = map[string]int{"cli": 1, "config": 1, "inventory": catalog.FormatVersion, "plan": plan.FormatVersion, "capture": capture.FormatVersion, "package": spool.Version, "run": load.FormatVersion, "recovery": load.RecoveryVersion, "canonical": 2, "postgresql_canonical": 3, "postgresql_inventory": catalog.PostgresStructureVersion, "postgresql_plan": plan.PostgresStructureVersion, "cross_plan": plan.CrossVersion, "oceanbase_plan": plan.OceanBaseVersion, "verify": verify.FormatVersion}
 	}
 	return v
 }

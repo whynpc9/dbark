@@ -1,4 +1,4 @@
-//go:build dm8 || kingbasees
+//go:build dm8 || kingbasees || oceanbase
 
 package main_test
 
@@ -87,4 +87,11 @@ func (m migration) planForResume(t *testing.T) {
 	if err := os.Rename(m.file("approved"), m.file("plan")); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func targetTag(kind string) string {
+	if kind == "oceanbase_mysql" {
+		return "oceanbase"
+	}
+	return kind
 }

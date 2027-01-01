@@ -4,6 +4,14 @@ func sqlServerKingbase() route {
 	return crossRoute("sqlserver", "kingbasees", "SQLServerKingbase")
 }
 
+func sqlServerOceanBase() route {
+	return crossRoute("sqlserver", "oceanbase_mysql", "SQLServerOceanBase")
+}
+
+func postgresOceanBase() route {
+	return crossRoute("postgresql", "oceanbase_mysql", "PostgresOceanBase")
+}
+
 func postgresDM8() route {
 	return crossRoute("postgresql", "dm8", "PostgresDM8")
 }
@@ -18,6 +26,14 @@ func crossRoute(source, target, pair string) route {
 	approval := "internal/plan.TestCrossRouteApprovals"
 	pilot := cli + "Pilot" + pair
 	base := cli + pair
+	tags := target
+	if target == "oceanbase_mysql" {
+		// Share one isolated tenant per pairing. Each subtest has a
+		// distinct application database, owner and run.
+		tags = "oceanbase"
+		base += "/"
+		pilot = base + "Pilot"
+	}
 	basic, gates := base+"Basic", base+"Gates/"
 	objects, contracts := gates+"objects", gates+"contracts"
 	rec, heaps := base+"Recovery/", base+"Spool/"
@@ -30,6 +46,24 @@ func crossRoute(source, target, pair string) route {
 	terminate := []string{rec + "R-T11", heaps + "R-T15"}
 	ddl := []string{rec + "after_ddl_commit"}
 	identity := []string{basic + "/R-T14", rec + "receipt_drift"}
+	standbyPoint := "refuse a lagging physical standby"
+	generatorPoint := "empty tables, shared, descending, non-unit and cyclic sequences, next application values"
+	if target == "oceanbase_mysql" {
+		env = "DBARK_OCEANBASE_INTEGRATION=1"
+		approval = "internal/plan.TestOceanBaseApprovals"
+		release = cli + "OceanBaseReleaseExcludesFaults"
+		if source == "postgresql" {
+			golden = "internal/value.TestPostgresGoldenFields"
+			hierarchy = []string{base + "Hierarchy"}
+		}
+		standbyPoint = "refuse a real WEAK receipt session before reconciliation"
+		generatorPoint = "empty tables, block unproved identity and shared, descending, non-unit and cyclic sequence continuation"
+		ddl = nil
+		for _, name := range []string{"bootstrap", "intent", "unowned", "altered", "populated", "view", "foreign"} {
+			ddl = append(ddl, rec+"R-T13/"+name)
+		}
+		identity = append(identity, rec+"truncated_table")
+	}
 	if target == "dm8" {
 		approval = "internal/plan.TestCrossPostgresDM8Contract"
 		env = "DBARK_DM8_INTEGRATION=1"
@@ -42,7 +76,7 @@ func crossRoute(source, target, pair string) route {
 		identity = []string{rec + "R-T14_recreated_table", rec + "identity_and_ledger"}
 	}
 	return route{
-		Source: source, Target: target, Tags: target, Pilot: pilot,
+		Source: source, Target: target, Tags: tags, Pilot: pilot,
 		Env: []string{"DBARK_INTEGRATION=1", env},
 		Cases: []scenario{
 			{"F01", "exact numeric extrema, precision guards and declared scale", append([]string{basic, objects, approval}, hierarchy...)},
@@ -55,7 +89,7 @@ func crossRoute(source, target, pair string) route {
 			{"F08", "name collisions across schemas and target identifier rules", []string{objects, "internal/plan.TestNameRulesAndCollisionBoundaries"}},
 			{"F09", "out-of-scope function dependencies in a default, check and view", []string{objects}},
 			{"F10", "generated values and untrusted constraint validation", []string{objects, pilot}},
-			{"F11", "empty tables, shared, descending, non-unit and cyclic sequences, next application values", []string{basic, objects, pilot}},
+			{"F11", generatorPoint, []string{basic, objects, pilot}},
 			{"F12", "overrides, grammar, namespace, rule set, plan and DDL edits", []string{contracts, approval}},
 			{"R-T01", "kill before_claim", []string{rec + "R-T01"}},
 			{"R-T02", "kill after_claim", []string{rec + "R-T02"}},
@@ -64,7 +98,7 @@ func crossRoute(source, target, pair string) route {
 			{"R-T05", "disconnect before_commit", []string{rec + "R-T05"}},
 			{"R-T06", "forward COMMIT and discard the reply", []string{rec + "R-T06"}},
 			{"R-T07", "hold COMMIT, observe competing claim and lose reply", []string{rec + "R-T07"}},
-			{"R-T08", "refuse a lagging physical standby", []string{standby}},
+			{"R-T08", standbyPoint, []string{standby}},
 			{"R-T09", "competing controllers for one run", []string{concurrent}},
 			{"R-T10", "second run in an owned namespace", []string{owner}},
 			{"R-T11", "lost control session with work in flight", terminate},

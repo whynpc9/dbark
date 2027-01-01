@@ -4,8 +4,8 @@
 
 | 源端 | DM8 原生模式 | KingbaseES pg 模式 | OceanBase MySQL 租户 |
 | --- | --- | --- | --- |
-| SQL Server | [受限试点](pilot/sqlserver-dm8/README.md) | [受限试点](pilot/sqlserver-kingbasees/README.md) | 未验收 |
-| PostgreSQL | [受限试点](pilot/postgresql-dm8/README.md) | [受限试点](pilot/postgresql-kingbasees/README.md) | 未验收 |
+| SQL Server | [受限试点](pilot/sqlserver-dm8/README.md) | [受限试点](pilot/sqlserver-kingbasees/README.md) | [受限试点](pilot/sqlserver-oceanbase_mysql/README.md) |
+| PostgreSQL | [受限试点](pilot/postgresql-dm8/README.md) | [受限试点](pilot/postgresql-kingbasees/README.md) | [受限试点](pilot/postgresql-oceanbase_mysql/README.md) |
 
 ## SQL Server → DM8
 
@@ -28,6 +28,14 @@
 - [SQL Server 2022 CU27 → KingbaseES V009R002C012 pg 模式](pilot/sqlserver-kingbasees/README.md)验证 45 项。F07 为 PostgreSQL 分区和继承，标为不适用。仅接受可精确表示的时间，保留 rowversion 历史字节。拒绝 datetimeoffset、identity 及无界大值。
 - [PostgreSQL 17.6 → DM8 244896 单机 NORMAL 网关](pilot/postgresql-dm8/README.md)验证 46 项，包括按物理关系读取分区和多重继承表。展平、可空唯一规则变化、无界文本和二进制收窄等须审批。超出实测范围的值会阻断。
 - 两条线路均验证加密整表暂存、离线包、提交响应丢失、目录替换与交接保护。回执提交前后按各自目标的物理身份和事务账本协调。未开放无键表直传。现场容量、独立停写审计、应用回归、授权和高可用拓扑仍需单独核实。
+
+## OceanBase MySQL 用户租户
+
+[操作手册](../docs/oceanbase-mysql.md)限定 OceanBase CE 4.3.5.6、原生 TLS、直连可写主租户、UTF8MB4、强读和停写。两条线路各自在独立实例执行完整矩阵，覆盖隐式提交 DDL 中断、失去控制会话、弱读拒绝、旧事务等待、无键表发布、离线包、全量校验和业务交接。
+
+- [SQL Server 2022 CU27 → OceanBase](pilot/sqlserver-oceanbase_mysql/README.md)通过 45 项，F07 不适用。datetimeoffset 保留偏移和七位小数，datetime2 和 time 拒绝损失亚微秒精度。rowversion 只保留历史字节。
+- [PostgreSQL 17.6 → OceanBase](pilot/postgresql-oceanbase_mysql/README.md)通过 46 项，包括分区和多重继承的物理关系覆盖。timestamptz 以 UTC 保存，拒绝超限精度、NaN、无穷值和越界日期。
+- 自增和序列续接未经证明，计划会拒绝。未启用 `LOAD DATA` 或外部加载器。OBProxy、分布式切换、生产负载和现场停写审计尚未验证。
 
 ## 端点证据
 

@@ -1,4 +1,4 @@
-//go:build dm8 || kingbasees
+//go:build dm8 || kingbasees || oceanbase
 
 package main_test
 
@@ -47,7 +47,7 @@ security: {encryption_key_env: KEY8, spool_dir: scratch}
 	var key [32]byte
 	rand.Read(key[:])
 	t.Setenv("KEY8", base64.StdEncoding.EncodeToString(key[:]))
-	m.private = []string{"postgresql://", "kingbase://", "中文🧪", os.Getenv("KEY8"), string(key[:]), "00112233-4455-6677-8899-aabbccddeeff", "00ff0100"}
+	m.private = []string{"postgresql://", "oceanbase://", "kingbase://", "中文🧪", os.Getenv("KEY8"), string(key[:]), "00112233-4455-6677-8899-aabbccddeeff", "00ff0100"}
 	if u, err := url.Parse(f.dsn); err == nil && u.User != nil {
 		if pwd, ok := u.User.Password(); ok && pwd != "" {
 			m.private = append(m.private, pwd)
@@ -80,8 +80,9 @@ func (m *migration) crossPlan(t *testing.T, name string) plan.Plan {
 		t.Fatal("plan", result)
 	}
 	p, err := plan.Read(m.file(name+"/plan.json"), header.Hash)
-	if err != nil || p.FormatVersion != plan.CrossVersion || p.Executable != (result.Code == 0) || p.Source.Kind != m.db.Kind ||
-		p.Rules != plan.SQLServerKingbaseRules && p.Rules != plan.PostgresDM8Rules {
+	if err != nil || p.Executable != (result.Code == 0) || p.Source.Kind != m.db.Kind ||
+		!(p.FormatVersion == plan.CrossVersion && (p.Rules == plan.SQLServerKingbaseRules || p.Rules == plan.PostgresDM8Rules) ||
+			p.FormatVersion == plan.OceanBaseVersion && plan.IsOceanBase(p.Rules)) {
 		t.Fatal("cross route approval", err)
 	}
 	return p
