@@ -197,7 +197,7 @@ func (r *Run) loadTable(parent context.Context, src *capture.Reader, dst Loader,
 			if ledger.Completed[c.ID] {
 				return nil
 			}
-			err := r.Identity.write(ctx, src, dst, entry, g, c)
+			err := r.Identity.write(ctx, src, dst, entry, g, table, c)
 			progress.Lock()
 			defer progress.Unlock()
 			if err == nil {
@@ -276,13 +276,13 @@ send:
 	}
 }
 
-func (id Identity) write(ctx context.Context, src *capture.Reader, dst Loader, entry plan.Entry, g Generation, c capture.Chunk) error {
+func (id Identity) write(ctx context.Context, src *capture.Reader, dst Loader, entry plan.Entry, g Generation, table capture.Table, c capture.Chunk) error {
 	work, err := id.Work(entry, g, c)
 	if err != nil {
 		return err
 	}
 	result, err := writeChunk(ctx, src, dst, work, func(ctx context.Context, write target.Writer[capture.Row]) (target.Draft, error) {
-		return src.Transfer(ctx, entry, c, write)
+		return src.Transfer(ctx, entry, table, c, write)
 	})
 	if err != nil {
 		return err

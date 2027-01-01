@@ -1,8 +1,8 @@
 {
   "format_version": 1,
-  "observed_at": "2027-01-01T00:41:05.801271511Z",
+  "observed_at": "2027-01-01T01:02:28.893164046Z",
   "environment_fingerprint": "964c1b8279b72a3835792f3542636fa09e0de9fafc22b403ae63b44241595d6b",
-  "executable_sha256": "49b355278444f4fbef436b9db84ae5dbea0238c320a5b6ec670b952e3a7df642",
+  "executable_sha256": "bbb4b874196f9b80d6c3ac2320753534e5406da311c8d745880b7111ddc7ecac",
   "observations": {
     "authentication": "password login succeeded",
     "auto_commit": "claim, writes and receipt shared session and transaction stamps; rollback removed both",

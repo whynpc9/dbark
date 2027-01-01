@@ -28,13 +28,41 @@ const (
 	compareRows
 )
 
+type scanEvidence struct {
+	purpose          scanPurpose
+	observed, sealed []Domain
+}
+
+// Each column partitions the rows into NULLs, unchanged non-NULLs and
+// transformed non-NULLs. No suffix (in any order) can undo an excess in
+// any of those groups. A deficit proves nothing until normal EOF.
+func (s scanEvidence) exceedsPreflight() bool {
+	if s.purpose == preflightRows {
+		return false
+	}
+	if len(s.observed) != len(s.sealed) {
+		return true
+	}
+	for i := range s.observed {
+		got, want := &s.observed[i], &s.sealed[i]
+		if got.Checked-got.NonNull > want.Checked-want.NonNull ||
+			got.NonNull-got.Affected > want.NonNull-want.Affected ||
+			got.Affected > want.Affected {
+			return true
+		}
+	}
+	return false
+}
+
 // Only a live re-read can contradict a successful preflight. Stop all
 // writers, but let a read-only comparison finish its failed report.
-func (r *Reader) rowFailure(purpose scanPurpose, err error) error {
-	if purpose == preflightRows || !errors.Is(err, ErrValue) {
+func (r *Reader) rowFailure(s scanEvidence, err error) error {
+	// A local byte limit is not evidence by itself. Columns already
+	// decoded in this row can still disprove the sealed totals.
+	if s.purpose == preflightRows || !errors.Is(err, ErrValue) && !s.exceedsPreflight() {
 		return err
 	}
-	if purpose == compareRows {
+	if s.purpose == compareRows {
 		return errors.Join(err, r.recordBreak())
 	}
 	return r.invalidate(err)

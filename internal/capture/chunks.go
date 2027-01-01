@@ -40,6 +40,15 @@ func (d *digest) add(row Row) error {
 
 func (d digest) sum() string { return hex.EncodeToString(d.h.Sum(nil)) }
 
+// Before the last row the ordered stream must still have room for the
+// inclusive upper key. At the last row the digest is already conclusive.
+func (d digest) matchesPrefix(key int64, want Chunk) bool {
+	if d.rows < want.Rows {
+		return want.Through == nil || key < *want.Through
+	}
+	return d.rows == want.Rows && (want.Through == nil || key == *want.Through) && d.sum() == want.Digest
+}
+
 type partition struct {
 	table    Table
 	target   int64
@@ -131,7 +140,8 @@ func (r *Reader) initial(ctx context.Context) (Manifest, error) {
 			m.Tables = append(m.Tables, b.table)
 			continue
 		}
-		if err := r.scan(ctx, preflightRows, o, Chunk{}, b.table.Preflight, func(key int64, row decoded) error {
+		evidence := scanEvidence{preflightRows, b.table.Preflight, nil}
+		if err := r.scan(ctx, o, Chunk{}, evidence, func(key int64, row decoded) error {
 			if err := observe(row); err != nil {
 				return err
 			}
@@ -161,12 +171,42 @@ func (r *Reader) initial(ctx context.Context) (Manifest, error) {
 	return m, m.validate(r.Plan, true)
 }
 
+// Both block export and load check a live range before handing each row
+// to a writer. Workers may retry, so count each range independently
+// against the table bounds. Archived blocks have their own checks.
+func (r *Reader) transferScan(ctx context.Context, o plan.Entry, t Table, c Chunk, visit func(decoded) error) error {
+	if o.Spool || r.offline() {
+		if r.archive == nil || c.ID == "" {
+			return artifact.ErrInvalid
+		}
+		return r.archive.scan(ctx, r, o, c, nil, func(_ int64, row decoded) error { return visit(row) })
+	}
+	d := newDigest(o.StableID)
+	evidence := scanEvidence{transferRows, domains(o), t.Preflight}
+	err := r.scan(ctx, o, c, evidence, func(key int64, row decoded) error {
+		if err := d.add(row.original); err != nil {
+			return err
+		}
+		if !d.matchesPrefix(key, c) {
+			return r.invalidate(artifact.ErrInvalid)
+		}
+		return visit(row)
+	})
+	// Only normal EOF can establish a short or empty range.
+	if err == nil && (d.rows != c.Rows || d.rows == 0 && d.sum() != c.Digest) {
+		return r.invalidate(artifact.ErrInvalid)
+	}
+	return err
+}
+
 // Transfer is called only by WriteClaimed after the unique claim succeeds.
 // A mismatch, cancellation or non-EOF error rolls back the entire chunk.
-func (r *Reader) Transfer(ctx context.Context, o plan.Entry, c Chunk, write target.Writer[Row]) (target.Draft, error) {
+func (r *Reader) Transfer(ctx context.Context, o plan.Entry, t Table, c Chunk, write target.Writer[Row]) (target.Draft, error) {
+	if t.ID != o.StableID {
+		return target.Draft{}, artifact.ErrInvalid
+	}
 	read, report := operation.RowCounter(ctx)
 	defer report()
-	d := newDigest(o.StableID)
 	limit := min(r.Limits.BatchBytes, r.Limits.MemoryBudgetBytes/int64(r.Limits.Workers))
 	var batch []Row
 	var used int64
@@ -182,11 +222,8 @@ func (r *Reader) Transfer(ctx context.Context, o plan.Entry, c Chunk, write targ
 		used = 0
 		return nil
 	}
-	err := r.transferScan(ctx, o, c, func(_ int64, row decoded) error {
+	err := r.transferScan(ctx, o, t, c, func(row decoded) error {
 		read()
-		if d.rows >= c.Rows {
-			return r.invalidate(artifact.ErrInvalid)
-		}
 		// Charge the owned slice and interfaces even for all-NULL values.
 		charge := row.size + int64(32+32*len(row.projected))
 		if charge > limit {
@@ -197,9 +234,6 @@ func (r *Reader) Transfer(ctx context.Context, o plan.Entry, c Chunk, write targ
 				return err
 			}
 		}
-		if err := d.add(row.original); err != nil {
-			return err
-		}
 		batch = append(batch, row.projected)
 		used += charge
 		return nil
@@ -207,14 +241,11 @@ func (r *Reader) Transfer(ctx context.Context, o plan.Entry, c Chunk, write targ
 	if err != nil {
 		return target.Draft{}, err
 	}
-	if d.rows != c.Rows || d.sum() != c.Digest {
-		return target.Draft{}, r.invalidate(artifact.ErrInvalid)
-	}
 	if err := flush(); err != nil {
 		return target.Draft{}, err
 	}
 	if err := r.CheckFreeze(); err != nil {
 		return target.Draft{}, err
 	}
-	return target.Draft{Rows: d.rows, Digest: c.Digest, EOF: true}, nil
+	return target.Draft{Rows: c.Rows, Digest: c.Digest, EOF: true}, nil
 }

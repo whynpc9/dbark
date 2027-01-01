@@ -41,12 +41,13 @@ func (r *Reader) whole(ctx context.Context, purpose scanPurpose, o plan.Entry, t
 	})
 }
 
-// A heap has no comparable prefix digest. Excess rows are conclusive
-// immediately, missing rows and column totals only at normal EOF. Both
-// observations must survive an interrupted external sort.
+// A heap has no comparable prefix digest. The scanner checks column
+// bounds as rows arrive. Check row counts even for legacy captures
+// without column statistics, and compare complete totals at normal EOF.
 func (r *Reader) scanHeap(ctx context.Context, purpose scanPurpose, o plan.Entry, t Table, observed []Domain, visit func(decoded) error) error {
 	var seen int64
-	err := r.scan(ctx, purpose, o, Chunk{}, observed, func(_ int64, row decoded) error {
+	evidence := scanEvidence{purpose, observed, t.Preflight}
+	err := r.scan(ctx, o, Chunk{}, evidence, func(_ int64, row decoded) error {
 		if purpose != preflightRows && seen == t.Rows {
 			if err := r.contentDrift(purpose); err != nil {
 				return err

@@ -20,12 +20,16 @@ import (
 	"github.com/whynpc9/dbark/internal/value"
 )
 
+func (m migration) sortMemory(pageRows int) int64 {
+	return (128 << m.plan.Verification.BucketBits) + (128 << 10) + int64(pageRows)*8*32
+}
+
 // Leave room for one sort page in memory but not on disk. A page of
 // two rows fails in the visitor at the first chunk boundary, a larger
 // one fails later in the stream or while finalizing the sort after EOF.
 func (m migration) failComparisonSort(t *testing.T, dir string, pageRows int) {
 	t.Helper()
-	memory := (128 << m.plan.Verification.BucketBits) + (128 << 10) + pageRows*8*32
+	memory := m.sortMemory(pageRows)
 	m.yaml = strings.Replace(m.yaml, "limits: {", fmt.Sprintf("limits: {memory_budget_bytes: %d, ", memory), 1)
 	m.limitPackageScratch(t, dir, 1)
 }
@@ -106,7 +110,9 @@ INSERT dbo.large19
 SELECT TOP (4096) ROW_NUMBER() OVER(ORDER BY (SELECT NULL)), 1, CONVERT(varbinary(5000), REPLICATE('x',5000))
 FROM sys.all_objects AS a CROSS JOIN sys.all_objects AS b
 CREATE TABLE dbo.nullable19 (n int)
-INSERT dbo.nullable19 VALUES (1),(1),(NULL)`)
+INSERT dbo.nullable19 VALUES (1),(1),(NULL)
+CREATE TABLE dbo.bounds19 (n int, payload varbinary(16))
+INSERT dbo.bounds19 VALUES (NULL,0x01),(NULL,0x01),(NULL,0x01)`)
 	m.dir = t.TempDir()
 	m.approve(t)
 	m.attest(t, "frozen_writes")
@@ -117,13 +123,29 @@ INSERT dbo.nullable19 VALUES (1),(1),(NULL)`)
 	}
 	tables := m.plan.Tables()
 	dsn := strings.TrimPrefix(m.env[0], "SRC8=")
+	const (
+		changeValue = "UPDATE dbark8.dbo.large19 SET n=2 WHERE id=1"
+		changeNull  = "UPDATE dbark8.dbo.large19 SET n=NULL WHERE id=1"
+		restore     = "UPDATE dbark8.dbo.large19 SET n=1 WHERE id=1"
+	)
 	for _, tc := range []struct {
-		name, table, change, restore string
+		name, table, fault string
+		failAfter          int
+		change, restore    string
 	}{
-		{"disconnect", "large19", "", ""},
-		{"digest_then_disconnect", "large19", "UPDATE dbark8.dbo.large19 SET n=2 WHERE id=1", "UPDATE dbark8.dbo.large19 SET n=1 WHERE id=1"},
-		{"heap_sort", "nullable19", "", ""},
-		{"heap_nulls_then_sort", "nullable19", "UPDATE dbark8.dbo.nullable19 SET n=2 WHERE n IS NULL", "UPDATE dbark8.dbo.nullable19 SET n=NULL WHERE n=2"},
+		{"disconnect", "large19", "disconnect", 2, "", ""},
+		{"digest_then_disconnect", "large19", "disconnect", 2, changeValue, restore},
+		{"null_then_disconnect", "large19", "disconnect", 1, changeNull, restore},
+		{"value_limit", "large19", "limit", 0, "", ""},
+		{"null_then_value_limit", "large19", "limit", 0, changeNull, restore},
+		{"transfer_writer", "large19", "writer", 0, "", ""},
+		{"transfer_null", "large19", "writer", 0, changeNull, restore},
+		{"transfer_digest", "large19", "writer", 0, changeValue, restore},
+		{"heap_sort", "nullable19", "sort", 4, "", ""},
+		{"heap_nulls_then_sort", "nullable19", "sort", 4, "UPDATE dbark8.dbo.nullable19 SET n=2 WHERE n IS NULL", "UPDATE dbark8.dbo.nullable19 SET n=NULL WHERE n=2"},
+		{"heap_prefix", "nullable19", "sort", 1, "", ""},
+		{"heap_first_value", "bounds19", "sort", 1, "UPDATE dbark8.dbo.bounds19 SET n=1", "UPDATE dbark8.dbo.bounds19 SET n=NULL"},
+		{"heap_first_null", "bounds19", "sort", 1, "UPDATE dbark8.dbo.bounds19 SET payload=NULL", "UPDATE dbark8.dbo.bounds19 SET payload=0x01"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			i := slices.IndexFunc(tables, func(o plan.Entry) bool { return o.Name == tc.table })
@@ -139,7 +161,7 @@ INSERT dbo.nullable19 VALUES (1),(1),(NULL)`)
 			defer root.Close()
 			var proxy *faultproxy.Proxy
 			t.Setenv("SRC8", dsn)
-			if !o.Spool {
+			if tc.fault == "disconnect" {
 				proxy, err = faultproxy.Start(t.Context(), m.db.Address)
 				if err != nil {
 					t.Fatal(err)
@@ -161,34 +183,65 @@ INSERT dbo.nullable19 VALUES (1),(1),(NULL)`)
 					m.db.SQL(t, tc.change)
 					defer m.db.SQL(t, tc.restore)
 				}
-				if o.Spool {
-					// The observed non-null total is conclusive at EOF,
-					// before even one encrypted page can reach disk.
+				switch tc.fault {
+				case "limit":
+					// The last column hits a local limit after n was decoded.
+					r.Limits.MaxValueBytes = 64
+					_, err := r.FullScan(t.Context(), o, table, func([]any) error {
+						t.Fatal("row escaped the local limit")
+						return nil
+					})
+					if !errors.Is(err, capture.ErrLimit) {
+						t.Fatal("expected the local value limit", err)
+					}
+				case "writer":
+					// A one-row batch flushes as the second row completes
+					// the first range. Check it before invoking the writer.
+					r.Limits.BatchRows = 1
+					stopped := errors.New("writer stopped")
+					_, err := r.Transfer(t.Context(), o, table, table.Chunks[0], func(...capture.Row) error {
+						if changed {
+							t.Error("writer reached after conclusive source drift")
+						}
+						return stopped
+					})
+					want := stopped
+					if changed {
+						want = artifact.ErrInvalid
+					}
+					if !errors.Is(err, want) {
+						t.Fatal("unexpected transfer failure", err)
+					}
+				case "sort":
+					// Fail on the first row or at finalization after EOF.
 					enc, err := value.New(o.StableID, m.plan.Rules, o.Columns)
 					if err != nil {
 						t.Fatal(err)
 					}
 					r.Limits.TempDiskBudgetBytes = 1
+					r.Limits.MemoryBudgetBytes = m.sortMemory(tc.failAfter)
 					_, _, err = r.MeasureSource(t.Context(), root, enc, o, table)
 					if !errors.Is(err, multiset.ErrBudget) {
 						t.Fatal("expected an interrupted heap sort", err)
 					}
-					return
-				}
-				var n int64
-				_, err = r.FullScan(t.Context(), o, table, func(_ []any) error {
-					n++
-					if n == table.Chunks[0].Rows {
-						_, stat := root.Stat("source-interrupted")
-						if changed && stat != nil || !changed && !os.IsNotExist(stat) {
-							t.Error("wrong marker before stream disconnect", stat)
+				case "disconnect":
+					var n int64
+					_, err = r.FullScan(t.Context(), o, table, func(_ []any) error {
+						n++
+						if n == int64(tc.failAfter) {
+							_, stat := root.Stat("source-interrupted")
+							if changed && stat != nil || !changed && !os.IsNotExist(stat) {
+								t.Error("wrong marker before stream disconnect", stat)
+							}
+							proxy.Close()
 						}
-						proxy.Close()
+						return nil
+					})
+					if n < int64(tc.failAfter) || n >= table.Rows || err == nil || failure.Classify(err) != failure.Connection {
+						t.Fatalf("expected connection loss during comparison, read %d/%d, class %s", n, table.Rows, failure.Classify(err))
 					}
-					return nil
-				})
-				if n < table.Chunks[0].Rows || n >= table.Rows || err == nil || failure.Classify(err) != failure.Connection {
-					t.Fatalf("expected connection loss during comparison, read %d/%d, class %s", n, table.Rows, failure.Classify(err))
+				default:
+					t.Fatal("unknown comparison failure", tc.fault)
 				}
 			}()
 			t.Setenv("SRC8", dsn)

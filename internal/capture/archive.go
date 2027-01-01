@@ -164,16 +164,6 @@ func (r *Reader) CheckInput(m Manifest, runDir string) error {
 	return r.CheckEpoch(m.Epoch)
 }
 
-func (r *Reader) transferScan(ctx context.Context, o plan.Entry, c Chunk, visit func(int64, decoded) error) error {
-	if o.Spool {
-		if r.archive == nil {
-			return artifact.ErrInvalid
-		}
-		return r.archive.scan(ctx, r, o, c, nil, visit)
-	}
-	return r.scan(ctx, transferRows, o, c, nil, visit)
-}
-
 // scan consumes the approved files only. Rechecking the encrypted byte
 // digest after the footer, before a receipt, also protects a long import
 // against file replacement after the initial preflight.
@@ -185,7 +175,11 @@ func (a *archiveReader) scan(ctx context.Context, r *Reader, o plan.Entry, c Chu
 	first, end := 0, len(t.Data)
 	if c.ID != "" {
 		pos, ok := a.positions[c.ID]
-		if !ok || pos >= len(t.Table.Chunks) || t.Table.Chunks[pos].ID != c.ID {
+		if !ok || pos >= len(t.Table.Chunks) {
+			return artifact.ErrInvalid
+		}
+		want := t.Table.Chunks[pos]
+		if want.ID != c.ID || want.Rows != c.Rows || want.Digest != c.Digest {
 			return artifact.ErrInvalid
 		}
 		first, end = pos, pos+1

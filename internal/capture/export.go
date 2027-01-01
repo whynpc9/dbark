@@ -279,9 +279,9 @@ func (r *Reader) exportTable(ctx context.Context, s *spool.Store, first spool.Re
 
 // A heap is read from a single cursor through EOF. The pull adapter only
 // suspends it to finish one file, never to persist a source position.
-func (r *Reader) heapRows(ctx context.Context, o plan.Entry) iter.Seq2[Row, error] {
+func (r *Reader) heapRows(ctx context.Context, o plan.Entry, t Table) iter.Seq2[Row, error] {
 	return func(yield func(Row, error) bool) {
-		err := r.scan(ctx, transferRows, o, Chunk{}, nil, func(_ int64, d decoded) error {
+		err := r.scanHeap(ctx, transferRows, o, t, domains(o), func(d decoded) error {
 			if !yield(d.original, nil) {
 				return context.Canceled
 			}
@@ -302,7 +302,7 @@ func (r *Reader) exportBlocks(ctx context.Context, s *spool.Store, o plan.Entry,
 	var next func() (Row, error, bool)
 	if heap {
 		var stop func()
-		next, stop = iter.Pull2(r.heapRows(ctx, o))
+		next, stop = iter.Pull2(r.heapRows(ctx, o, t.Table))
 		defer stop()
 	}
 	for n := 0; n < int(count); n++ {
@@ -328,31 +328,16 @@ func (r *Reader) exportBlocks(ctx context.Context, s *spool.Store, o plan.Entry,
 			t.Data = append(t.Data, ref)
 			continue
 		}
-		d := newDigest(o.StableID)
+		var d digest
+		if o.Spool {
+			d = newDigest(o.StableID)
+		}
 		ref, err := s.Write(name, heap, func(dst io.Writer) error {
 			return block.Encode(dst, func(add func([]any) error) error {
-				put := func(row Row) error {
-					if err := d.add(row); err != nil {
-						return err
-					}
-					return add(row)
-				}
 				if !heap {
-					c := t.Table.Chunks[n]
-					if err := r.scan(ctx, transferRows, o, c, nil, func(_ int64, row decoded) error {
-						// Record excess source rows before the block encoder
-						// can reject them as an ordinary format error.
-						if d.rows >= c.Rows {
-							return r.invalidate(artifact.ErrInvalid)
-						}
-						return put(row.original)
-					}); err != nil {
-						return err
-					}
-					if d.rows != c.Rows || d.sum() != c.Digest {
-						return r.invalidate(artifact.ErrInvalid)
-					}
-					return nil
+					return r.transferScan(ctx, o, t.Table, t.Table.Chunks[n], func(row decoded) error {
+						return add(row.original)
+					})
 				}
 				for i := int64(0); i < block.Rows; i++ {
 					row, err, ok := next()
@@ -362,7 +347,12 @@ func (r *Reader) exportBlocks(ctx context.Context, s *spool.Store, o plan.Entry,
 					if !ok {
 						return r.invalidate(artifact.ErrInvalid)
 					}
-					if err := put(row); err != nil {
+					if o.Spool {
+						if err := d.add(row); err != nil {
+							return err
+						}
+					}
+					if err := add(row); err != nil {
 						return err
 					}
 				}

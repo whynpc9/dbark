@@ -52,7 +52,8 @@ func (r *Reader) FullScan(ctx context.Context, o plan.Entry, sealed Table, visit
 	d := newDigest(o.StableID)
 	same := true
 	observed := domains(o)
-	err := r.scan(ctx, compareRows, o, Chunk{}, observed, func(key int64, row decoded) error {
+	evidence := scanEvidence{compareRows, observed, sealed.Preflight}
+	err := r.scan(ctx, o, Chunk{}, evidence, func(key int64, row decoded) error {
 		if !same {
 			return visit(row.projected)
 		}
@@ -63,12 +64,8 @@ func (r *Reader) FullScan(ctx context.Context, o plan.Entry, sealed Table, visit
 				return err
 			}
 			want := sealed.Chunks[i]
-			if d.rows < want.Rows {
-				// The ordered stream must still have room for the rest
-				// of this range, including its final key.
-				same = want.Through == nil || key < *want.Through
-			} else {
-				same = d.sum() == want.Digest && (want.Through == nil || *want.Through == key)
+			same = d.matchesPrefix(key, want)
+			if d.rows == want.Rows {
 				i++
 				d = newDigest(o.StableID)
 			}

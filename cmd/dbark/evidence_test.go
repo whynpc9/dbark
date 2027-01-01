@@ -449,12 +449,14 @@ func TestCaptureSQLServerEvidenceExportBlocks(t *testing.T) {
 		{"heap_short", "after_heap_block", "DELETE dbo.heap19 WHERE n=3", "INSERT dbo.heap19(n) VALUES(3)"},
 		{"heap_extra", "after_heap_block", "INSERT dbo.heap19(n) VALUES(4)", "DELETE dbo.heap19 WHERE n=4"},
 		{"heap_value", "after_heap_block", "UPDATE dbo.heap19 SET n=9 WHERE n=3", "UPDATE dbo.heap19 SET n=3 WHERE n=9"},
+		{"heap_first_value", "after_heap_block", "UPDATE dbo.heap19 SET fixed=N'abc'", "UPDATE dbo.heap19 SET fixed=NULL"},
+		{"spool_first_value", "after_heap_block", "UPDATE dbo.heap19 SET fixed=N'abc'", "UPDATE dbo.heap19 SET fixed=NULL"},
 		{"spool_extra", "after_heap_block", "INSERT dbo.heap19(n) VALUES(4)", "DELETE dbo.heap19 WHERE n=4"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args, dir := m.exportArgs(tc.name), m.file(tc.name)
-			if tc.name == "spool_extra" {
-				args, dir = m.tableSpoolArgs("capture.json")
+			if strings.HasPrefix(tc.name, "spool_") {
+				args, dir = m.tableSpoolArgs(tc.name + ".json")
 			}
 			before := m.interruptExport(t, dir, tc.point, args...)
 			func() {
@@ -468,6 +470,12 @@ func TestCaptureSQLServerEvidenceExportBlocks(t *testing.T) {
 			}
 			if m.cli(t, 3, args...) != "" || !maps.Equal(failed, exportFiles(t, dir)) {
 				t.Fatal("restoring source values allowed the interrupted export to advance")
+			}
+			if strings.HasSuffix(tc.name, "_first_value") {
+				delete(failed, "source-interrupted")
+				if !maps.Equal(before, failed) {
+					t.Fatal("a block was replaced despite conclusive drift in the first row")
+				}
 			}
 		})
 	}

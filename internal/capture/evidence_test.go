@@ -16,6 +16,34 @@ import (
 	"github.com/whynpc9/dbark/internal/failure"
 )
 
+func TestPreflightBoundsDuringScan(t *testing.T) {
+	// One NULL, one unchanged non-NULL, and one transformed non-NULL.
+	sealed := Domain{Checked: 3, NonNull: 2, Affected: 1}
+	for _, tc := range []struct {
+		name    string
+		got     Domain
+		exceeds bool
+	}{
+		{"empty", Domain{}, false},
+		{"null_first", Domain{Checked: 1}, false},
+		{"transformed_first", Domain{Checked: 1, NonNull: 1, Affected: 1}, false},
+		{"both_non_null", Domain{Checked: 2, NonNull: 2, Affected: 1}, false},
+		{"complete", sealed, false},
+		{"extra_null", Domain{Checked: 2}, true},
+		{"extra_unchanged", Domain{Checked: 2, NonNull: 2}, true},
+		{"extra_transformed", Domain{Checked: 2, NonNull: 2, Affected: 2}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, purpose := range []scanPurpose{preflightRows, compareRows, transferRows} {
+				s := scanEvidence{purpose, []Domain{{}, tc.got}, []Domain{sealed, sealed}}
+				if s.exceedsPreflight() != (purpose != preflightRows && tc.exceeds) {
+					t.Fatalf("incorrect bound for scan purpose %d", purpose)
+				}
+			}
+		})
+	}
+}
+
 func TestAuditorMustCoverWholeEpoch(t *testing.T) {
 	p, m := sample(t, nil, 1)
 	f := m.Epoch.Evidence

@@ -349,9 +349,9 @@ func (r *Reader) validateRow(o plan.Entry, row Row, observations []Domain, canon
 	return out, nil
 }
 
-func (r *Reader) scan(ctx context.Context, purpose scanPurpose, o plan.Entry, bounds Chunk, observations []Domain, visit func(int64, decoded) error) error {
+func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, evidence scanEvidence, visit func(int64, decoded) error) error {
 	if r.offline() {
-		return r.archive.scan(ctx, r, o, bounds, observations, visit)
+		return r.archive.scan(ctx, r, o, bounds, evidence.observed, visit)
 	}
 	conn, err := r.pin(ctx)
 	if err != nil {
@@ -370,7 +370,7 @@ func (r *Reader) scan(ctx context.Context, purpose scanPurpose, o plan.Entry, bo
 	stream := source.NewStream(rows, len(o.Columns))
 	defer stream.Close()
 	var previous int64
-	seen := false
+	seen, drift := false, false
 	for stream.Next(ctx) {
 		values, err := stream.Row().Own()
 		if err != nil {
@@ -381,13 +381,21 @@ func (r *Reader) scan(ctx context.Context, purpose scanPurpose, o plan.Entry, bo
 			var ok bool
 			id, ok = values[pk].(int64)
 			if !ok || seen && id <= previous || bounds.After != nil && id <= *bounds.After || bounds.Through != nil && id > *bounds.Through {
-				return r.rowFailure(purpose, ErrValue)
+				return r.rowFailure(evidence, ErrValue)
 			}
 			previous, seen = id, true
 		}
-		pair, err := r.decode(o, values, observations)
+		pair, err := r.decode(o, values, evidence.observed)
 		if err != nil {
-			return r.rowFailure(purpose, err)
+			return r.rowFailure(evidence, err)
+		}
+		// Record conclusive drift before a sort, block write or later
+		// source read can fail. Read-only comparisons may keep scanning.
+		if !drift && evidence.exceedsPreflight() {
+			if err := r.contentDrift(evidence.purpose); err != nil {
+				return err
+			}
+			drift = true
 		}
 		if err = visit(id, pair); err != nil {
 			return err
