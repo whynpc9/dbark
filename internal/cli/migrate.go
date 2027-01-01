@@ -111,7 +111,7 @@ func migrate(ctx context.Context, args []string, stdout, stderr io.Writer) (code
 		if exists("plan") || exists("capture.json") {
 			return Unsafe
 		}
-		if code := inspect(ctx, c, invPath, io.Discard, stderr); code != OK {
+		if _, code := writeInventory(ctx, c, invPath, stderr); code != OK {
 			return code
 		}
 	}

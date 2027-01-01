@@ -328,4 +328,34 @@ DENY SELECT ON OBJECT::dbo.[order"line]]s] (amount) TO reader7`)
 	if v := inspect("not-visible", 3); len(v.Objects) != 0 || len(v.Gaps) == 0 {
 		t.Fatal("missing schema silently accepted")
 	}
+	t.Run("migrate preserves incomplete inspection on first run and retry", func(t *testing.T) {
+		work := filepath.Join(dir, "work")
+		migrate := func(src, status string) {
+			t.Helper()
+			r := bin.RunEnv(t, []string{"SRC7=" + src, "DEST7="}, "migrate", "--config", path, "--work-dir", work, "--yes")
+			safe(r.Stdout + r.Stderr)
+			var result struct {
+				Stage, Status string
+				Ready         *bool `json:"ready_for_cutover"`
+			}
+			if r.Code != 3 || json.Unmarshal([]byte(r.Stdout), &result) != nil || result.Stage != "inspect" ||
+				result.Status != status || result.Ready == nil || *result.Ready {
+				t.Fatalf("expected inspection status %s, got %+v", status, r)
+			}
+		}
+		file := filepath.Join(work, "inventory.json")
+		migrate(strings.Replace(dsn, "database=dbark_test", "database=absent", 1), "FAILED")
+		if _, err := os.Stat(file); !os.IsNotExist(err) {
+			t.Fatal("failed connection published an inventory")
+		}
+		migrate(dsn, "incomplete")
+		inv, err := catalog.Read(file)
+		if err != nil || inv.Complete || inv.Status != "incomplete" {
+			t.Fatal("missing incomplete inventory", err)
+		}
+		migrate("", inv.Status) // Reuse the artifact without source credentials.
+		if _, err := os.Stat(filepath.Join(work, "plan")); !os.IsNotExist(err) {
+			t.Fatal("migrate advanced beyond incomplete inspection")
+		}
+	})
 }
