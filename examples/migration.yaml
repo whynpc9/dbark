@@ -21,6 +21,7 @@ policy:
   fail_fast: true
   auto_takeover: false
 verification:
+  # sampled 仅用于独立预演。等级绑定审批计划，执行时不能改为抽样。
   level: full
   content_mode: sorted_row_digest_multiset
   source_proof: independent_scan

@@ -109,10 +109,17 @@ bin/dbark verify --run-dir work/run --level full
 
 - 该命令核对目标归属和目录，在两端各执行独立精确计数和全表扫描。按计划的 `verification.bucket_bits` 对规范行摘要分桶、外部排序并保留重复次数。所需时间和临时空间应纳入停写窗口。
 - `security.spool_dir` 相对配置文件所在目录解析。请指定本次运行专用的本地路径，禁止符号链接。临时文件加密存放，受 `limits.temp_disk_budget_bytes` 控制，超限时退出 3，不能降低校验等级。
-- 结果保存在 `work/run/verify.json`。差异返回 6，报告以运行专属 HMAC 标识内容、结构和差异桶。原始摘要与桶编号加密保存在同目录的 `verify-details.enc`。工具不修复业务数据。重新校验会更新该 run 的校验报告，请先归档需要保留的历史报告。
+- 结果保存在 `work/run/verify.json`。差异返回 6。内容不一致时会重读双方，按稳定整数主键定位缺行、多行和变更列，或按完整规范行比较重复次数。查看各表的 `difference_buckets[].rows`，同一运行内可用 `key_fingerprint` 关联跨桶变化。`diagnosis_truncated` 表示诊断详情达到上限。工具不修复业务数据。
+- 默认只输出运行专属 HMAC 指纹、差异类别、列号和次数。原始摘要与桶编号加密保存在同目录的 `verify-details.enc`。确有权限查看差异值时，在本次 `verify` 命令中显式加上 `--diagnostic-values`，仅加密详情会包含差异行的规范值。普通复验会替换之前的详情。请先安全归档需要保留的历史报告。
 - `scope_complete=true` 仅表示本次批准范围通过全量校验。请对照 `scope` 中的整库预期、实际可见对象、未选 schema 和批准范围，逐项检查 `exclusions` 的原因与审批记录，并核实 `environment_unverified` 中的启动条件。
 - 复核 `constraint_status`、各表 `target_structure.members` 中的期望和实际指纹，以及 `structure_changes` 中的未来行为变化。通过且存在结构变更审批或逐列转换时，`conclusion` 为 `passed_with_approved_changes`。逐列转换的影响行数和审批哈希见 `loss_report`，stdout 的 `approved_loss_count` 只统计转换列。
 - 全部通过才将目标作业和本地运行清单置为 `READY_FOR_CUTOVER`。这代表本次批准范围已通过工具校验。程序不切换应用，权限、业务函数和触发器替代方案、应用 SQL 与事务行为仍需人工确认。详见[校验算法、实测结果与适用边界](evidence/verification/README.md)。
+
+### 抽样预演
+
+默认计划使用 `verification.level: full`。只做预演时，在生成计划前把该项设为 `sampled`，按该计划完成封存和装载，再运行 `bin/dbark verify --run-dir work/run --level sampled`。省略 `--level` 时遵循审批计划。显式参数与计划不符会被拒绝。
+
+抽样仍需全表读取、独立计数和完整源证明，仅对选中的内容桶做两端比较。样本外的等行数改动可能漏检。预演通过时命令返回 0，报告的 `level` 和 `conclusion` 为 `sampled`，作业状态为 `SAMPLED`，`scope_complete` 和 `ready_for_cutover` 均为 `false`。正式迁移须另行审批全量计划并使用新的空目标命名空间。
 
 ## 源端能力探测
 

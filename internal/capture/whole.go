@@ -137,6 +137,12 @@ func (r Reader) TransferWhole(ctx context.Context, o plan.Entry, t Table, commit
 // Transformations need a separate comparison of the original values, so
 // changed input cannot hide behind identical projected output.
 func (r *Reader) MeasureSource(ctx context.Context, root *os.Root, enc value.Encoder, o plan.Entry, t Table) (multiset.Summary, bool, error) {
+	return r.MeasureSourceRows(ctx, root, enc, o, t, nil)
+}
+
+// MeasureSourceRows exposes the approved projection for a diagnostic pass
+// while retaining all original-value checks and independent source proofs.
+func (r *Reader) MeasureSourceRows(ctx context.Context, root *os.Root, enc value.Encoder, o plan.Entry, t Table, observe func([]any) error) (multiset.Summary, bool, error) {
 	unordered := o.Direct != nil || o.Spool
 	same := false
 	var peak int64
@@ -162,6 +168,15 @@ func (r *Reader) MeasureSource(ctx context.Context, root *os.Root, enc value.Enc
 	}
 	observed := domains(o)
 	left, err := multiset.Measure(ctx, root, r.Limits, r.Plan.Verification.BucketBits, enc, count, func(visit func([]any) error) error {
+		if observe != nil {
+			add := visit
+			visit = func(row []any) error {
+				if err := add(row); err != nil {
+					return err
+				}
+				return observe(row)
+			}
+		}
 		if unordered {
 			return r.scanHeap(ctx, compareRows, o, t, observed, func(d decoded) error { return visit(d.projected) })
 		}

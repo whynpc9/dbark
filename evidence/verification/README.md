@@ -1,5 +1,7 @@
 # SQL Server → DM8 独立全量校验
 
+当前 v7 报告的二次扫描、差异类别、受限原值与预演等级见[差异定位与抽样校验](diagnostics.md)。
+
 对应 [#9](https://github.com/whynpc9/dbark/issues/9) 和 [PRD 第 11 章](../../PRD.md) 的 T301 普通表部分。2026-12-31 在 Linux amd64、Go 1.27.4、CGO 关闭的环境，使用 SQL Server 2022 CU27 和[受测 DM8 单机网关](../dm8/README.md)完成从检查到校验的实库实验。范围沿用[已批准的普通表映射](../planning/README.md)，不包含迁移包、视图、identity、sequence 或降级审批。
 
 ## 运行与判定

@@ -175,7 +175,8 @@ COMMIT;`)
 	other := testkit.StartDM8(t)
 	dsn2, ca2 := other.Gateway(t)
 	m.env = []string{"DST8=" + dsn2, "SRC8="}
-	writeFile(t, m.file("migration.yaml"), []byte(strings.Replace(m.yaml, ca, ca2, 1)))
+	m.yaml = strings.Replace(m.yaml, ca, ca2, 1)
+	writeFile(t, m.file("migration.yaml"), []byte(m.yaml))
 	m.cli(t, 0, m.importArgs("second")...)
 	second := m.verifyPackage(t, "second")
 	if firstReport.RunID == second.RunID || m.details(t, "run").TargetIdentity == m.details(t, "second").TargetIdentity || firstReport.TargetIdentity == second.TargetIdentity ||
@@ -183,6 +184,37 @@ COMMIT;`)
 		t.Fatal("package, destination and per-run fingerprint were not separated")
 	}
 	other.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE."heap18" WHERE "n"=4 AND "memo"='NEVER_LOG')=3`)
+
+	// The source credentials and original schema are gone. Both secondary
+	// scans must use the authenticated package, within the same disk budget.
+	m.limitPackageScratch(t, m.file("offline"), page)
+	other.Admin(t, `UPDATE DBARK_PROBE."order""line]s" SET "tag"='NEVER_LOG_CHANGED' WHERE "a]b"=-3;
+UPDATE DBARK_PROBE."heap18" SET "n"=4,"memo"='NEVER_LOG' WHERE "n"=8;
+COMMIT;`)
+	m.cli(t, 6, "verify", "--run-dir", "second", "--package", "offline")
+	raw := readFile(t, m.file("second/verify.json"))
+	m.safe(t, raw)
+	var failed verify.Report
+	if artifact.Decode([]byte(raw), &failed) != nil || failed.Status != "BLOCKED" || failed.SourceProof != "sealed_independent_scan" || failed.PeakBytes != page {
+		t.Fatal("invalid offline diagnosis")
+	}
+	var changed, extra, missing bool
+	for _, table := range failed.Tables {
+		for _, bucket := range table.Differences {
+			for _, row := range bucket.Rows {
+				switch table.ID {
+				case keyed:
+					changed = changed || row.Kind == "changed" && slices.Equal(row.Columns, []int{1})
+				case heap:
+					extra = extra || row.Kind == "multiplicity" && row.SourceRows == 3 && row.TargetRows == 4
+					missing = missing || row.Kind == "missing_target" && row.SourceRows == 1 && row.TargetRows == 0
+				}
+			}
+		}
+	}
+	if !changed || !extra || !missing {
+		t.Fatal("failed to diagnose the sealed keyed and unkeyed rows")
+	}
 }
 
 func (m migration) rejectPackageChanges(t *testing.T, heap, firstHash string) {

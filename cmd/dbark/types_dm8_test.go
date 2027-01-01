@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -106,6 +107,15 @@ INSERT dbo.core11 (id) VALUES (3)`)
 	if len(rv) != 16 || strings.Trim(rv, "0123456789ABCDEF") != "" {
 		t.Fatalf("source rowversion fixture length %d", len(rv))
 	}
+	// V06. These checks bypass both Go decoders and the canonical encoder.
+	if got := m.db.SQL(t, `SELECT COUNT_BIG(*) FROM dbark8.dbo.core11
+WHERE (id=1 AND CONVERT(varchar(64),fraction)='0.00000000000000000000000000000000000001'
+ AND LOWER(CONVERT(char(36),guid))='00112233-4455-6677-8899-aabbccddeeff'
+ AND DATEPART(TZOFFSET,z)=-30 AND DATALENGTH(bytes_val)=0)
+ OR (id=2 AND label IS NOT NULL AND DATALENGTH(label)=0)
+ OR (id=3 AND bytes_val IS NULL AND label IS NULL AND z IS NULL)`); got != "3" {
+		t.Fatal("native source golden values changed")
+	}
 	m.dir = t.TempDir()
 	m.yaml = strings.Replace(m.yaml, "security: {", "security: {spool_dir: scratch, ", 1)
 	m.approve(t)
@@ -183,13 +193,21 @@ INSERT dbo.core11(id,bytes_val) VALUES (4,CONVERT(varbinary(8000),REPLICATE('Z',
 	dest.Admin(t, `UPDATE DBARK_PROBE."core11" SET "z"=TO_TIMESTAMP_TZ('2024-03-01 00:29:59.1234567 +00:00',
 		'YYYY-MM-DD HH24:MI:SS.FF7 TZH:TZM') WHERE "id"=1;
 COMMIT;`)
-	if got := m.verify(t, 6); len(got.Tables[index].Differences) == 0 {
-		t.Fatal("lost original offset")
+	checkColumn := func(ordinal int) {
+		t.Helper()
+		got := m.verify(t, 6).Tables[index]
+		if len(got.Differences) == 0 {
+			t.Fatal("lost original value")
+		}
+		for _, bucket := range got.Differences {
+			if len(bucket.Rows) != 1 || !slices.Equal(bucket.Rows[0].Columns, []int{ordinal}) {
+				t.Fatal("incorrect changed column", ordinal)
+			}
+		}
 	}
+	checkColumn(13)
 	dest.Admin(t, `UPDATE DBARK_PROBE."core11" SET "z"=TO_TIMESTAMP_TZ('2024-02-29 23:59:59.1234567 -00:30',
 		'YYYY-MM-DD HH24:MI:SS.FF7 TZH:TZM'),"rv"=HEXTORAW('0000000000000000') WHERE "id"=1;
 COMMIT;`)
-	if got := m.verify(t, 6); len(got.Tables[index].Differences) == 0 {
-		t.Fatal("lost history bytes")
-	}
+	checkColumn(20)
 }

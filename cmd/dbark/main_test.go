@@ -30,7 +30,7 @@ func TestCLI(t *testing.T) {
 		if r.Code != 0 || r.Stderr != "" || json.Unmarshal([]byte(r.Stdout), &v) != nil ||
 			v.Version == "" || v.Adapters == nil || v.Build.Go == "" || v.Build.OS != runtime.GOOS ||
 			v.Build.Arch != runtime.GOARCH || v.Protocols["cli"] != 1 || v.Protocols["config"] != 1 ||
-			v.Protocols["inventory"] != 4 || v.Protocols["plan"] != 9 || v.Protocols["canonical"] != 2 || v.Protocols["capture"] != 5 || v.Protocols["package"] != 1 || v.Protocols["verify"] != 6 || v.Protocols["recovery"] != 3 || v.Ready == nil || *v.Ready {
+			v.Protocols["inventory"] != 4 || v.Protocols["plan"] != 9 || v.Protocols["canonical"] != 2 || v.Protocols["capture"] != 5 || v.Protocols["package"] != 1 || v.Protocols["verify"] != 7 || v.Protocols["recovery"] != 3 || v.Ready == nil || *v.Ready {
 			t.Fatalf("invalid version response: %+v", r)
 		}
 	})
@@ -104,7 +104,7 @@ func TestCLI(t *testing.T) {
 		}
 		for _, args := range [][]string{
 			{}, {marker}, {"version", "--dsn=postgres://" + marker}, {"version", "--verbose=" + marker},
-			{"verify"}, {"verify", "--run-dir", marker, "--level", "sampled"},
+			{"verify"}, {"verify", "--run-dir", marker, "--level", "none"},
 			{"resume"}, {"resume", "--run-dir", marker, "--yes"}, {"resume", "--run-dir", marker, "--freeze-evidence="},
 			{"status"}, {"status", "--run-dir", marker, "--format", "xml"}, {"status", "--run-dir", marker, "--capture", marker},
 			{"check-config"}, {"check-config", "--config", bad},

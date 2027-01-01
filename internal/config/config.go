@@ -232,7 +232,7 @@ func (c *Config) validate(dir string, offline bool) error {
 		return errors.New("unsupported migration policy")
 	}
 	v := c.Verification
-	if v.Level != "full" || v.ContentMode != "sorted_row_digest_multiset" ||
+	if (v.Level != "full" && v.Level != "sampled") || v.ContentMode != "sorted_row_digest_multiset" ||
 		v.SourceProof != "independent_scan" || v.BucketBits < 1 || v.BucketBits > 16 {
 		return errors.New("unsupported verification settings")
 	}

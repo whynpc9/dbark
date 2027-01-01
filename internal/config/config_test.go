@@ -48,6 +48,13 @@ func TestDefaultsAndReferences(t *testing.T) {
 	}
 }
 
+func TestPlannedSampleKeepsIndependentProof(t *testing.T) {
+	c, err := config.Load(write(t, filepath.Join(t.TempDir(), "config.yaml"), minimal+"verification: {level: sampled}\n"))
+	if err != nil || c.Verification.Level != "sampled" || c.Verification.SourceProof != "independent_scan" || c.Verification.BucketBits != 8 {
+		t.Fatal("sampled rehearsal lost the independent source proof", err)
+	}
+}
+
 func TestInvalidConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	for _, input := range []string{
@@ -60,6 +67,7 @@ func TestInvalidConfig(t *testing.T) {
 		minimal + "security: {tls_verify: false}", minimal + "security: {log_row_values: true}",
 		minimal + "security: {sensitive_artifacts_encryption: none}",
 		minimal + "verification: {bucket_bits: 0}", minimal + "verification: {level: null}",
+		minimal + "verification: {level: none}", minimal + "verification: {level: sampled, source_proof: receipts}",
 		minimal + "policy: {consistency: live_snapshot}",
 		minimal + "limits: {retry_max_attempts: 0}", minimal + "limits: {retry_budget_seconds: 0}",
 		minimal + "limits: {max_row_bytes: 0}", minimal + "limits: {chunk_max_bytes: -1}",

@@ -28,11 +28,19 @@ type Target interface {
 	Inventory(context.Context, load.Run, plan.Plan, capture.Manifest) (Inventory, error)
 	Count(context.Context, plan.Entry) (int64, error)
 	Scan(context.Context, plan.Entry, func([]any) error) error
+	ScanByKey(context.Context, plan.Entry, func([]any) error) error
 	FinishVerification(context.Context, string) error
 	Close() error
 }
 
-func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *capture.Reader, m capture.Manifest, dst Target) (Report, error) {
+type Options struct {
+	DiagnosticValues bool
+}
+
+func Execute(ctx context.Context, dir string, run load.Run, c config.Config, src *capture.Reader, m capture.Manifest, dst Target, opts Options) (Report, error) {
+	if c.Verification != src.Plan.Verification {
+		return Report{}, artifact.ErrInvalid
+	}
 	if err := validate(run, src.Plan, m); err != nil {
 		return Report{}, err
 	}
@@ -78,7 +86,13 @@ func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *c
 	if err := report.publish(dir, c.Security.EncryptionKeyEnv); err != nil {
 		return Report{}, err
 	}
-	checkErr := report.check(ctx, root, run, c, src, m, dst)
+	key, err := artifact.Secret(c.Security.EncryptionKeyEnv, "report", run.RunID)
+	if err != nil {
+		return report, err
+	}
+	defer clear(key)
+	diag := &diagnostics{key: key, authorized: opts.DiagnosticValues}
+	checkErr := report.check(ctx, root, run, c, src, m, dst, diag)
 	switch {
 	case errors.Is(checkErr, source.ErrWarning), errors.Is(checkErr, target.ErrIncomplete):
 		report.Unverified = append(report.Unverified, "database_warning_or_incomplete_read")
@@ -94,7 +108,13 @@ func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *c
 	status := "BLOCKED"
 	if checkErr == nil && report.Coverage.ExactTargetScope && report.Coverage.Matched == report.Coverage.Approved &&
 		report.Constraints == "validated" && len(report.Unverified) == 0 {
-		status = "READY_FOR_CUTOVER"
+		switch report.Level {
+		case "full":
+			status = "READY_FOR_CUTOVER"
+		case "sampled":
+			status = "SAMPLED"
+			report.Unverified = append(report.Unverified, "full_content_not_compared")
+		}
 	}
 	if err := src.CheckSource(ctx); err != nil {
 		return report, err
@@ -106,13 +126,16 @@ func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *c
 	report.ReadyForCutover = status == "READY_FOR_CUTOVER"
 	report.ScopeComplete = report.ReadyForCutover
 	report.Conclusion = "failed"
+	if status == "SAMPLED" {
+		report.Conclusion = "sampled"
+	}
 	if report.ReadyForCutover {
 		report.Conclusion = "passed"
 		if len(report.LossReport) > 0 || len(report.StructureChanges) > 0 {
 			report.Conclusion = "passed_with_approved_changes"
 		}
 	}
-	if err := report.publish(dir, c.Security.EncryptionKeyEnv); err != nil {
+	if err := report.publish(dir, c.Security.EncryptionKeyEnv, diag.values...); err != nil {
 		return Report{}, errors.Join(load.ErrUnknown, err)
 	}
 	if err := run.VerificationState(dir, status); err != nil {
@@ -121,13 +144,13 @@ func Full(ctx context.Context, dir string, run load.Run, c config.Config, src *c
 	if checkErr != nil {
 		return report, checkErr
 	}
-	if !report.ReadyForCutover {
+	if status == "BLOCKED" {
 		return report, ErrMismatch
 	}
 	return report, nil
 }
 
-func (r *Report) check(ctx context.Context, root *os.Root, run load.Run, c config.Config, src *capture.Reader, m capture.Manifest, dst Target) error {
+func (r *Report) check(ctx context.Context, root *os.Root, run load.Run, c config.Config, src *capture.Reader, m capture.Manifest, dst Target, diag *diagnostics) error {
 	before, err := dst.Inventory(ctx, run, src.Plan, m)
 	if err != nil {
 		return err
@@ -206,18 +229,49 @@ func (r *Report) check(ctx context.Context, root *os.Root, run load.Run, c confi
 		if err != nil {
 			return err
 		}
-		right, err := multiset.Measure(ctx, root, src.Limits, r.BucketBits, enc, targetCount, func(visit func([]any) error) error {
+		var selection *sample
+		if r.Level == "sampled" {
+			if left.ExactCount == targetCount {
+				s := selectSample(left)
+				selection = &s
+				t.Sample = &Sample{Method: "first_occupied_mod_16_v1"}
+				left, t.Sample.SourceRows = s.project(left)
+			} else {
+				// Count already proves failure. Locate extra or missing rows
+				// even if they fall entirely outside the rehearsal sample.
+				t.Sample = &Sample{Method: "all_buckets_count_mismatch", SourceRows: left.Scanned}
+			}
+		}
+		right, err := measureTarget(ctx, root, src.Limits, r.BucketBits, enc, targetCount, func(visit func([]any) error) error {
 			return dst.Scan(ctx, o, src.TargetRows(o, visit))
-		})
+		}, selection)
 		r.PeakBytes = max(r.PeakBytes, right.Peak)
 		if err != nil {
 			return err
 		}
+		if t.Sample != nil {
+			for _, b := range right.Buckets {
+				t.Sample.TargetRows += b.Count
+			}
+		}
 		t.compare(left, right)
 		r.Coverage.Scanned++
+		if len(t.Differences) != 0 {
+			peak, err := diag.refine(ctx, root, src, dst, o, m.Tables[i], enc, &t, selection)
+			r.PeakBytes = max(r.PeakBytes, peak)
+			if err != nil {
+				t.Problems = append(t.Problems, "diagnosis_incomplete")
+				r.Tables = append(r.Tables, t)
+				return err
+			}
+		}
 		if len(t.Problems) == 0 {
 			r.Coverage.Matched++
-			operation.Verified(ctx, left.Scanned)
+			verified := left.Scanned
+			if t.Sample != nil {
+				verified = t.Sample.SourceRows
+			}
+			operation.Verified(ctx, verified)
 		}
 		r.Tables = append(r.Tables, t)
 	}

@@ -68,7 +68,7 @@ func (m *migration) BeginVerification(ctx context.Context, r load.Binding) error
 		return err
 	}
 	switch status {
-	case "DATA_LOADED", "VERIFYING", "BLOCKED", "READY_FOR_CUTOVER":
+	case "DATA_LOADED", "VERIFYING", "BLOCKED", "SAMPLED", "READY_FOR_CUTOVER":
 	default:
 		return artifact.ErrInvalid
 	}
@@ -80,7 +80,7 @@ func (m *migration) BeginVerification(ctx context.Context, r load.Binding) error
 }
 
 func (m *migration) FinishVerification(ctx context.Context, status string) error {
-	if status != "READY_FOR_CUTOVER" && status != "BLOCKED" {
+	if status != "READY_FOR_CUTOVER" && status != "BLOCKED" && status != "SAMPLED" {
 		return artifact.ErrInvalid
 	}
 	return m.setVerificationState(ctx, "VERIFYING", status)
@@ -284,12 +284,25 @@ func (m *migration) Count(ctx context.Context, o plan.Entry) (int64, error) {
 // Scan deliberately has neither range predicates nor ORDER BY. Fetch
 // exact decimals as native decimal text and keep all character bytes.
 func (m *migration) Scan(ctx context.Context, o plan.Entry, visit func([]any) error) error {
+	return m.scanVerification(ctx, o, "", visit)
+}
+
+// Only the proven integer-key diagnostic merge asks for ordering. Include
+// both tails and all gaps, even when the source table was empty.
+func (m *migration) ScanByKey(ctx context.Context, o plan.Entry, visit func([]any) error) error {
+	if _, ok := o.OrderedIntegerKey(); !ok {
+		return artifact.ErrInvalid
+	}
+	return m.scanVerification(ctx, o, " ORDER BY "+quoteColumn(o.Physical().PrimaryKey[0])+" ASC", visit)
+}
+
+func (m *migration) scanVerification(ctx context.Context, o plan.Entry, suffix string, visit func([]any) error) error {
 	c, _, err := m.pin(ctx, m.db)
 	if err != nil {
 		return err
 	}
 	defer c.Close()
-	if err := scanStored(ctx, c, o, "", nil, visit); err != nil {
+	if err := scanStored(ctx, c, o, suffix, nil, visit); err != nil {
 		return err
 	}
 	return m.Check(ctx)

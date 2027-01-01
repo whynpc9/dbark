@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "profile_id": "7587b4e5e38647e5b2663d1af7e90f6f1172cad567b6d59eb10694d2089b0ad0",
+  "profile_id": "12b65556fc03fe413a3030fe6fe1a1dec7cd4e0daafa0c30517e5b237582205a",
   "environment": {
     "adapter": "dm8",
     "role": "target",
@@ -35,7 +35,7 @@
   },
   "environment_fingerprint": "ae760876f580dc4c1d493cb284df1e264396d9f758ea6f8fb3a0b9bba5bbd8a3",
   "evidence_file": "evidence.json",
-  "evidence_sha256": "a5ced6c6312a54339f5ab3b976f7e29766ccc5d88482a83ea072e7b08a6fd190",
+  "evidence_sha256": "a8fc0e26bff16c76e4bb51c6b7abb8f2c9fd676b0c65ac6b515e52ed81557f9b",
   "capabilities": {
     "authentication": {
       "state": "supported",
@@ -268,7 +268,7 @@
       "state": "supported",
       "provenance": "tested",
       "limitation": "process high-water mark before publication, not a memory bound",
-      "verified_bytes": 95035392
+      "verified_bytes": 94785536
     },
     "query_timeout": {
       "state": "supported",

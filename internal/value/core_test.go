@@ -3,6 +3,7 @@ package value_test
 import (
 	"encoding/hex"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -63,6 +64,19 @@ func TestCoreGolden(t *testing.T) {
 	h, err := enc.RowHash(row)
 	if err != nil || hex.EncodeToString(h[:]) != digest {
 		t.Fatal("v2 digest", err)
+	}
+	// V06. Both readers could make identical mistakes. Compare a deliberately
+	// misdecoded projection to the independently specified frames above.
+	wrong := slices.Clone(row)
+	wrong[2] = "0"
+	wrong[11] = nil
+	wrong[13] = []byte{0x33, 0x22, 0x11, 0, 0x55, 0x44, 0x77, 0x66, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff}
+	wrong[18], wrong[19] = z.UTC(), z.UTC()
+	if diff, err := enc.Differences(row, wrong); err != nil || !slices.Equal(diff, []int{2, 11, 13, 19}) {
+		t.Fatal("lost decimal, empty binary, UUID layout or offset differences", diff, err)
+	}
+	if got, err := enc.Encode(wrong); err != nil || hex.EncodeToString(got) == frames {
+		t.Fatal("shared reader errors survived golden check")
 	}
 	row[18] = z.UTC()
 	if got, err := enc.RowHash(row); err != nil || got != h {

@@ -103,6 +103,30 @@ func (e Encoder) Encode(row []any) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// Differences returns zero-based projection indexes. Use exactly the same
+// scalar encodings and NULL marker as RowHash, including signed zero, decimal
+// scale and timestamp semantics. Borrowed binary inputs are never retained.
+func (e Encoder) Differences(a, b []any) ([]int, error) {
+	if len(a) != len(e.columns) || len(b) != len(e.columns) {
+		return nil, ErrValue
+	}
+	var out []int
+	for i, t := range e.columns {
+		x, err := t.field(a[i], nil, false)
+		if err != nil {
+			return nil, err
+		}
+		y, err := t.field(b[i], nil, false)
+		if err != nil {
+			return nil, err
+		}
+		if (a[i] == nil) != (b[i] == nil) || x.text != y.text || !bytes.Equal(x.bytes, y.bytes) {
+			out = append(out, i)
+		}
+	}
+	return out, nil
+}
+
 // Both sinks are in-memory and infallible. There is one field header per
 // column, independent of how many reads are needed to consume the value.
 func (e Encoder) write(dst io.Writer, row []any, parts []field) error {

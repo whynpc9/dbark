@@ -214,3 +214,40 @@ func TestMandatoryInlineWidthCannotBeApproved(t *testing.T) {
 		t.Fatal("combined fixed slots exceeded the budget")
 	}
 }
+
+func TestOrderedIntegerKeyRequiresProof(t *testing.T) {
+	p := build(t, []catalog.Object{basicTable("events")}, nil)
+	o := p.Objects[0]
+	if k, ok := o.OrderedIntegerKey(); !ok || k != 0 {
+		t.Fatal("lost exact integer key")
+	}
+	for _, mutate := range []func(*plan.Entry){
+		func(o *plan.Entry) { o.PrimaryKey = nil },
+		func(o *plan.Entry) { o.PrimaryKey = []string{"i", "other"} },
+		func(o *plan.Entry) { o.Direct = &plan.Direct{} },
+		func(o *plan.Entry) { o.Spool = true },
+		func(o *plan.Entry) { o.Mappings = nil },
+		func(o *plan.Entry) { o.Columns[0].Nullable = true },
+		func(o *plan.Entry) { o.Columns[0].Type = "varchar" },
+		func(o *plan.Entry) { o.Mappings[0].Transform = &plan.Transformation{} },
+		func(o *plan.Entry) { o.Mappings[0].Narrowing = true },
+		func(o *plan.Entry) { o.Mappings[0].Target = "FLOAT" },
+		func(o *plan.Entry) { o.Mappings[0].Canonical.Width = 16 },
+	} {
+		other := o
+		other.Columns = slices.Clone(o.Columns)
+		other.Mappings = slices.Clone(o.Mappings)
+		mutate(&other)
+		if _, ok := other.OrderedIntegerKey(); ok {
+			t.Fatal("used an unproved order or key mapping")
+		}
+	}
+	full, err := p.Hash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Verification.Level = "sampled"
+	if sample, err := p.Hash(); err != nil || sample == full {
+		t.Fatal("verification level missing from approval hash")
+	}
+}
