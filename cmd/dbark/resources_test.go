@@ -3,6 +3,7 @@ package main_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -20,6 +21,48 @@ func (m migration) captureBlocked(t *testing.T, reason string) {
 	}
 	if _, err := os.Stat(m.file("refused.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("published a partial capture")
+	}
+}
+
+func TestCaptureSQLServerResourcesFileBudget(t *testing.T) {
+	if os.Getenv("DBARK_INTEGRATION") != "1" {
+		t.Skip("requires SQL Server")
+	}
+	m := prepare(t, testkit.BuildTagged(t, "dbark", "dbarkfaults"), "", "")
+	// At 96 MiB the inventory admits 49,152 files. The two heaps need
+	// 49,149 blocks (including the empty table), two indexes and two
+	// package documents. Each table alone would fit.
+	m.db.SQL(t, `USE dbark8
+CREATE TABLE dbo.heap20 (id int NOT NULL)
+INSERT dbo.heap20 SELECT TOP (49148) 1 FROM sys.all_objects a CROSS JOIN sys.all_objects b
+CREATE TABLE dbo.empty_heap20 (id int NOT NULL)`)
+	m.dir = t.TempDir()
+	m.yaml = strings.Replace(m.yaml, "security: {", "security: {spool_dir: scratch, ", 1)
+	m.yaml = strings.Replace(m.yaml, "chunk_target_rows: 2", "chunk_target_rows: 1, memory_budget_bytes: 100663296", 1)
+	m.approve(t)
+	args, dir := m.tableSpoolArgs("refused.json")
+	for _, tc := range []struct {
+		dir  string
+		args []string
+	}{{dir, args}, {m.file("refused"), m.exportArgs("refused")}} {
+		refuse := func(before map[string]string) {
+			t.Helper()
+			r := m.bin.RunIn(t, m.dir, m.env, tc.args...)
+			m.safe(t, r.Stdout+r.Stderr)
+			if r.Code != 3 || r.Stdout != "" || !strings.Contains(r.Stderr, "package exceeds resource limits") || !strings.Contains(r.Stderr, "class=resource") {
+				t.Fatalf("expected a package resource refusal, got %+v", r)
+			}
+			if !maps.Equal(before, exportFiles(t, tc.dir)) {
+				t.Fatal("file limit failure changed the export")
+			}
+		}
+		refuse(nil)
+		// Begin under a larger allowance, then lower it before recovery.
+		// The existing block must remain byte-for-byte unchanged.
+		writeFile(t, m.file("migration.yaml"), []byte(strings.Replace(m.yaml, "100663296", "134217728", 1)))
+		before := m.interruptExport(t, tc.dir, "after_heap_block", tc.args...)
+		writeFile(t, m.file("migration.yaml"), []byte(m.yaml))
+		refuse(before)
 	}
 }
 

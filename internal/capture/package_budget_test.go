@@ -3,13 +3,52 @@ package capture
 import (
 	"encoding/base64"
 	"errors"
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/whynpc9/dbark/internal/config"
+	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/spool"
 )
+
+func TestPackageFileBudget(t *testing.T) {
+	limits := spoolLimits(config.Limits{MemoryBudgetBytes: 512 << 20})
+	// A v8 package can contain 131070 single-row blocks plus start,
+	// table index and manifest. Its inventory used to fail on the seal.
+	if limits.MaxFiles() < 131070+3 {
+		t.Fatal("rejected a v8 inventory", limits.MaxFiles())
+	}
+	keyed, heap, direct := plan.Entry{}, plan.Entry{Spool: true}, plan.Entry{Direct: &plan.Direct{}}
+	for _, tc := range []struct {
+		name    string
+		mode    string
+		entries []plan.Entry
+		tables  []Table
+		target  int
+		files   int64
+	}{
+		{"one row per block", complete, []plan.Entry{keyed}, []Table{{Rows: 131070}}, 1, 131073},
+		{"multiple tables", complete, []plan.Entry{keyed, heap, direct}, []Table{{Rows: 4}, {Rows: 0}, {Rows: 5}}, 2, 11},
+		{"spooled tables only", tablesOnly, []plan.Entry{keyed, heap, direct, heap}, []Table{{Rows: math.MaxInt64}, {Rows: 5}, {Rows: math.MaxInt64}, {Rows: 0}}, 2, 8},
+		{"no tables", complete, nil, nil, 1, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := checkPackageFiles(tc.entries, tc.tables, tc.mode, tc.target, tc.files); err != nil {
+				t.Fatal("exact fit", err)
+			}
+			if err := checkPackageFiles(tc.entries, tc.tables, tc.mode, tc.target, tc.files-1); !errors.Is(err, spool.ErrLimit) {
+				t.Fatal("missing file reservation", err)
+			}
+		})
+	}
+	for _, rows := range []int64{math.MaxInt64, maxFile/chunkBytes + 1} {
+		if err := checkPackageFiles([]plan.Entry{direct}, []Table{{Rows: rows}}, complete, 1, math.MaxInt64); !errors.Is(err, spool.ErrLimit) {
+			t.Fatal("admitted an oversized block count", err)
+		}
+	}
+}
 
 func TestPackageMetadataLimits(t *testing.T) {
 	for _, tc := range []struct{ process, document, inventory int64 }{

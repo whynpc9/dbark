@@ -40,66 +40,68 @@ func Decode(data []byte, dst any) error {
 	if !utf8.Valid(data) || !json.Valid(data) {
 		return ErrInvalid
 	}
-	reader := json.NewDecoder(bytes.NewReader(data))
-	reader.UseNumber()
-	input, err := value(reader, 0)
-	if err != nil || json.Unmarshal(data, dst) != nil {
+	if checkValue(numberDecoder(data), 0) != nil || json.Unmarshal(data, dst) != nil {
 		return ErrInvalid
 	}
 	canonical, err := json.Marshal(dst)
 	if err != nil {
 		return ErrInvalid
 	}
-	reader = json.NewDecoder(bytes.NewReader(canonical))
-	reader.UseNumber()
-	var output any
-	if reader.Decode(&output) != nil || !reflect.DeepEqual(input, output) {
+	// Packages use compact typed JSON. Comparing it directly avoids keeping
+	// two extra trees of maps alive for every block in a large index.
+	if bytes.Equal(data, canonical) {
+		return nil
+	}
+	// Also accept equivalent documents with different member order or
+	// whitespace. Keep number spellings exact in this comparison.
+	var input, output any
+	if numberDecoder(data).Decode(&input) != nil || numberDecoder(canonical).Decode(&output) != nil || !reflect.DeepEqual(input, output) {
 		return ErrInvalid
 	}
 	return nil
 }
 
+func numberDecoder(data []byte) *json.Decoder {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	return d
+}
+
 // encoding/json otherwise silently keeps the last of duplicate keys, even
 // when two different escape sequences decode to the same key.
-func value(d *json.Decoder, depth int) (any, error) {
+func checkValue(d *json.Decoder, depth int) error {
 	if depth > 64 {
-		return nil, ErrInvalid
+		return ErrInvalid
 	}
 	token, err := d.Token()
 	if err != nil || token == nil {
-		return nil, ErrInvalid
+		return ErrInvalid
 	}
 	switch token {
 	case json.Delim('{'):
-		fields := make(map[string]any)
+		fields := make(map[string]struct{})
 		for d.More() {
 			key, err := d.Token()
 			name, ok := key.(string)
 			if _, exists := fields[name]; err != nil || !ok || exists {
-				return nil, ErrInvalid
+				return ErrInvalid
 			}
-			v, err := value(d, depth+1)
-			if err != nil {
-				return nil, err
+			fields[name] = struct{}{}
+			if err := checkValue(d, depth+1); err != nil {
+				return err
 			}
-			fields[name] = v
 		}
-		_, err := d.Token()
-		return fields, err
 	case json.Delim('['):
-		items := []any{}
 		for d.More() {
-			v, err := value(d, depth+1)
-			if err != nil {
-				return nil, err
+			if err := checkValue(d, depth+1); err != nil {
+				return err
 			}
-			items = append(items, v)
 		}
-		_, err := d.Token()
-		return items, err
 	default:
-		return token, nil
+		return nil
 	}
+	_, err = d.Token()
+	return err
 }
 
 func ReadFile(path string, limit int64) ([]byte, error) {

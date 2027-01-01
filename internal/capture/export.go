@@ -121,7 +121,8 @@ func Export(ctx context.Context, c config.Config, p plan.Plan, proof, dir, out s
 			return Manifest{}, err
 		}
 	}
-	s, err := spool.Open(dir, c.Security.EncryptionKeyEnv, true, spoolLimits(c.Limits))
+	limits := spoolLimits(c.Limits)
+	s, err := spool.Open(dir, c.Security.EncryptionKeyEnv, true, limits)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -157,12 +158,40 @@ func Export(ctx context.Context, c config.Config, p plan.Plan, proof, dir, out s
 		if err != nil {
 			return Manifest{}, err
 		}
+	}
+	if err := checkPackageFiles(p.Tables(), begin.Base.Tables, mode, p.Chunking.TargetRows, limits.MaxFiles()); err != nil {
+		return Manifest{}, err
+	}
+	if approved == nil {
 		first, err = s.WriteJSON(spool.Start, begin)
 		if err != nil {
 			return Manifest{}, err
 		}
 	}
 	return r.sealExport(ctx, c, s, begin, first)
+}
+
+// Count the final inventory before publishing start or resuming any table.
+// Reused blocks occupy their original slots and empty tables have one block.
+func checkPackageFiles(entries []plan.Entry, tables []Table, mode string, target int, files int64) error {
+	if len(entries) != len(tables) || target < 1 {
+		return artifact.ErrInvalid
+	}
+	if files < 2 {
+		return spool.ErrLimit
+	}
+	left := files - 2 // start and manifest
+	for i, o := range entries {
+		if mode == tablesOnly && !o.Spool {
+			continue
+		}
+		blocks := blockCount(tables[i].Rows, target)
+		if blocks > maxFile/chunkBytes || blocks >= left {
+			return spool.ErrLimit
+		}
+		left -= blocks + 1 // data and the table index
+	}
+	return nil
 }
 
 func (r *Reader) sealExport(ctx context.Context, c config.Config, s *spool.Store, begin startFile, first spool.Ref) (Manifest, error) {
@@ -301,9 +330,6 @@ func (r *Reader) heapRows(ctx context.Context, o plan.Entry, t Table) iter.Seq2[
 
 func (r *Reader) exportBlocks(ctx context.Context, s *spool.Store, o plan.Entry, t *tableIndex) error {
 	count := blockCount(t.Table.Rows, r.Plan.Chunking.TargetRows)
-	if count > maxFile/256 || count > metadataBytes(r.Limits)/512 {
-		return ErrLimit
-	}
 	heap := o.Spool || o.Direct != nil
 	var next func() (Row, error, bool)
 	if heap {

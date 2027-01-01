@@ -142,7 +142,6 @@ func transfer(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	var m capture.Manifest
 	if recovering {
-		defer measureResources(c.Limits, stderr)()
 		fmt.Fprintln(stderr, "verifying sealed package to recover the original capture approval")
 		m, err = capture.RecoverPackage(ctx, c, p, archive, proof)
 		if err != nil {

@@ -39,17 +39,34 @@ type shortWriter struct{}
 func (shortWriter) Write(p []byte) (int, error) { return len(p) - 1, nil }
 
 func TestInventoryBudgetIsIndependentOfDocumentSize(t *testing.T) {
-	_, s, start := startStore(t)
-	s.limits.InventoryBytes = 512 // room for just the start file
+	dir, s, start := startStore(t)
+	s.limits.InventoryBytes = 256 // room for just the start file
 	if _, err := s.Seal(t.Context(), []Ref{start}, "small", nil); !errors.Is(err, ErrLimit) {
 		t.Fatal("ignored file count", err)
 	}
-	s.limits.InventoryBytes = 1024 // two files, at most 16 authenticated records
+	s.limits.InventoryBytes = 512 // two files, at most 8 authenticated records
 	if _, err := s.Seal(t.Context(), []Ref{start}, strings.Repeat("x", 16*pageBytes), nil); !errors.Is(err, ErrLimit) {
 		t.Fatal("ignored nonce count", err)
 	}
-	if _, err := s.Seal(t.Context(), []Ref{start}, "small", nil); err != nil {
+	seal, err := s.Seal(t.Context(), []Ref{start}, "small", nil)
+	if err != nil {
 		t.Fatal(err)
+	}
+	r, err := Open(dir, testKey, false, s.limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if err := r.Check(t.Context(), []Ref{start, seal}); err != nil {
+		t.Fatal(err)
+	}
+	small := s.limits
+	small.InventoryBytes--
+	if r, err := Open(dir, testKey, false, small); !errors.Is(err, ErrLimit) {
+		if r != nil {
+			r.Close()
+		}
+		t.Fatal("reopened over-limit inventory", err)
 	}
 }
 

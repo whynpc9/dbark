@@ -41,6 +41,39 @@ func TestExactNumberVector(t *testing.T) {
 	}
 }
 
+func TestCompactAndReorderedDocuments(t *testing.T) {
+	type record struct {
+		ID   int64    `json:"id"`
+		Rows []string `json:"rows"`
+	}
+	for _, data := range []string{
+		`[{"id":9007199254740993,"rows":["null"]}]`,
+		`[ { "rows": ["null"], "id": 9007199254740993 } ]`,
+	} {
+		var rows []record
+		if err := artifact.Decode([]byte(data), &rows); err != nil || len(rows) != 1 || rows[0].ID != 9007199254740993 {
+			t.Fatal("lost an exact number", err)
+		}
+	}
+	for _, data := range []string{
+		`[{"id":1,"rows":null}]`,
+		`[{"id":1,"rows":[],"\u0072ows":[]}]`,
+		`[{"id":1,"rows":["a",null]}]`,
+		`[{"id":1,"rows":[],"extra":1}]`,
+	} {
+		if artifact.Decode([]byte(data), new([]record)) == nil {
+			t.Fatal("accepted", data)
+		}
+	}
+	// These round-trip byte-for-byte even with an invalid null, nesting
+	// depth or duplicate name. Check the input before comparing encodings.
+	for _, data := range []string{`[null]`, `{"a":1,"a":2}`, strings.Repeat("[", 65) + "0" + strings.Repeat("]", 65)} {
+		if artifact.Decode([]byte(data), new(json.RawMessage)) == nil {
+			t.Fatal("accepted", data)
+		}
+	}
+}
+
 func TestFileBoundary(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "one")
 	if err := artifact.WriteNew(path, []byte("abc")); err != nil {

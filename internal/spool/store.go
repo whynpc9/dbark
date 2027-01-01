@@ -44,6 +44,10 @@ type Limits struct {
 	TempDiskBudgetBytes int64
 }
 
+// MaxFiles charges 256 bytes per entry for the live and rechecked
+// inventories. A generated filename has at most 78 ASCII bytes.
+func (l Limits) MaxFiles() int64 { return l.InventoryBytes / 256 }
+
 // Store is write-exclusive during export. A reader never creates, repairs
 // or removes a file, even when the original source happens to be online.
 type Store struct {
@@ -180,7 +184,7 @@ func (s *Store) inventory() (map[string]int64, int64, []string, error) {
 			if !temp && !fileName.MatchString(name) {
 				return nil, 0, nil, artifact.ErrInvalid
 			}
-			if int64(len(files)+len(temps)) >= s.limits.InventoryBytes/512 {
+			if int64(len(files)+len(temps)) >= s.limits.MaxFiles() {
 				return nil, 0, nil, ErrLimit
 			}
 			f, err := s.open(name)
@@ -305,7 +309,7 @@ func (s *Store) write(name string, replace bool, emit func(io.Writer) error, a *
 		s.Has(name) && !replace || replace && !strings.HasSuffix(name, ".data") || !s.Has(Start) && name != Start {
 		return Ref{}, artifact.ErrInvalid
 	}
-	if !s.Has(name) && int64(len(s.files)) >= s.limits.InventoryBytes/512 {
+	if !s.Has(name) && int64(len(s.files)) >= s.limits.MaxFiles() {
 		return Ref{}, ErrLimit
 	}
 	temp := ".dbark-" + randomID() + ".tmp"

@@ -57,6 +57,10 @@ type partition struct {
 	budget   *int
 }
 
+// Reserve half the metadata allowance for keyed ranges. Charge both
+// digest strings, the key bounds and slice capacity for each descriptor.
+const chunkBytes = 256
+
 func (b *partition) finish(upper *int64) error {
 	if *b.budget <= 0 {
 		return ErrLimit
@@ -109,7 +113,7 @@ func (r *Reader) initial(ctx context.Context) (Manifest, error) {
 	gens, tables := r.Plan.Generators(), r.Plan.Tables()
 	m.Tables = make([]Table, 0, len(tables))
 	columns := m.bindGenerators(gens, tables)
-	budget := int(min(maxFile/256, metadataBytes(r.Limits)/1024))
+	budget := int(min(maxFile, metadataBytes(r.Limits)/2) / chunkBytes)
 	for _, o := range tables {
 		b := partition{table: Table{ID: o.StableID}, target: int64(r.Plan.Chunking.TargetRows), digest: newDigest(o.StableID), budget: &budget}
 		b.table.Preflight = domains(o)

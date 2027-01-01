@@ -44,6 +44,8 @@
 
 封存和重读时，`start.dbk`、每张表的索引和 `manifest.dbk` 各自的明文 JSON 上限是进程预算的四分之一，最多 64 MiB。默认 512 MiB 预算下，单份文档上限为 64 MiB。文件清单和随机数去重检查另按元数据预留量的一半计算。解码后的对象和其他运行开销仍受进程预算约束。
 
+文件清单按每项 256 字节计，默认上限为 262,144 个文件。导出前先预留起始文件和最终清单，再为每张需要写入包的表预留一个索引和全部数据块。空表也有一个数据块。恢复导出时，已写入的块只计一次。超额时在写入前停止，可增大内存预算后重试。若调整 `chunk_target_rows`，则须重新规划和封存。
+
 CLI 将 Go 软内存上限收紧至预算的 75%，保留更小的 `GOMEMLIMIT`。Linux 从 `/proc/self/status` 的 `VmHWM` 读取本次执行的 RSS 高水位，防止把启动器在 `exec` 前的开销计入预算。系统不提供该计数时检查 Go 堆，输出 `peak_rss_bytes=0`。stderr 中的 `sampled_heap_peak_bytes` 为 10 毫秒采样的堆对象字节峰值。预留、采样和 GC 调节都不能保证操作系统级硬上限，也不能外推到别的驱动版本或环境。
 
 ## 复核
@@ -63,17 +65,20 @@ DBARK_PRE_BUDGET_ROOT=/path/to/pre-budget-build make integration-resources
 - [V08 背压](../../cmd/dbark/resources_linux_test.go) 在 Linux amd64、Go 1.27.4、SQL Server 2022 CU27 和 DM8 244896 的隔离环境运行。两个 worker 传输 16,384 个 7,168 字节的二进制值，共 112 MiB。暂停一个真实事务的首次 Append，等另一个工作线程提交完整块后再放行。每块 4,096 行，32 KiB 批次实际每次写 4 行。检查 1,024 次 Append 仅产生一条对应的已提交回执，原生 `LENGTHB` 和全量摘要均须通过。
 - [分段摘要](../../internal/value/stream_test.go) 用超过 8 MiB 的二进制值验证不同分段产生相同的规范摘要，并拒绝短读、额外尾字节和带数据返回的终止错误。已有 v1、v2 黄金向量保持不变。排除输入缓冲本身，64 KiB 和 8 MiB 两组各测 20 次，均为每次 4 次分配、32,976 字节。
 - [包元数据边界](../../internal/capture/package_budget_test.go) 验证 128、512 和 2,048 MiB 进程预算对应的文档上限，并缩小预算测试恰好等于上限和超过 1 字节的读写。另用 `d7388fc` 的写入器合成 v8 包，含 1,600 张空表，每张 20 个整数列。清单明文为 20,041,483 字节，默认预算下 `OpenPackage` 完成全部表的预检。
+- [文件总数预检](../../cmd/dbark/resources_test.go) 使用 96 MiB 预算。两张无主键表共需 49,153 个暂存文件，比上限多一个。单表暂存和完整离线包均在写入起始文件前拒绝导出。另在 128 MiB 预算下写入一个块后中断，调低到 96 MiB 重试，核对已有文件的哈希均未改变。
+- 另用 `d7388fc` 和当前写入器各合成一个单表包，均为 131,070 行整数主键，每行一个块，共 131,073 个文件。在 Linux amd64、512 MiB 预算和 384 MiB Go 软内存上限下，`OpenPackage` 完成两份包的全量校验，v8、v9 重读的 RSS 高水位分别为 412,930,048 和 418,430,976 字节。
+- 用真实 SQL Server 运行 `capture --package-out`，设置 `chunk_target_rows: 1`。三张表分别有 131,070 行、5 行和 0 行，共封存 131,081 个文件。再次运行同一命令，核对 `capture_hash` 和 `package_hash` 均与首次导出一致。
 
 ### 本次 Linux 背压测试
 
-2027-01-01 使用 [DM8 网关档案](../dm8/gateway/profile.json) `2c15dc3921e9` 复核。可在 `make integration-resources` 的 `TestResourcesSQLServerDM8Backpressure` 输出中核对同名字段。不同运行的进程峰值会有差异。
+2027-01-01 使用 [DM8 网关档案](../dm8/gateway/profile.json) `8eea1c585300` 复核。可在 `make integration-resources` 的 `TestResourcesSQLServerDM8Backpressure` 输出中核对同名字段。不同运行的进程峰值会有差异。
 
 | 指标 | 字节 |
 | --- | ---: |
 | 配置的进程预算 | 100,663,296 |
 | 读取前的静态预留 | 76,430,592 |
-| 采样的 Go 堆对象峰值 | 13,063,008 |
-| CLI 返回前读到的 RSS 高水位 | 34,119,680 |
-| 父进程在写入暂停时独立读取的 RSS 高水位 | 34,119,680 |
+| 采样的 Go 堆对象峰值 | 13,152,536 |
+| CLI 返回前读到的 RSS 高水位 | 39,383,040 |
+| 父进程在写入暂停时独立读取的 RSS 高水位 | 38,117,376 |
 
 测试用带 `dbarkfaults` 标签的构建暂停真实写入。生产构建不含暂停入口。测试同时要求原生回读值长度正确、整块回执数量正确、全量校验通过，并在将 `batch_bytes` 降至 7,271 字节后验证同一份 capture 会在创建运行目录前被拒绝。
