@@ -191,9 +191,11 @@ func (o Entry) preparedInsert() (string, int) {
 			continue
 		}
 		fields = append(fields, quote(c.Name))
-		if len(o.Mappings) > 0 && o.Mappings[0].Rules == KingbaseRules {
+		if len(o.Mappings) > 0 && IsKingbase(o.Mappings[0].Rules) {
 			bind := fmt.Sprintf("$%d", len(fields))
-			if c.Type == "numeric" {
+			if o.Mappings[0].Rules == KingbaseTypesRules {
+				bind = postgresBind(c, bind)
+			} else if c.Type == "numeric" {
 				bind += fmt.Sprintf("::numeric(%d,%d)", c.Precision, c.Scale)
 			}
 			params = append(params, bind)

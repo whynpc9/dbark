@@ -5,7 +5,9 @@ package kingbase
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"errors"
+	"slices"
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
@@ -159,7 +161,16 @@ func (t *chunkTx) Append(ctx context.Context, rows []capture.Row) (target.WriteS
 		if len(row) != len(t.work.Entry.Columns) {
 			return stats, target.ErrIncomplete
 		}
-		if err := one(t.stmt.ExecContext(ctx, row...)); err != nil {
+		args := row
+		if slices.ContainsFunc(row, func(v any) bool { _, ok := v.([]byte); return ok }) {
+			args = slices.Clone(row)
+			for i, v := range args {
+				if b, ok := v.([]byte); ok {
+					args[i] = hex.EncodeToString(b)
+				}
+			}
+		}
+		if err := one(t.stmt.ExecContext(ctx, args...)); err != nil {
 			return stats, err
 		}
 		if err := t.session.clean(); err != nil {

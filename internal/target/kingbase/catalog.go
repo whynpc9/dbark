@@ -64,7 +64,10 @@ func (m *migration) definitions(p plan.Plan) ([]definition, error) {
 			return nil, err
 		}
 		obj := entry.Physical()
-		d := definition{Name: obj.Name, Key: entry.KingbasePK(), DDL: ddl}
+		d := definition{Name: obj.Name, DDL: ddl}
+		if !entry.Spool {
+			d.Key = entry.KingbasePK()
+		}
 		for i, c := range obj.Columns {
 			col := column{Name: c.Name, Mod: -1, Required: !c.Nullable}
 			switch c.Type {
@@ -77,13 +80,23 @@ func (m *migration) definitions(p plan.Plan) ([]definition, error) {
 			case "boolean":
 				col.Type = "bool"
 			case "character varying":
-				col.Type, col.Mod = "varchar", 4+c.MaxBytes/4
+				col.Type = "varchar"
+				if c.MaxBytes > 0 {
+					col.Mod = 4 + c.MaxBytes/4
+				}
 			case "numeric":
-				col.Type, col.Mod = "numeric", 4+(c.Precision<<16)+c.Scale
+				col.Type = "numeric"
+				if precision, scale := plan.KingbaseNumeric(c); precision != 0 {
+					col.Mod = 4 + (precision << 16) + scale
+				}
+			case "text", "bytea", "uuid", "json", "jsonb":
+				col.Type = c.Type
+			case "time", "timestamp", "timestamptz":
+				col.Type, col.Mod = c.Type, c.Postgres.Modifier
 			default:
 				return nil, artifact.ErrInvalid
 			}
-			if c.Name == obj.PrimaryKey[0] {
+			if len(obj.PrimaryKey) == 1 && c.Name == obj.PrimaryKey[0] {
 				d.Ordinal = i + 1
 			}
 			d.Columns = append(d.Columns, col)
@@ -149,24 +162,25 @@ func (m *migration) empty(ctx context.Context, q reader) (bool, error) {
 // RelFileNode changes on truncate and table rewrites even if the OID survives.
 func (m *migration) catalog(ctx context.Context, q reader) (schema, string, error) {
 	s := schema{}
-	err := each(ctx, q, `SELECT c.relname,c.oid::bigint,c.relfilenode::bigint,k.oid::bigint,
- idx.oid::bigint,idx.relfilenode::bigint,k.conname,k.conkey[1],a.attnum,a.attname,t.typname,a.atttypmod,a.attnotnull,
+	err := each(ctx, q, `SELECT c.relname,c.oid::bigint,c.relfilenode::bigint,COALESCE(k.oid::bigint,0),
+ COALESCE(idx.oid::bigint,0),COALESCE(idx.relfilenode::bigint,0),COALESCE(k.conname::text,''),COALESCE(k.conkey[1],0),a.attnum,a.attname,t.typname,a.atttypmod,a.attnotnull,
  c.relpersistence='p' AND c.relowner=r.oid AND c.relacl IS NULL AND c.relfilenode<>0 AND NOT c.relispartition
  AND NOT c.relhassubclass AND NOT c.relhasrules AND NOT c.relhastriggers AND NOT c.relrowsecurity AND NOT c.relforcerowsecurity
  AND NOT EXISTS(SELECT 1 FROM pg_inherits WHERE inhrelid=c.oid OR inhparent=c.oid)
- AND NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=c.oid AND oid<>k.oid)
+ AND NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=c.oid AND oid IS DISTINCT FROM k.oid)
  AND a.attidentity='' AND a.attgenerated='' AND NOT a.attisdropped AND NOT a.atthasdef
  AND a.attcollation=t.typcollation AND a.attacl IS NULL AND t.typnamespace='pg_catalog'::regnamespace
- AND k.convalidated AND NOT k.condeferrable AND array_length(k.conkey,1)=1
+ AND ((k.oid IS NULL AND NOT EXISTS(SELECT 1 FROM pg_index WHERE indrelid=c.oid))
+ OR (k.oid IS NOT NULL AND idx.oid IS NOT NULL AND k.convalidated AND NOT k.condeferrable AND array_length(k.conkey,1)=1
  AND i.indisprimary AND i.indisunique AND i.indisready AND i.indisvalid AND i.indimmediate
  AND i.indnkeyatts=1 AND i.indnatts=1 AND i.indkey[0]=k.conkey[1] AND i.indoption[0]=0
  AND i.indpred IS NULL AND i.indexprs IS NULL AND am.amname='btree' AND idx.relname=k.conname
- AND idx.relnamespace=c.relnamespace AND idx.relowner=r.oid AND idx.relfilenode<>0
+ AND idx.relnamespace=c.relnamespace AND idx.relowner=r.oid AND idx.relfilenode<>0))
  FROM pg_class c JOIN pg_roles r ON r.rolname=current_user
  JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 JOIN pg_type t ON t.oid=a.atttypid
- JOIN pg_constraint k ON k.conrelid=c.oid AND k.contype='p'
- JOIN pg_index i ON i.indrelid=c.oid AND i.indexrelid=k.conindid
- JOIN pg_class idx ON idx.oid=i.indexrelid JOIN pg_am am ON am.oid=idx.relam
+ LEFT JOIN pg_constraint k ON k.conrelid=c.oid AND k.contype='p'
+ LEFT JOIN pg_index i ON i.indrelid=c.oid AND i.indexrelid=k.conindid
+ LEFT JOIN pg_class idx ON idx.oid=i.indexrelid LEFT JOIN pg_am am ON am.oid=idx.relam
  WHERE c.relkind='r' AND c.relnamespace=$1::oid ORDER BY c.oid,a.attnum`, func(rows *sql.Rows) error {
 		var name string
 		var r relation
@@ -187,12 +201,18 @@ func (m *migration) catalog(ctx context.Context, q reader) (schema, string, erro
 	if err != nil {
 		return nil, "", err
 	}
+	relations := len(s)
+	for _, v := range s {
+		if v.Index != 0 {
+			relations++
+		}
+	}
 	var ok bool
 	err = q.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM pg_class WHERE relnamespace=$1::oid)=$2::bigint*2 AND
+ (SELECT count(*) FROM pg_class WHERE relnamespace=$1::oid)=$3::bigint AND
  (SELECT count(*) FROM pg_depend WHERE refclassid='pg_namespace'::regclass AND refobjid=$1::oid)=$2::bigint
  AND EXISTS(SELECT 1 FROM pg_namespace n JOIN pg_roles r ON r.oid=n.nspowner WHERE n.oid=$1::oid
- AND n.nspname=current_user AND r.rolname=current_user AND n.nspacl IS NULL)`, m.control.scope, len(s)).Scan(&ok)
+ AND n.nspname=current_user AND r.rolname=current_user AND n.nspacl IS NULL)`, m.control.scope, len(s), relations).Scan(&ok)
 	if err != nil || !ok {
 		return nil, "", errors.Join(artifact.ErrInvalid, err)
 	}

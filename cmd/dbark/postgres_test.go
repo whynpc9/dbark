@@ -126,13 +126,9 @@ func TestPostgresKingbaseRefusals(t *testing.T) {
 	db := pgSource25(t)
 	m := pgMigration(t, db, testkit.Build(t, "dbark"), "dbark_probe", "", "")
 	m.pgApprove(t)
-	// A real numeric NaN is legal in the source declaration but is not
-	// representable by the finite decimal comparison contract.
+	// PostgreSQL and the probed KES pg mode both preserve numeric NaN.
 	db.SQL(t, `UPDATE src."sale""25" SET amount='NaN' WHERE id=0;`)
-	m.capture(t, "nan.json", 3)
-	if _, err := os.Stat(m.file("nan.json")); !os.IsNotExist(err) {
-		t.Fatal("sealed nonfinite numeric")
-	}
+	m.capture(t, "nan.json", 0)
 	db.SQL(t, `UPDATE src."sale""25" SET amount=NULL WHERE id=0;
  ALTER TABLE src.empty25 ENABLE ROW LEVEL SECURITY;
  REVOKE SELECT ON src."sale""25" FROM reader25;

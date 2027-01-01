@@ -20,7 +20,7 @@ func (r *Reader) whole(ctx context.Context, purpose scanPurpose, o plan.Entry, t
 		return multiset.Summary{}, err
 	}
 	defer root.Close()
-	enc, err := value.New(o.StableID, r.Plan.Rules, o.Columns)
+	enc, err := value.NewVersion(r.Plan.CanonicalVersion(), o.StableID, r.Plan.Rules, o.Columns)
 	if err != nil {
 		return multiset.Summary{}, err
 	}

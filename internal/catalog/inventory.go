@@ -14,6 +14,7 @@ import (
 )
 
 const FormatVersion = ViewVersion
+const PostgresVersion = 6
 const ViewVersion = 5
 const GeneratorVersion = 4
 const StructureVersion = 3
@@ -29,6 +30,7 @@ type Source struct {
 }
 
 type Column struct {
+	Postgres  *PostgresType   `json:"postgresql,omitempty"`
 	Ordinal   int             `json:"ordinal"`
 	Name      string          `json:"name"`
 	Type      string          `json:"type"`
@@ -42,6 +44,7 @@ type Column struct {
 }
 
 type Structure struct {
+	Hierarchy    []PostgresEdge            `json:"postgresql_hierarchy,omitempty"`
 	View         *sqlsyntax.ViewDefinition `json:"view_definition,omitempty"`
 	Columns      []Column                  `json:"columns,omitempty"`
 	PrimaryKey   []string                  `json:"primary_key,omitempty"`
@@ -194,6 +197,10 @@ func sealVersion(s Snapshot, version int) (Inventory, error) {
 }
 
 func (i *Inventory) normalize(verify bool) error {
+	if i.FormatVersion == PostgresVersion && i.Source.Kind != "postgresql" ||
+		i.FormatVersion != PostgresVersion && i.Discovery != nil && len(i.Discovery.LargeObjects) != 0 {
+		return artifact.ErrInvalid
+	}
 	if i.Source.Kind != "sqlserver" && (i.Source.Kind != "postgresql" || i.FormatVersion < ViewVersion) ||
 		i.Source.Database == "" || i.Source.ServerFingerprint == "" ||
 		i.Source.ProductVersion == "" {
@@ -216,7 +223,9 @@ func (i *Inventory) normalize(verify bool) error {
 	// The names, including auto-generated constraint names, do not.
 	members := make(map[[2]string][]string)
 	for _, o := range i.Objects {
-		if i.FormatVersion < StructureVersion && o.HasStructure() || i.FormatVersion < GeneratorVersion && o.HasGenerator() ||
+		if i.FormatVersion != PostgresVersion && len(o.Hierarchy) != 0 ||
+			slices.ContainsFunc(o.Columns, func(c Column) bool { return (c.Postgres != nil) != (i.FormatVersion == PostgresVersion) }) ||
+			i.FormatVersion < StructureVersion && o.HasStructure() || i.FormatVersion < GeneratorVersion && o.HasGenerator() ||
 			o.View != nil && (i.FormatVersion < ViewVersion || o.Kind != "view" || o.View.Grammar != sqlsyntax.Grammar || (o.View.Failure == nil) == (len(o.View.Tokens) == 0)) {
 			return artifact.ErrInvalid
 		}
@@ -291,7 +300,7 @@ func Read(path string) (Inventory, error) {
 		if i.Discovery != nil || slices.ContainsFunc(i.Objects, func(o Object) bool { return o.DefinitionDigest != "" || len(o.Dependencies) > 0 }) {
 			return Inventory{}, artifact.ErrInvalid
 		}
-	case ScopeVersion, StructureVersion, GeneratorVersion, FormatVersion:
+	case ScopeVersion, StructureVersion, GeneratorVersion, FormatVersion, PostgresVersion:
 		if i.Discovery == nil || i.reconcile(true) != nil {
 			return Inventory{}, artifact.ErrInvalid
 		}

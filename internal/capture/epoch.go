@@ -44,7 +44,7 @@ func evidenceAt(path string, p plan.Plan, at time.Time) (Freeze, string, error) 
 }
 
 func checkEvidence(f Freeze, p plan.Plan, now time.Time) (string, error) {
-	if p.Rules == plan.KingbaseRules && f.FormatVersion != 1 || !SupportedEvidence(f.Level) || p.Policy.Consistency != f.Level ||
+	if plan.IsKingbase(p.Rules) && f.FormatVersion != 1 || !SupportedEvidence(f.Level) || p.Policy.Consistency != f.Level ||
 		(f.FormatVersion != 1 && f.FormatVersion != 2) ||
 		f.FormatVersion == 1 && (f.Level != "frozen_writes" || f.AuditID != "") ||
 		f.FormatVersion == 2 && (strings.TrimSpace(f.AuditID) == "" || f.ValidUntil == nil) ||
@@ -221,6 +221,8 @@ func (r *Reader) initialize(ctx context.Context, c config.Config) error {
 		inv, err = catalog.InspectStructureSQLServer(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
 	} else if r.Plan.FormatVersion < plan.ViewVersion {
 		inv, err = catalog.InspectGeneratorSQLServer(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
+	} else if r.Plan.Rules == plan.KingbaseRules {
+		inv, err = catalog.InspectBasicPostgres(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
 	} else {
 		inv, err = catalog.Inspect(ctx, r.db, c.Source.Kind, c.Source.Schemas, c.Source.ExpectedObjects)
 	}
@@ -253,7 +255,7 @@ func matchLiveInventory(p plan.Plan, live catalog.Inventory) (catalog.Inventory,
 	if live.InventoryHash == p.InventoryHash {
 		return live, nil
 	}
-	if p.Rules == plan.KingbaseRules || p.FormatVersion != plan.ViewVersion || live.FormatVersion != catalog.ViewVersion || !live.Complete {
+	if plan.IsKingbase(p.Rules) || p.FormatVersion != plan.ViewVersion || live.FormatVersion != catalog.ViewVersion || !live.Complete {
 		return catalog.Inventory{}, artifact.ErrInvalid
 	}
 	legacy := make(map[string]bool)

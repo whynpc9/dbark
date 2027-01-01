@@ -62,11 +62,15 @@ func (p *structurePlanner) change(o *Entry, column int, action, impact string, t
 	if r.Action == action {
 		delete(p.requests, k)
 		c.Ref = r.Ref
+		rules := structureRules
+		if p.contract.Rules == KingbaseTypesRules {
+			rules = KingbaseTypesRules
+		}
 		c.Hash, _ = artifact.Hash(struct {
 			Rules, Inventory, Source, Namespace, Name, Profile, Environment string
 			Target                                                          structure.Rule
 			Change                                                          StructureChange
-		}{structureRules, p.contract.InventoryHash, o.Fingerprint, p.contract.Target.Namespace, o.TargetName,
+		}{rules, p.contract.InventoryHash, o.Fingerprint, p.contract.Target.Namespace, o.TargetName,
 			p.contract.Target.ProfileID, p.contract.Target.EnvironmentFingerprint, target, c})
 		c.Approved = c.Hash == r.Hash
 	}

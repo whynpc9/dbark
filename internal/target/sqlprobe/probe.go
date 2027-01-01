@@ -75,7 +75,7 @@ func run(ctx context.Context, adapter string, d profile.Driver, engine backend, 
 }
 
 func passed(r *profile.Report) bool {
-	if r.Profile.Environment.Adapter == "kingbasees" && (!r.Tested("kingbase_basic_v1") || !r.Tested("max_identifier_bytes") || !r.Tested("max_decimal_precision")) {
+	if r.Profile.Environment.Adapter == "kingbasees" && (!r.Tested("kingbase_basic_v1") || !r.Tested("kingbase_types_v2") || !r.Tested("max_identifier_bytes") || !r.Tested("max_decimal_precision")) {
 		return false
 	}
 	for _, k := range required {

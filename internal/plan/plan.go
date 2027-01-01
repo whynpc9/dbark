@@ -18,6 +18,7 @@ import (
 )
 
 const FormatVersion = ViewVersion
+const PostgresVersion = 11
 const ViewVersion = 10
 const BudgetVersion = 9
 const PackageVersion = 8
@@ -123,6 +124,9 @@ func Supports(source, target string) bool {
 }
 
 func Build(inv catalog.Inventory, c config.Config, r profile.Report) (Plan, error) {
+	if inv.FormatVersion == catalog.PostgresVersion && inv.Source.Kind == "postgresql" {
+		return build(inv, c, r, PostgresVersion)
+	}
 	return build(inv, c, r, FormatVersion)
 }
 
@@ -136,8 +140,8 @@ func (p Plan) Rebuild(inv catalog.Inventory, c config.Config, r profile.Report) 
 }
 
 func (p Plan) knownVersion() bool {
-	if p.Rules == KingbaseRules || p.Source.Kind == "postgresql" || p.Target.Kind == "kingbasees" {
-		return p.Rules == KingbaseRules && p.FormatVersion == ViewVersion && p.Source.Kind == "postgresql" && p.Target.Kind == "kingbasees"
+	if IsKingbase(p.Rules) || p.Source.Kind == "postgresql" || p.Target.Kind == "kingbasees" {
+		return (p.Rules == KingbaseRules && p.FormatVersion == ViewVersion || p.Rules == KingbaseTypesRules && p.FormatVersion == PostgresVersion) && p.Source.Kind == "postgresql" && p.Target.Kind == "kingbasees"
 	}
 	return (p.FormatVersion >= ScopeVersion && p.FormatVersion <= FormatVersion) && (p.Rules == Rules || p.Rules == TransformRules) ||
 		p.FormatVersion == TransformVersion && p.Rules == TransformRules ||
@@ -147,10 +151,13 @@ func (p Plan) knownVersion() bool {
 func build(inv catalog.Inventory, c config.Config, r profile.Report, version int) (Plan, error) {
 	rules := Rules
 	if c.Source.Kind == "postgresql" {
-		if version != ViewVersion {
+		if version == PostgresVersion {
+			rules = KingbaseTypesRules
+		} else if version == ViewVersion {
+			rules = KingbaseRules
+		} else {
 			return Plan{}, artifact.ErrInvalid
 		}
-		rules = KingbaseRules
 	} else if version == 1 {
 		rules = LegacyRules
 	} else if version == TransformVersion || version >= ScopeVersion && len(c.Policy.Transformations) > 0 {
@@ -215,6 +222,9 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 			wantVersion = catalog.GeneratorVersion
 			if version >= ViewVersion {
 				wantVersion = catalog.FormatVersion
+				if version == PostgresVersion {
+					wantVersion = catalog.PostgresVersion
+				}
 			}
 			p.DAG = []string{"approve", "capture", "namespace_guard", "control_tables", "create_sequences", "create_tables", "load", "validate_foreign_keys", "reconcile_generators", "verify"}
 		}
@@ -251,7 +261,11 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 	if len(p.Blockers) > 0 || !inv.Complete {
 		p.Executable = false
 	}
-	if rules == KingbaseRules {
+	if IsKingbase(rules) {
+		if len(inv.Discovery.LargeObjects) > 0 {
+			p.Blockers = append(p.Blockers, "large_object_content_mapping_required")
+			p.Executable = false
+		}
 		if c.Source.AuditFile != "" {
 			p.Blockers = append(p.Blockers, "unsupported_source_audit")
 			p.Executable = false
@@ -462,8 +476,8 @@ func (c Contract) table(o Entry, seed *int64) (string, error) {
 		o.Names != nil && len(o.Names.Columns) != len(o.Columns) {
 		return "", artifact.ErrInvalid
 	}
-	if c.Rules == KingbaseRules {
-		ddl, _, reasons := kingbaseTable(o)
+	if IsKingbase(c.Rules) {
+		ddl, _, reasons := kingbaseTable(o, c.Rules)
 		if seed != nil || len(reasons) > 0 {
 			return "", artifact.ErrInvalid
 		}

@@ -81,7 +81,8 @@ func (e Environment) ForHash() Environment {
 }
 
 type Discovery struct {
-	Database []Key `json:"database_objects"`
+	LargeObjects []PostgresLargeObject `json:"large_objects,omitempty"`
+	Database     []Key                 `json:"database_objects"`
 	// An explicitly empty expectation is distinct from no checklist.
 	Expected    []Key       `json:"expected_objects,omitzero"`
 	Missing     []Key       `json:"missing_objects"`

@@ -160,7 +160,7 @@ func (p Contract) decideScope(objects []catalog.Object) ([]Entry, *Approval, []s
 		o := &entries[i]
 		*o = Entry{Object: obj, Decision: Auto}
 		pre := prefixes[o.Schema]
-		if p.Rules == KingbaseRules {
+		if IsKingbase(p.Rules) {
 			o.kingbaseNames(p.Target.Namespace, pre)
 		} else {
 			o.planNames(p.Target.Namespace, pre)
@@ -233,7 +233,7 @@ func (p Plan) validScope() bool {
 		}
 		return true
 	}
-	kingbase := p.Rules == KingbaseRules
+	kingbase := IsKingbase(p.Rules)
 	if p.Scope == nil || (kingbase && (p.Scope.Rules != kingbaseNames || !p.validKingbase())) || !kingbase && p.Scope.Rules != nameRules {
 		return false
 	}
@@ -251,6 +251,9 @@ func (p Plan) validScope() bool {
 	}
 	want, prefix, blockers, err := p.decideScope(objects)
 	if err != nil || !reflect.DeepEqual(prefix, p.Scope.Prefix) || p.Executable && len(blockers) != 0 {
+		return false
+	}
+	if p.Rules == KingbaseTypesRules && !p.postgresChanges(want) && p.Executable {
 		return false
 	}
 	if !kingbase && p.FormatVersion >= StructureVersion && !p.planStructures(want) && p.Executable {
