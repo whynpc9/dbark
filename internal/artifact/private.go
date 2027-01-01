@@ -92,6 +92,11 @@ func ReadPrivate(dir, name string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	defer root.Close()
+	return ReadPrivateAt(root, name, limit)
+}
+
+// ReadPrivateAt shares a pinned run directory across review and removal.
+func ReadPrivateAt(root *os.Root, name string, limit int64) ([]byte, error) {
 	st, err := root.Lstat(name)
 	if err != nil {
 		return nil, err

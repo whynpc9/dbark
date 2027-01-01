@@ -251,6 +251,8 @@ func transferError(log io.Writer, err error, fallback int) int {
 		code, msg = Blocked, load.ErrIndexPrivilege.Error()
 	case errors.Is(err, load.ErrSequencePrivilege):
 		code, msg = Blocked, load.ErrSequencePrivilege.Error()
+	case errors.Is(err, load.ErrDependencyPrivilege):
+		code, msg = Blocked, load.ErrDependencyPrivilege.Error()
 	case errors.Is(err, target.ErrIncomplete), errors.Is(err, source.ErrWarning):
 		code, msg = Blocked, "unhandled warning, incomplete write or stored value mismatch"
 	case errors.Is(err, capture.ErrGenerators):

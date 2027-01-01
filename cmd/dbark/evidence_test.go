@@ -540,6 +540,11 @@ INSERT dbo.heap19 VALUES(1),(1),(2),(2),(3)`)
 
 func (m migration) failAtSourceCheckpoint(t *testing.T, point string, trigger func(), args ...string) string {
 	t.Helper()
+	return m.failAtCheckpoint(t, point, 3, trigger, args...)
+}
+
+func (m migration) failAtCheckpoint(t *testing.T, point string, want int, trigger func(), args ...string) string {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, string(m.bin), args...)
@@ -583,8 +588,9 @@ func (m migration) failAtSourceCheckpoint(t *testing.T, point string, trigger fu
 		t.Fatal(err)
 	}
 	_ = cmd.Wait()
-	if !paused || cmd.ProcessState.ExitCode() != 3 || out.Len() != 0 {
-		t.Fatalf("%s at %s exited %d, paused %t", args[0], point, cmd.ProcessState.ExitCode(), paused)
+	m.safe(t, out.String())
+	if !paused || cmd.ProcessState.ExitCode() != want || want == 3 && out.Len() != 0 {
+		t.Fatalf("%s at %s exited %d, paused %t, %s", args[0], point, cmd.ProcessState.ExitCode(), paused, messages.String())
 	}
 	return messages.String()
 }

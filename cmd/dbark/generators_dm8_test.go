@@ -210,6 +210,18 @@ COMMIT;`)
 		m.cli(t, code, "resume", "--run-dir", "run")
 	}
 	resume("", 0)
+	// The original intent is legitimate. A competing session advances
+	// the sequence after inspection, at the last boundary before ALTER.
+	dest.Admin(t, `ALTER SEQUENCE DBARK_PROBE."by_data" CURRENT VALUE 11;
+UPDATE DBARK_PROBE.MIGRATION_JOBS SET JOB_STATE='LOADING';
+UPDATE DBARK_PROBE.DDL_STEPS SET STEP_STATE='INTENT' WHERE STEP_ID='`+seq+`';
+COMMIT;`)
+	paused := *m
+	paused.bin = fault
+	paused.failAtCheckpoint(t, "before_sequence_alter", 7, func() {
+		dest.Admin(t, `ALTER SEQUENCE DBARK_PROBE."by_data" CURRENT VALUE 1116;`)
+	}, "resume", "--run-dir", "run")
+	dest.AssertSQL(t, `(SELECT LAST_NUMBER FROM DBA_SEQUENCES WHERE SEQUENCE_OWNER='DBARK_PROBE' AND SEQUENCE_NAME='by_data')=1116`)
 	resume(`ALTER SEQUENCE DBARK_PROBE."by_data" CURRENT VALUE 1116;`, 7)
 	dest.AssertSQL(t, `(SELECT LAST_NUMBER FROM DBA_SEQUENCES WHERE SEQUENCE_OWNER='DBARK_PROBE' AND SEQUENCE_NAME='by_data')=1116`)
 	resume(`ALTER SEQUENCE DBARK_PROBE."by_data" CURRENT VALUE 11;`, 0)

@@ -74,12 +74,12 @@ func (m *migration) Progress(ctx context.Context, dir string, b load.Binding) (l
 			WHERE G.RUN_ID=? AND O.OBJECT_TYPE='TABLE' AND O.STATUS='VALID'),
 		(SELECT COUNT(*) FROM CHUNK_RECEIPTS C WHERE NOT EXISTS
 			(SELECT 1 FROM TABLE_GENERATIONS G WHERE G.RUN_ID=C.RUN_ID AND G.TABLE_ID=C.TABLE_ID AND
-			G.GENERATION_NO=C.GENERATION_NO AND G.PHYSICAL_ID=C.PHYSICAL_ID AND G.LOAD_STATE='RETIRED')),R.QTY,R.LOADED
+			G.GENERATION_NO=C.GENERATION_NO AND G.PHYSICAL_ID=C.PHYSICAL_ID AND G.LOAD_STATE IN ('RETIRED','CLEARED'))),R.QTY,R.LOADED
 		FROM MIGRATION_JOBS J CROSS JOIN
 			(SELECT COUNT(*) QTY,COALESCE(SUM(C.ROW_QTY),0) LOADED FROM CHUNK_RECEIPTS C
 			JOIN TABLE_GENERATIONS G ON G.RUN_ID=C.RUN_ID AND G.TABLE_ID=C.TABLE_ID
 				AND G.GENERATION_NO=C.GENERATION_NO AND G.PHYSICAL_ID=C.PHYSICAL_ID
-			WHERE C.RUN_ID=? AND C.PLAN_HASH=? AND C.CAPTURE_HASH=? AND C.COMPLETED=1 AND G.LOAD_STATE<>'RETIRED'
+			WHERE C.RUN_ID=? AND C.PLAN_HASH=? AND C.CAPTURE_HASH=? AND C.COMPLETED=1 AND G.LOAD_STATE NOT IN ('RETIRED','CLEARED')
 				AND C.ROW_QTY>=0 AND C.DATA_DIGEST IS NOT NULL
 				AND C.CLAIM_SID=C.FINAL_SID AND C.CLAIM_XID=C.FINAL_XID) R
 		WHERE J.NAMESPACE_KEY=? AND J.OWNER_RUN_ID=?`, b.RunID, b.RunID, b.PlanHash, b.CaptureHash, b.NamespaceKey, b.RunID).
@@ -122,7 +122,7 @@ func (m *migration) checkGenerations(ctx context.Context, b load.Binding) error 
 		if err := rows.Scan(&g.TableID, &g.Number, &g.PhysicalID, &state); err != nil {
 			return err
 		}
-		if retired, ok := want[g]; !ok || retired != (state == "RETIRED") {
+		if retired, ok := want[g]; !ok || retired != (state == "RETIRED" || state == "CLEARED") {
 			return target.ErrReceipt
 		}
 		delete(want, g)
@@ -150,13 +150,17 @@ func (m *migration) InspectLoad(ctx context.Context, dir string, b *load.Binding
 		if m.legacySteps {
 			return l, artifact.ErrInvalid
 		}
+		if err := privateAccess(ctx, m.control); err != nil {
+			return l, err
+		}
 		if err := m.activate(ctx, *b, p, sealed); err != nil {
 			return l, err
 		}
 		state = "LOADING"
-	}
-	if state != "LOADING" && state != "DATA_LOADED" {
+	} else if state != "LOADING" && state != "DATA_LOADED" {
 		return l, artifact.ErrInvalid
+	} else if err := m.checkWriters(ctx, m.control, p, b.Tables); err != nil {
+		return l, err
 	}
 	if state == "LOADING" && p.Chunking.Strategy == "per_table" {
 		if err := m.recoverRotation(ctx, dir, p, sealed, freeze); err != nil {
@@ -164,6 +168,12 @@ func (m *migration) InspectLoad(ctx context.Context, dir string, b *load.Binding
 		}
 		*b = m.binding
 	}
+	return m.inspectLedger(ctx, state, *b, p, sealed)
+}
+
+// Inspect without activating, rotating or repairing any generation.
+func (m *migration) inspectLedger(ctx context.Context, state string, b load.Binding, p plan.Plan, sealed capture.Manifest) (load.Ledger, error) {
+	var l load.Ledger
 	whole, err := m.inspectWhole(ctx, p, sealed)
 	if err != nil {
 		return l, err

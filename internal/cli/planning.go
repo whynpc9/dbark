@@ -41,7 +41,9 @@ func planning(args []string, stdout, stderr io.Writer) int {
 		return Blocked
 	}
 	if args[0] == "inspect" {
-		return inspect(c, *out, stdout, stderr)
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return inspect(ctx, c, *out, stdout, stderr)
 	}
 	fmt.Fprintln(stderr, "verifying inventory and offline target evidence")
 	inv, err := catalog.Read(input)
@@ -59,7 +61,11 @@ func planning(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "inventory does not match configuration")
 		return Unsafe
 	}
-	if p.Publish(*out) != nil {
+	return publishPlan(p, *out, stdout, stderr)
+}
+
+func publishPlan(p plan.Plan, out string, stdout, stderr io.Writer) int {
+	if p.Publish(out) != nil {
 		fmt.Fprintln(stderr, "cannot publish to a new plan directory")
 		return Unsafe
 	}
@@ -93,39 +99,10 @@ func planning(args []string, stdout, stderr io.Writer) int {
 	return OK
 }
 
-func inspect(c config.Config, out string, stdout, stderr io.Writer) int {
-	dsn, err := c.Source.Resolve()
-	if err != nil {
-		fmt.Fprintln(stderr, "cannot resolve source credential")
-		return Usage
-	}
-	db, err := source.Open(c.Source.Kind, dsn, c.Source.CAFile)
-	if err != nil {
-		fmt.Fprintln(stderr, "invalid source URL or trust root")
-		return Usage
-	}
-	defer db.Close()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	fmt.Fprintln(stderr, "reading SQL Server catalog and effective permissions")
-	inv, err := catalog.InspectSQLServer(ctx, db, c.Source.Schemas, c.Source.ExpectedObjects)
-	if ctx.Err() == context.Canceled {
-		return Interrupted
-	}
-	if err != nil {
-		if source.IsCertificateError(c.Source.Kind, err) {
-			fmt.Fprintln(stderr, "source TLS verification failed")
-			return Unsafe
-		}
-		fmt.Fprintln(stderr, "cannot read SQL Server catalog (requires SQL Server 2022 or later)")
-		return Blocked
-	}
-	data, err := json.MarshalIndent(inv, "", "  ")
-	if err != nil || len(data) >= catalog.MaxBytes || artifact.WriteNew(out, append(data, '\n')) != nil {
-		fmt.Fprintln(stderr, "cannot publish to a new inventory file")
-		return Unsafe
+func inspect(ctx context.Context, c config.Config, out string, stdout, stderr io.Writer) int {
+	inv, code := writeInventory(ctx, c, out, stderr)
+	if code != OK {
+		return code
 	}
 	result := struct {
 		Result
@@ -140,4 +117,41 @@ func inspect(c config.Config, out string, stdout, stderr io.Writer) int {
 		return Blocked
 	}
 	return OK
+}
+
+// A successfully published inventory may still be incomplete. The caller
+// reports that decision separately from failures to read or write the catalog.
+func writeInventory(ctx context.Context, c config.Config, out string, stderr io.Writer) (catalog.Inventory, int) {
+	dsn, err := c.Source.Resolve()
+	if err != nil {
+		fmt.Fprintln(stderr, "cannot resolve source credential")
+		return catalog.Inventory{}, Usage
+	}
+	db, err := source.Open(c.Source.Kind, dsn, c.Source.CAFile)
+	if err != nil {
+		fmt.Fprintln(stderr, "invalid source URL or trust root")
+		return catalog.Inventory{}, Usage
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	fmt.Fprintln(stderr, "reading SQL Server catalog and effective permissions")
+	inv, err := catalog.InspectSQLServer(ctx, db, c.Source.Schemas, c.Source.ExpectedObjects)
+	if ctx.Err() == context.Canceled {
+		return catalog.Inventory{}, Interrupted
+	}
+	if err != nil {
+		if source.IsCertificateError(c.Source.Kind, err) {
+			fmt.Fprintln(stderr, "source TLS verification failed")
+			return catalog.Inventory{}, Unsafe
+		}
+		fmt.Fprintln(stderr, "cannot read SQL Server catalog (requires SQL Server 2022 or later)")
+		return catalog.Inventory{}, Blocked
+	}
+	data, err := json.MarshalIndent(inv, "", "  ")
+	if err != nil || len(data) >= catalog.MaxBytes || artifact.WriteNew(out, append(data, '\n')) != nil {
+		fmt.Fprintln(stderr, "cannot publish to a new inventory file")
+		return catalog.Inventory{}, Unsafe
+	}
+	return inv, OK
 }

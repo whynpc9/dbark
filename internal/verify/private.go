@@ -1,11 +1,14 @@
 package verify
 
 import (
+	"bytes"
 	"cmp"
+	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -128,6 +131,10 @@ func ReadDiagnostics(dir, env string, run load.Run) (Details, error) {
 	if err != nil {
 		return Details{}, err
 	}
+	return decodeDetails(cipher, data, run)
+}
+
+func decodeDetails(cipher cipher.AEAD, data []byte, run load.Run) (Details, error) {
 	raw, err := cipher.Open(nil, nil, data, []byte(run.IdentityHash))
 	defer clear(raw)
 	var report Details
@@ -137,4 +144,67 @@ func ReadDiagnostics(dir, env string, run load.Run) (Details, error) {
 		return Details{}, artifact.ErrInvalid
 	}
 	return report, nil
+}
+
+// DetailsFile is the only optional run file eligible for cleanup. Never
+// accept a caller-supplied path or delete a package, proof or recovery file.
+type DetailsFile struct {
+	Name   string `json:"name"`
+	Bytes  int64  `json:"bytes"`
+	SHA256 string `json:"sha256"`
+	info   os.FileInfo
+}
+
+// ReviewDetails requires both a successfully completed check and its
+// matching public report. An interrupted publication is not disposable.
+func ReviewDetails(root *os.Root, env string, run load.Run) (DetailsFile, error) {
+	var f DetailsFile
+	if run.Status != "READY_FOR_CUTOVER" && run.Status != "SAMPLED" {
+		return f, artifact.ErrInvalid
+	}
+	info, err := root.Lstat(detailsFile)
+	if err != nil {
+		return f, err
+	}
+	aead, err := artifact.Encryption(env, "details", run.RunID)
+	if err != nil {
+		return f, err
+	}
+	data, err := artifact.ReadPrivateAt(root, detailsFile, 64<<20+int64(aead.Overhead()))
+	if err != nil {
+		return f, err
+	}
+	d, err := decodeDetails(aead, data, run)
+	if err != nil || d.Status != run.Status || d.PlanHash != run.PlanHash || d.CaptureHash != run.CaptureHash {
+		return f, artifact.ErrInvalid
+	}
+	key, err := artifact.Secret(env, "report", run.RunID)
+	if err != nil {
+		return f, err
+	}
+	defer clear(key)
+	expected, err := json.MarshalIndent(d.Report.public(key), "", "  ")
+	if err != nil {
+		return f, err
+	}
+	report, err := artifact.ReadPrivateAt(root, "verify.json", 64<<20)
+	if err != nil || !bytes.Equal(report, append(expected, '\n')) {
+		return f, artifact.ErrInvalid
+	}
+	return DetailsFile{detailsFile, int64(len(data)), artifact.SHA256(data), info}, nil
+}
+
+func (f DetailsFile) Remove(root *os.Root, env string, run load.Run) error {
+	current, err := ReviewDetails(root, env, run)
+	if err != nil || current.SHA256 != f.SHA256 || !os.SameFile(f.info, current.info) {
+		return artifact.ErrInvalid
+	}
+	info, err := root.Lstat(detailsFile)
+	if err != nil || !os.SameFile(info, current.info) {
+		return artifact.ErrInvalid
+	}
+	if err := root.Remove(detailsFile); err != nil {
+		return err
+	}
+	return artifact.SyncDirectory(root)
 }
