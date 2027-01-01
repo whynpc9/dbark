@@ -326,6 +326,40 @@ func TestEvidenceSQLServerDM8(t *testing.T) {
 			})
 		}
 	})
+	t.Run("interrupted_comparison", func(t *testing.T) {
+		c := isolated(t, db, source, "DBARK_COMPARE")
+		// Keep a valid, wider value in the final range. The local byte
+		// limit only fails once both earlier ranges have been compared.
+		c.db.SQL(t, `UPDATE dbark8.dbo.[order"line]]s] SET tag=REPLICATE(N'x',50) WHERE [a]]b]=9223372036854775807`)
+		defer c.db.SQL(t, `UPDATE dbark8.dbo.[order"line]]s] SET tag=N'five' WHERE [a]]b]=9223372036854775807`)
+		c.captureAudited(t)
+		c.cli(t, 0, c.applyArgs("run")...)
+		c.approveResume(t)
+		tight := strings.Replace(c.yaml, "limits: {", "limits: {max_value_bytes: 42, ", 1)
+		writeFile(t, c.file("tight.yaml"), []byte(tight))
+		verifyLimited := func() {
+			t.Helper()
+			out := c.bin.RunIn(t, c.dir, c.env, "verify", "--run-dir", "run", "--config", "tight.yaml")
+			c.safe(t, out.Stdout+out.Stderr)
+			if out.Code != 3 || !strings.Contains(out.Stderr, "check=value_bytes") {
+				t.Fatal("expected a local limit in the final range", out)
+			}
+		}
+		verifyLimited()
+		c.verifyProgress(t, true)
+		func() {
+			c.db.SQL(t, `UPDATE dbark8.dbo.[order"line]]s] SET tag=N'changed' WHERE [a]]b]=-3`)
+			defer c.db.SQL(t, `UPDATE dbark8.dbo.[order"line]]s] SET tag=N'' WHERE [a]]b]=-3`)
+			verifyLimited()
+		}()
+		if _, err := os.Stat(c.file("run/source-interrupted")); err != nil {
+			t.Fatal("later failure erased a first-range mismatch", err)
+		}
+		before := c.status(t).Target
+		if c.cli(t, 3, "verify", "--run-dir", "run") != "" || !reflect.DeepEqual(before, c.status(t).Target) {
+			t.Fatal("restoring the first range allowed verification to continue")
+		}
+	})
 	t.Run("immutable_source", func(t *testing.T) {
 		c := isolated(t, db, source, "DBARK_FIXED")
 		c.dir = t.TempDir()

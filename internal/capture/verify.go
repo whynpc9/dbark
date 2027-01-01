@@ -33,6 +33,17 @@ func (r *Reader) Count(ctx context.Context, o plan.Entry) (int64, error) {
 	return n, check()
 }
 
+// A successful independent count can disprove continuity even if the
+// subsequent scan or external sort fails. Only the initial scan has no
+// sealed count to compare against.
+func (r *Reader) checkedCount(ctx context.Context, purpose scanPurpose, o plan.Entry, expected int64) (int64, error) {
+	n, err := r.Count(ctx, o)
+	if err != nil || purpose == preflightRows || n == expected {
+		return n, err
+	}
+	return n, r.contentDrift(purpose)
+}
+
 // FullScan never uses capture ranges as predicates. The caller gets every
 // row for its independent content comparison. As a separate freeze check,
 // reconstruct the transfer digests from that same complete, ordered stream.
@@ -42,34 +53,48 @@ func (r *Reader) FullScan(ctx context.Context, o plan.Entry, sealed Table, visit
 	same := true
 	observed := domains(o)
 	err := r.scan(ctx, compareRows, o, Chunk{}, observed, func(key int64, row decoded) error {
-		if err := visit(row.projected); err != nil {
-			return err
+		if !same {
+			return visit(row.projected)
 		}
-		if !same || i >= len(sealed.Chunks) {
+		if i >= len(sealed.Chunks) || sealed.Rows == 0 {
 			same = false
-			return nil
+		} else {
+			if err := d.add(row.original); err != nil {
+				return err
+			}
+			want := sealed.Chunks[i]
+			if d.rows < want.Rows {
+				// The ordered stream must still have room for the rest
+				// of this range, including its final key.
+				same = want.Through == nil || key < *want.Through
+			} else {
+				same = d.sum() == want.Digest && (want.Through == nil || *want.Through == key)
+				i++
+				d = newDigest(o.StableID)
+			}
 		}
-		if err := d.add(row.original); err != nil {
-			return err
+		// Persist the first mismatch before the visitor can fail or the
+		// next read can disconnect. Keep streaming for the failure report.
+		if !same {
+			if err := r.recordBreak(); err != nil {
+				return err
+			}
 		}
-		want := sealed.Chunks[i]
-		if d.rows == want.Rows {
-			same = d.sum() == want.Digest && (want.Through == nil || *want.Through == key)
-			i++
-			d = newDigest(o.StableID)
-		}
-		return nil
+		return visit(row.projected)
 	})
-	if err != nil {
+	if err != nil || !same {
 		return false, err
 	}
-	if !slices.Equal(observed, sealed.Preflight) {
-		return false, nil
-	}
+	// A short stream is evidence only at normal EOF. Record it before
+	// returning control to the sorter's final merge.
+	same = i == len(sealed.Chunks) && d.rows == 0
 	if sealed.Rows == 0 {
-		return len(sealed.Chunks) == 1 && d.rows == 0 && d.sum() == sealed.Chunks[0].Digest, nil
+		same = len(sealed.Chunks) == 1 && d.sum() == sealed.Chunks[0].Digest
 	}
-	return same && i == len(sealed.Chunks) && d.rows == 0, nil
+	if !same || !slices.Equal(observed, sealed.Preflight) {
+		return false, r.recordBreak()
+	}
+	return true, nil
 }
 
 // Recheck the epoch, source identity and approved schema after verification.

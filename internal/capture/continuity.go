@@ -40,6 +40,15 @@ func (r *Reader) rowFailure(purpose scanPurpose, err error) error {
 	return r.invalidate(err)
 }
 
+// A comparison may continue collecting differences. A transfer must
+// stop before handing another batch to its writer.
+func (r *Reader) contentDrift(purpose scanPurpose) error {
+	if purpose == compareRows {
+		return r.recordBreak()
+	}
+	return r.invalidate(artifact.ErrInvalid)
+}
+
 func checkContinuity(dir string) error {
 	root, err := artifact.PrivateRoot(dir, false)
 	if err != nil {
@@ -80,9 +89,9 @@ func (r *Reader) invalidate(err error) error {
 	return err
 }
 
-// A completed comparison can prove drift even when the audit still looks
-// valid. Keep that evidence across attempts while letting the read-only
-// verification finish its mismatch report. Writers also stop via invalidate.
+// A single range or count can prove drift even when the audit still looks
+// valid. Preserve that evidence immediately, but let read-only verification
+// finish its mismatch report. Writers also stop via invalidate.
 func (r *Reader) recordBreak() error {
 	if r.continuity == nil || r.offline() {
 		return nil

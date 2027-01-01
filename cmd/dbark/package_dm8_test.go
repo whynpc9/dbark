@@ -368,12 +368,26 @@ INSERT dbo.spool18 VALUES (8,1,0x0001ff),(8,1,0x0001ff),(8,1,0x0001ff),(NULL,NUL
 		t.Fatal("live source sort ignored table spool bytes")
 	}
 	m.db.SQL(t, `DELETE FROM dbark8.dbo.spool18 WHERE n=99`)
+	// The independent count had already exposed the extra row before
+	// the sort exhausted its budget. Keep both pieces of evidence.
+	before := readFile(t, m.file("run/verify.json"))
+	if _, err := os.Stat(m.file("run/source-interrupted")); err != nil ||
+		m.cli(t, 3, "verify", "--run-dir", "run") != "" || before != readFile(t, m.file("run/verify.json")) {
+		t.Fatal("restoring the row count allowed another comparison")
+	}
+	// A separate run can finish its comparison and report a same-count
+	// content change in a live table with an intact spool.
+	fresh := isolated(t, target, m, "DBARK_SPOOL_VERIFY")
+	fresh.cli(t, 0, fresh.applyArgs("run")...)
+	fresh.approveResume(t)
 	m.db.SQL(t, `UPDATE dbark8.dbo.spool18 SET n=10 WHERE n=9`)
-	m.cli(t, 6, "verify", "--run-dir", "run")
-	report := m.details(t, "run")
-	if report.ReadyForCutover || report.SourceProof != "independent_scan" || report.PackageHash != sealed.PackageHash() {
+	fresh.cli(t, 6, "verify", "--run-dir", "run")
+	report := fresh.details(t, "run")
+	if report.ReadyForCutover || report.Status != "BLOCKED" || report.SourceProof != "independent_scan" || report.PackageHash != fresh.sealed.PackageHash() {
 		t.Fatal("missed source drift")
 	}
+	m.db.SQL(t, `UPDATE dbark8.dbo.spool18 SET n=9 WHERE n=10`)
+	fresh.cli(t, 3, "verify", "--run-dir", "run")
 }
 
 func TestPackageSQLServerDM8ExplicitGeneration(t *testing.T) {

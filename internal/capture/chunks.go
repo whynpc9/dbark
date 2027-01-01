@@ -115,7 +115,7 @@ func (r *Reader) initial(ctx context.Context) (Manifest, error) {
 			return nil
 		}
 		if o.Direct != nil || o.Spool {
-			full, err := r.whole(ctx, preflightRows, o, b.table.Preflight, observe)
+			full, err := r.whole(ctx, preflightRows, o, b.table, b.table.Preflight, observe)
 			if err != nil {
 				return Manifest{}, err
 			}

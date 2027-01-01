@@ -14,7 +14,7 @@ import (
 
 // whole scans the original values in an arbitrary order. Only encrypted
 // pages of fixed-size hashes spill to disk. No row data is spooled.
-func (r *Reader) whole(ctx context.Context, purpose scanPurpose, o plan.Entry, observed []Domain, visit func(decoded) error) (multiset.Summary, error) {
+func (r *Reader) whole(ctx context.Context, purpose scanPurpose, o plan.Entry, t Table, observed []Domain, visit func(decoded) error) (multiset.Summary, error) {
 	root, err := multiset.OpenSpool(r.SpoolDir)
 	if err != nil {
 		return multiset.Summary{}, err
@@ -24,12 +24,12 @@ func (r *Reader) whole(ctx context.Context, purpose scanPurpose, o plan.Entry, o
 	if err != nil {
 		return multiset.Summary{}, err
 	}
-	count, err := r.Count(ctx, o)
+	count, err := r.checkedCount(ctx, purpose, o, t.Rows)
 	if err != nil {
 		return multiset.Summary{}, err
 	}
 	return multiset.Measure(ctx, root, r.Limits, r.Plan.Verification.BucketBits, enc, count, func(add func([]any) error) error {
-		return r.scan(ctx, purpose, o, Chunk{}, observed, func(_ int64, row decoded) error {
+		return r.scanHeap(ctx, purpose, o, t, observed, func(row decoded) error {
 			if err := add(row.original); err != nil {
 				return err
 			}
@@ -39,6 +39,29 @@ func (r *Reader) whole(ctx context.Context, purpose scanPurpose, o plan.Entry, o
 			return nil
 		})
 	})
+}
+
+// A heap has no comparable prefix digest. Excess rows are conclusive
+// immediately, missing rows and column totals only at normal EOF. Both
+// observations must survive an interrupted external sort.
+func (r *Reader) scanHeap(ctx context.Context, purpose scanPurpose, o plan.Entry, t Table, observed []Domain, visit func(decoded) error) error {
+	var seen int64
+	err := r.scan(ctx, purpose, o, Chunk{}, observed, func(_ int64, row decoded) error {
+		if purpose != preflightRows && seen == t.Rows {
+			if err := r.contentDrift(purpose); err != nil {
+				return err
+			}
+		}
+		seen++
+		return visit(row)
+	})
+	if err != nil || purpose == preflightRows || seen > t.Rows {
+		return err
+	}
+	if seen < t.Rows || !slices.Equal(observed, t.Preflight) {
+		return r.contentDrift(purpose)
+	}
+	return nil
 }
 
 func (t Table) matchesWhole(measured multiset.Summary, observed []Domain) bool {
@@ -63,7 +86,7 @@ func (r Reader) TransferWhole(ctx context.Context, o plan.Entry, t Table, commit
 	var batch []Row
 	read, report := operation.RowCounter(ctx)
 	defer report()
-	var used, seen int64
+	var used int64
 	d := newDigest(t.ID)
 	flush := func() error {
 		if err := r.CheckFreeze(); err != nil {
@@ -78,11 +101,8 @@ func (r Reader) TransferWhole(ctx context.Context, o plan.Entry, t Table, commit
 		return nil
 	}
 	observed := domains(o)
-	full, err := r.whole(ctx, transferRows, o, observed, func(row decoded) error {
+	full, err := r.whole(ctx, transferRows, o, t, observed, func(row decoded) error {
 		read()
-		if seen >= t.Rows {
-			return r.invalidate(artifact.ErrInvalid)
-		}
 		charge := row.size + int64(32+32*len(row.projected))
 		if charge > limit {
 			return ErrLimit
@@ -97,7 +117,6 @@ func (r Reader) TransferWhole(ctx context.Context, o plan.Entry, t Table, commit
 		}
 		batch = append(batch, row.projected)
 		used += charge
-		seen++
 		return nil
 	})
 	if err != nil {
@@ -120,7 +139,7 @@ func (r *Reader) MeasureSource(ctx context.Context, root *os.Root, enc value.Enc
 	transformed := slices.ContainsFunc(o.Mappings, func(m plan.Mapping) bool { return m.Transform != nil })
 	if unordered && transformed {
 		observed := domains(o)
-		raw, err := r.whole(ctx, compareRows, o, observed, nil)
+		raw, err := r.whole(ctx, compareRows, o, t, observed, nil)
 		if err != nil {
 			return raw, false, err
 		}
@@ -133,20 +152,23 @@ func (r *Reader) MeasureSource(ctx context.Context, root *os.Root, enc value.Enc
 			}
 		}
 	}
-	count, err := r.Count(ctx, o)
+	count, err := r.checkedCount(ctx, compareRows, o, t.Rows)
 	if err != nil {
 		return multiset.Summary{}, false, err
 	}
 	observed := domains(o)
 	left, err := multiset.Measure(ctx, root, r.Limits, r.Plan.Verification.BucketBits, enc, count, func(visit func([]any) error) error {
 		if unordered {
-			return r.scan(ctx, compareRows, o, Chunk{}, observed, func(_ int64, d decoded) error { return visit(d.projected) })
+			return r.scanHeap(ctx, compareRows, o, t, observed, func(d decoded) error { return visit(d.projected) })
 		}
 		var err error
 		same, err = r.FullScan(ctx, o, t, visit)
 		return err
 	})
 	left.Peak = max(left.Peak, peak)
+	if err != nil {
+		return left, false, err
+	}
 	if unordered {
 		if !transformed {
 			same = t.matchesWhole(left, observed)
@@ -156,7 +178,7 @@ func (r *Reader) MeasureSource(ctx context.Context, root *os.Root, enc value.Enc
 	}
 	if r.offline() {
 		same = same && left.Evidence == r.archive.tables[o.StableID].Proof
-	} else if err == nil && (!same || left.ExactCount != t.Rows || left.Scanned != t.Rows) {
+	} else if !same || left.ExactCount != t.Rows || left.Scanned != t.Rows {
 		same = false
 		err = r.recordBreak()
 	}
