@@ -3,21 +3,21 @@
     "platform": "linux/amd64",
     "toolchain": "go1.27.4",
     "cgo_enabled": "0",
-    "executable_sha256": "0e7da4616c1a76c420fcd00c71cd893f37caa64cdf24c2fc100f67a272256520",
+    "executable_sha256": "e96865c5e6ad39e174cc6733764efb2e68751bdd26e9aef49d1042ee30a28ce8",
     "imported_libraries": []
   },
   {
     "platform": "linux/arm64",
     "toolchain": "go1.27.4",
     "cgo_enabled": "0",
-    "executable_sha256": "7e90b2135d6084d74007229b81d32a38846d85012ff1082b1c79c0245638f179",
+    "executable_sha256": "ca8f15d543d5c306fc6b5a654831ed1c7a9ee613640f5e92a6415d0da990dcfb",
     "imported_libraries": []
   },
   {
     "platform": "windows/amd64",
     "toolchain": "go1.27.4",
     "cgo_enabled": "0",
-    "executable_sha256": "1ceac7b19613f9229abba81cb16b1980d6cd204d8a73df8f8c3a45ea7607e425",
+    "executable_sha256": "ed2d89357611983242e39f9345bcdc5af38e64f31f34ce85882e8d8f2dd7261f",
     "imported_libraries": [
       "kernel32.dll"
     ]
@@ -26,7 +26,7 @@
     "platform": "windows/arm64",
     "toolchain": "go1.27.4",
     "cgo_enabled": "0",
-    "executable_sha256": "22bb0fbc38e4b8dee07ed9518b5cfee9c74add2504293d6992a42d1e6adeafc8",
+    "executable_sha256": "6135184ade2f3c2fe9ad0f0530d355b6295b3d29b269c4c6908a6ec5a7e111d4",
     "imported_libraries": [
       "kernel32.dll"
     ]
@@ -35,7 +35,7 @@
     "platform": "darwin/amd64",
     "toolchain": "go1.27.4",
     "cgo_enabled": "0",
-    "executable_sha256": "b88732a38e94099baefef48e6ca3ef9e48f02a7cb5be917d81041ac13dbeff20",
+    "executable_sha256": "50da18dd0dcd1a228d8c81d138d20a768230d0d2c516be0278a1a419a326ab8b",
     "imported_libraries": [
       "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
       "/System/Library/Frameworks/Security.framework/Versions/A/Security",
@@ -47,7 +47,7 @@
     "platform": "darwin/arm64",
     "toolchain": "go1.27.4",
     "cgo_enabled": "0",
-    "executable_sha256": "56c9f4cbe7f129975329d9e017d9015b9ea62ae467390d0cfefc765198e9da65",
+    "executable_sha256": "74c7714ae348fd49c5c2b720af8f9987610ad97b6ff9a0ea9736b267e5211c57",
     "imported_libraries": [
       "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
       "/System/Library/Frameworks/Security.framework/Versions/A/Security",

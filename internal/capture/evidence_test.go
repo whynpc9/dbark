@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -135,6 +136,12 @@ func TestContinuityLatch(t *testing.T) {
 	cancel()
 	if !errors.Is(r.sourceError(ctx, driver.ErrBadConn), driver.ErrBadConn) || copy.CheckFreeze() != nil {
 		t.Fatal("user cancellation poisoned the source epoch")
+	}
+	expired, stop := context.WithDeadline(t.Context(), time.Unix(1, 0))
+	defer stop()
+	timeout := &net.OpError{Op: "dial", Net: "tcp", Err: context.DeadlineExceeded}
+	if r.sourceError(expired, timeout) != timeout || copy.CheckFreeze() != nil {
+		t.Fatal("caller deadline poisoned the source epoch")
 	}
 	if !errors.Is(r.sourceError(t.Context(), driver.ErrBadConn), failure.ErrContinuity) || !errors.Is(copy.CheckFreeze(), failure.ErrContinuity) {
 		t.Fatal("worker did not see disconnect")

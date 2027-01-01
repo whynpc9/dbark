@@ -175,19 +175,30 @@ func openLive(ctx context.Context, c config.Config, p plan.Plan, path, dir strin
 	return r, nil
 }
 
+// Startup and subsequent reads must record the same transport failures,
+// including disconnects before the driver returns a usable session.
+func (r *Reader) connect(ctx context.Context) (*sql.Conn, string, error) {
+	conn, err := r.db.Conn(ctx)
+	if err != nil {
+		return nil, "", r.sourceError(ctx, err)
+	}
+	id, err := r.identify(ctx, conn)
+	if err != nil {
+		conn.Close()
+		return nil, "", r.sourceError(ctx, err)
+	}
+	return conn, id, nil
+}
+
 func (r *Reader) initialize(ctx context.Context, c config.Config) error {
 	if !r.Plan.MatchesSourceScope(c.Source) {
 		return artifact.ErrInvalid
 	}
-	conn, err := r.db.Conn(ctx)
+	conn, id, err := r.connect(ctx)
 	if err != nil {
 		return err
 	}
-	id, err := r.identify(ctx, conn)
 	conn.Close()
-	if err != nil {
-		return r.sourceError(ctx, err)
-	}
 	if r.Epoch.SourceIdentity != "" && r.Epoch.SourceIdentity != id {
 		return r.invalidate(artifact.ErrInvalid)
 	}
@@ -253,16 +264,12 @@ func (r *Reader) pin(ctx context.Context) (*sql.Conn, error) {
 	if err := r.CheckFreeze(); err != nil {
 		return nil, err
 	}
-	c, err := r.db.Conn(ctx)
+	c, id, err := r.connect(ctx)
 	if err != nil {
-		return nil, r.sourceError(ctx, err)
+		return nil, err
 	}
-	id, err := r.identify(ctx, c)
-	if err != nil || id != r.Epoch.SourceIdentity {
+	if id != r.Epoch.SourceIdentity {
 		c.Close()
-		if err != nil {
-			return nil, r.sourceError(ctx, err)
-		}
 		return nil, r.invalidate(artifact.ErrInvalid)
 	}
 	// Connection acquisition and session initialization can outlive

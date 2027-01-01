@@ -213,11 +213,13 @@ func TestEvidenceSQLServerDM8(t *testing.T) {
 	}
 	t.Run("startup", func(t *testing.T) {
 		for i, why := range []string{"audit", "epoch", "withdrawn_freeze", "source_database", "verify", "schema", "verify_schema",
-			"discovery", "verify_discovery", "audited_discovery"} {
+			"discovery", "verify_discovery", "audited_discovery", "connect", "verify_connect", "audited_connect",
+			"handshake", "verify_handshake", "audited_handshake"} {
 			t.Run(why, func(t *testing.T) {
 				c := isolated(t, db, source, fmt.Sprintf("DBARK_START%02d", i+1))
+				phase, audited := strings.CutPrefix(strings.TrimPrefix(why, "verify_"), "audited_")
 				var audit string
-				if why == "audit" || why == "verify" || why == "audited_discovery" {
+				if why == "audit" || why == "verify" || audited {
 					audit = c.captureAudited(t)
 				}
 				cmd := "resume"
@@ -254,15 +256,15 @@ func TestEvidenceSQLServerDM8(t *testing.T) {
 					code = 7
 					bad.env = []string{strings.Replace(c.env[0], "database=dbark8", "database=master", 1), c.env[1]}
 				}
-				switch why {
-				case "schema", "verify_schema":
+				switch phase {
+				case "schema":
 					bad.rejectSchemaDrift(t, cmd, "--run-dir", "run")
-				case "discovery", "verify_discovery", "audited_discovery":
+				case "discovery", "connect", "handshake":
 					bad.bin = instrumented
-					bad.dropDiscovery(t, why == "audited_discovery", cmd, "--run-dir", "run")
-					if why == "audited_discovery" {
+					bad.dropStartupResponse(t, phase, audited, cmd, "--run-dir", "run")
+					if audited {
 						if cache != readFile(t, c.file("run/run.json")) || !reflect.DeepEqual(before, c.status(t).Target) {
-							t.Fatal("audited discovery failure changed progress")
+							t.Fatal("audited startup failure changed progress")
 						}
 						c.cli(t, 0, "resume", "--run-dir", "run")
 						c.verifyProgress(t, true)

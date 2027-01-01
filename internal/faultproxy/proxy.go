@@ -34,6 +34,15 @@ type Proxy struct {
 // Start listens only on loopback. After accepting the test client it closes
 // the listener, so a transparent reconnect cannot hide a failed operation.
 func Start(ctx context.Context, upstream string) (*Proxy, error) {
+	return start(ctx, upstream, false)
+}
+
+// StartWithReset drops the selected response with a TCP reset instead of EOF.
+func StartWithReset(ctx context.Context, upstream string) (*Proxy, error) {
+	return start(ctx, upstream, true)
+}
+
+func start(ctx context.Context, upstream string, reset bool) (*Proxy, error) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -41,7 +50,7 @@ func Start(ctx context.Context, upstream string) (*Proxy, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	p := &Proxy{addr: listener.Addr().String(), cancel: cancel, done: make(chan struct{}),
 		paused: make(chan struct{}), resume: make(chan struct{})}
-	go p.serve(ctx, listener, upstream)
+	go p.serve(ctx, listener, upstream, reset)
 	return p, nil
 }
 
@@ -93,7 +102,7 @@ func (p *Proxy) Close() {
 	<-p.done
 }
 
-func (p *Proxy) serve(ctx context.Context, listener net.Listener, upstream string) {
+func (p *Proxy) serve(ctx context.Context, listener net.Listener, upstream string, reset bool) {
 	defer close(p.done)
 	defer p.cancel()
 	stop := context.AfterFunc(ctx, func() { listener.Close() })
@@ -104,6 +113,9 @@ func (p *Proxy) serve(ctx context.Context, listener net.Listener, upstream strin
 		return
 	}
 	defer client.Close()
+	if reset && client.(*net.TCPConn).SetLinger(0) != nil {
+		return
+	}
 	dialer := net.Dialer{Timeout: 5 * time.Second}
 	server, err := dialer.DialContext(ctx, "tcp", upstream)
 	if err != nil {

@@ -461,45 +461,87 @@ func (m migration) failAtSourceCheckpoint(t *testing.T, point string, trigger fu
 	return messages.String()
 }
 
-// Arm only after the source identity response has been consumed. The next
-// SQL Server response belongs to discovery, not login or the identity check.
-func (m migration) dropDiscovery(t *testing.T, audited bool, args ...string) {
+// The first two responses during DB.Conn are prelogin and TLS. Discovery
+// follows the separate source identity check on the established session.
+func (m migration) dropStartupResponse(t *testing.T, phase string, audited bool, args ...string) {
 	t.Helper()
-	proxy, err := faultproxy.Start(t.Context(), m.db.Address)
+	start := faultproxy.Start
+	if phase == "handshake_reset" {
+		start = faultproxy.StartWithReset
+	}
+	proxy, err := start(t.Context(), m.db.Address)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer proxy.Close()
 	m.env = slices.Clone(m.env)
 	m.env[0] = strings.Replace(m.env[0], m.db.Address, proxy.Address(), 1)
-	log := m.failAtSourceCheckpoint(t, "before_discovery", func() {
+	arm := func() {
 		if err := proxy.Arm(); err != nil {
 			t.Fatal(err)
 		}
-	}, args...)
+	}
+	var log string
+	switch phase {
+	case "connect", "handshake", "handshake_reset":
+		if phase == "connect" {
+			arm()
+		} else if err := proxy.ArmAfterSetup(); err != nil {
+			t.Fatal(err)
+		}
+		r := m.bin.RunIn(t, m.dir, m.env, args...)
+		m.safe(t, r.Stderr+r.Stdout)
+		if r.Code != 3 || r.Stdout != "" {
+			t.Fatalf("%s during connection acquisition returned %+v", args[0], r)
+		}
+		log = r.Stderr
+	case "discovery":
+		log = m.failAtSourceCheckpoint(t, "before_discovery", arm, args...)
+	default:
+		t.Fatal("unexpected startup phase", phase)
+	}
 	if !proxy.Dropped() {
-		t.Fatal("did not drop a live discovery response")
+		t.Fatal("did not drop a live response during", phase)
 	}
 	if strings.Contains(log, "source continuity lost") == audited || audited && !strings.Contains(log, "class=connection") {
-		t.Fatal("incorrect discovery error classification", log)
+		t.Error("incorrect startup error classification", log)
 	}
 }
 
-func TestCaptureSQLServerEvidenceDiscovery(t *testing.T) {
+func TestCaptureSQLServerEvidenceStartupDisconnect(t *testing.T) {
 	if os.Getenv("DBARK_INTEGRATION") != "1" {
 		t.Skip("requires SQL Server")
 	}
 	m := prepare(t, testkit.BuildTagged(t, "dbark", "dbarkfaults"), "", "")
-	for _, name := range []string{"unaudited", "audited"} {
+	t.Run("configuration", func(t *testing.T) {
+		args, dir := m.exportArgs("config"), m.file("config")
+		before := m.interruptExport(t, dir, "after_keyed_block", args...)
+		wrongLogin := strings.Replace(m.db.DSN("sa", "NEVER_LOG-invalid"), "database=master", "database=dbark8", 1)
+		for _, dsn := range []string{"invalid", wrongLogin} {
+			bad := *m
+			bad.env = []string{"SRC8=" + dsn, m.env[1]}
+			bad.cli(t, 3, args...)
+		}
+		// The disposable server's private CA is absent from the system roots.
+		writeFile(t, m.file("untrusted.yaml"), []byte(strings.Replace(m.yaml, m.db.CAFile, "", 1)))
+		m.cli(t, 7, append(args, "--config", "untrusted.yaml")...)
+		if !maps.Equal(before, exportFiles(t, dir)) {
+			t.Fatal("configuration, authentication or certificate error changed the incomplete export")
+		}
+		m.cli(t, 0, args...)
+	})
+	for _, name := range []string{"connect", "handshake", "handshake_reset", "discovery",
+		"audited_connect", "audited_handshake", "audited_handshake_reset", "audited_discovery"} {
 		t.Run(name, func(t *testing.T) {
-			if name == "audited" {
+			phase, audited := strings.CutPrefix(name, "audited_")
+			if audited {
 				m.attest(t, "frozen_writes")
 			}
 			args, dir := m.exportArgs(name), m.file(name)
 			before := m.interruptExport(t, dir, "after_keyed_block", args...)
-			m.dropDiscovery(t, name == "audited", args...)
+			m.dropStartupResponse(t, phase, audited, args...)
 			after := exportFiles(t, dir)
-			if name == "audited" {
+			if audited {
 				if !maps.Equal(before, after) {
 					t.Fatal("audited disconnect modified the incomplete export")
 				}
@@ -511,7 +553,7 @@ func TestCaptureSQLServerEvidenceDiscovery(t *testing.T) {
 			}
 			delete(after, "source-interrupted")
 			if !maps.Equal(before, after) || m.cli(t, 3, args...) != "" {
-				t.Fatal("discovery failure advanced the incomplete export")
+				t.Fatal("startup failure advanced the incomplete export")
 			}
 		})
 	}

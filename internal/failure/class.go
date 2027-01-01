@@ -49,7 +49,15 @@ func Classify(err error) Class {
 	case errors.Is(err, ErrLimit), errors.Is(err, spool.ErrLimit), errors.Is(err, multiset.ErrBudget),
 		errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT), errors.Is(err, syscall.ENOMEM):
 		return Resource
-	case errors.Is(err, ErrContinuity), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, ErrContinuity), errors.Is(err, context.Canceled):
+		return Permanent
+	case errors.Is(err, context.DeadlineExceeded):
+		// A driver dial timeout matches DeadlineExceeded even while the
+		// caller is still active. Callers check their own context separately.
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "dial" && errors.Is(op.Err, context.DeadlineExceeded) {
+			return Connection
+		}
 		return Permanent
 	}
 	var state interface{ SQLState() string }

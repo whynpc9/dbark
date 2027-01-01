@@ -5,8 +5,10 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"net"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	mssql "github.com/microsoft/go-mssqldb"
@@ -32,5 +34,24 @@ func TestClassification(t *testing.T) {
 				t.Errorf("%s[%d] classified as %s", kind, i, got)
 			}
 		}
+	}
+}
+
+func TestDriverDialTimeout(t *testing.T) {
+	// Expire only the dialer's budget, before it can touch the loopback port.
+	dialer := net.Dialer{Deadline: time.Unix(1, 0)}
+	conn, err := dialer.DialContext(t.Context(), "tcp", "127.0.0.1:1")
+	if err == nil {
+		conn.Close()
+		t.Fatal("expected dial timeout")
+	}
+	if t.Context().Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected a driver deadline with a live caller, got %v", err)
+	}
+	if Classify(fmt.Errorf("connect: %w", err)) != Connection {
+		t.Fatal("dial timeout was not classified as connection failure")
+	}
+	if Classify(context.DeadlineExceeded) != Permanent || Classify(errors.Join(ErrContinuity, err)) != Permanent {
+		t.Fatal("caller deadline or lost continuity became retryable")
 	}
 }
