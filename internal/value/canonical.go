@@ -98,21 +98,6 @@ func decimal(s string, precision, scale int) (string, error) {
 	return whole + "." + fraction + strings.Repeat("0", scale-len(fraction)), nil
 }
 
-func (e Encoder) RowHash(row []any) (Hash, error) {
-	data, err := e.Encode(row)
-	if err != nil {
-		return Hash{}, err
-	}
-	h := sha256.New()
-	h.Write([]byte(e.domain))
-	h.Write(e.Schema[:])
-	h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(data))))
-	h.Write(data)
-	var sum Hash
-	h.Sum(sum[:0])
-	return sum, nil
-}
-
 // The tag is part of the wire format. Declaration details, including fixed
 // widths and decimal scales, are also bound by the schema digest.
 var tags = map[string]byte{
@@ -121,46 +106,14 @@ var tags = map[string]byte{
 	"date": 11, "time": 12, "local_datetime": 13, "instant": 14, "datetimeoffset": 15,
 }
 
-// Encode frames each field as ordinal, tag, presence, length and payload.
-// Integer and IEEE payloads are in network order. NULL has no payload.
-func (e Encoder) Encode(row []any) ([]byte, error) {
-	if len(row) == 0 || len(row) != len(e.columns) {
-		return nil, ErrValue
-	}
-	out := make([]byte, 0, len(row)*22)
-	for i, t := range e.columns {
-		out = binary.BigEndian.AppendUint32(out, uint32(i+1))
-		out = append(out, tags[t.Kind])
-		if row[i] == nil {
-			if !t.Nullable {
-				return nil, ErrValue
-			}
-			out = binary.BigEndian.AppendUint64(append(out, 0), 0)
-			continue
-		}
-		out = binary.BigEndian.AppendUint64(append(out, 1), 0)
-		start := len(out)
-		var err error
-		out, err = t.appendPayload(out, row[i])
-		if err != nil {
-			return nil, err
-		}
-		binary.BigEndian.PutUint64(out[start-8:start], uint64(len(out)-start))
-	}
-	return out, nil
-}
-
 // Check applies the same domain checks during preflight and comparison.
 func (t Type) Check(v any) error {
-	if v == nil && t.Nullable {
-		return nil
-	}
 	var scratch [64]byte
-	_, err := t.appendPayload(scratch[:0], v)
+	_, err := t.field(v, scratch[:0], false)
 	return err
 }
 
-func (t Type) appendPayload(out []byte, v any) ([]byte, error) {
+func (t Type) appendScalar(out []byte, v any) ([]byte, error) {
 	switch t.Kind {
 	case "int", "uint":
 		n, ok := v.(int64)
@@ -200,12 +153,6 @@ func (t Type) appendPayload(out []byte, v any) ([]byte, error) {
 			bits = 0x7ff8000000000000
 		}
 		return binary.BigEndian.AppendUint64(out, bits), nil
-	case "binary", "varbinary", "uuid", "rowversion":
-		b, ok := v.([]byte)
-		if !ok || len(b) > t.Width || t.Kind != "varbinary" && len(b) != t.Width {
-			return nil, ErrValue
-		}
-		return append(out, b...), nil
 	case "decimal", "money", "smallmoney":
 		s, ok := v.(string)
 		if !ok {
@@ -213,12 +160,6 @@ func (t Type) appendPayload(out []byte, v any) ([]byte, error) {
 		}
 		s, err := decimal(s, t.Width, t.Scale)
 		if err != nil || !t.inMoneyRange(s) {
-			return nil, ErrValue
-		}
-		return append(out, s...), nil
-	case "text", "fixed_text":
-		s, ok := v.(string)
-		if !ok || !t.text(s) {
 			return nil, ErrValue
 		}
 		return append(out, s...), nil

@@ -67,6 +67,11 @@ func TestIndependentCountAndUnorderedContent(t *testing.T) {
 	if !errors.Is(err, io.ErrUnexpectedEOF) || partial.Digest != "" {
 		t.Fatal("published an incomplete stream")
 	}
+	limits.SortMemoryBytes = 1
+	if _, err := multiset.Measure(t.Context(), root, limits, 3, enc, 0, read()); !errors.Is(err, ErrBudget) {
+		t.Fatal("missing sort reservation gate")
+	}
+	limits.SortMemoryBytes = 1 << 20
 	limits.MemoryBudgetBytes = 1
 	if _, err := multiset.Measure(t.Context(), root, limits, 3, enc, 0, read()); !errors.Is(err, ErrBudget) {
 		t.Fatal("missing memory gate")

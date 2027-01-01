@@ -19,9 +19,9 @@ func TestWholeTableHasNoSourcePosition(t *testing.T) {
 		t.Fatal("invented source ordering", q)
 	}
 	p := plan.Plan{Contract: plan.Contract{Executable: true, FormatVersion: plan.FormatVersion, Objects: []plan.Entry{o},
-		Rules: plan.Rules, Chunking: plan.Chunking{Strategy: "per_table", TargetRows: 2}}}
+		Rules: plan.Rules, Chunking: plan.Chunking{Strategy: "per_table", TargetRows: 2, MaxBytes: 1024}}}
 	p.Policy.NoStableKey = "table_generation"
-	table := Table{ID: o.StableID, Rows: 9, Whole: &Whole{Strategy: "table_generation", Digest: strings.Repeat("a", 64)}}
+	table := Table{ID: o.StableID, Rows: 9, Sizes: &Sizes{ValueBytes: 8, RowBytes: 8}, Whole: &Whole{Strategy: "table_generation", Digest: strings.Repeat("a", 64)}}
 	m := Manifest{FormatVersion: FormatVersion, Encoding: Encoding, Tables: []Table{table}}
 	if err := m.Validate(p); err != nil {
 		t.Fatal(err)

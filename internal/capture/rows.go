@@ -254,7 +254,7 @@ func transformTime(c catalog.Column, raw any, tr *plan.Transformation) (time.Tim
 // precision and offsets. Only the projected row may reach the target.
 type decoded struct {
 	original, projected Row
-	size                int64
+	size, largest       int64
 }
 
 func (r *Reader) decode(o plan.Entry, row Row, observations []Domain) (decoded, error) {
@@ -338,6 +338,7 @@ func (r *Reader) validateRow(o plan.Entry, row Row, observations []Domain, canon
 			return decoded{}, &PreflightError{o.StableID, c.Ordinal, "value_bytes", ErrLimit}
 		}
 		out.size += n
+		out.largest = max(out.largest, n)
 	}
 	inline := r.Plan.Target.InlineBytes
 	if r.Plan.Rules == plan.LegacyRules {
@@ -345,6 +346,9 @@ func (r *Reader) validateRow(o plan.Entry, row Row, observations []Domain, canon
 	}
 	if storage > inline || out.size > caps["max_verified_row_bytes"].VerifiedBytes {
 		return decoded{}, errTargetLimit
+	}
+	if r.Limits.MaxRowBytes > 0 && out.size > r.Limits.MaxRowBytes {
+		return decoded{}, &PreflightError{o.StableID, 0, "row_bytes", ErrLimit}
 	}
 	return out, nil
 }
@@ -371,7 +375,14 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, evidence 
 	defer stream.Close()
 	var previous int64
 	seen, drift := false, false
+	var read uint64
 	for stream.Next(ctx) {
+		if read%128 == 0 {
+			if err := r.checkMemory(); err != nil {
+				return err
+			}
+		}
+		read++
 		values, err := stream.Row().Own()
 		if err != nil {
 			return err

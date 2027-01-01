@@ -17,7 +17,9 @@ import (
 	"github.com/whynpc9/dbark/internal/profile"
 )
 
-const FormatVersion = 8
+const FormatVersion = BudgetVersion
+const BudgetVersion = 9
+const PackageVersion = 8
 const DirectVersion = 7
 const GeneratorVersion = 6
 const StructureVersion = 5
@@ -79,6 +81,7 @@ type Entry struct {
 type Chunking struct {
 	Strategy   string `json:"strategy"`
 	TargetRows int    `json:"target_rows"`
+	MaxBytes   int64  `json:"max_bytes,omitempty"`
 }
 
 // Contract is the complete semantic hash input. The linear DAG and primary
@@ -166,12 +169,16 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 	p := Plan{Status: "planned", CreatedAt: time.Now().UTC(), Contract: Contract{
 		FormatVersion: version, Rules: rules, Executable: len(inv.Objects) > 0,
 		InventoryHash: inv.InventoryHash, Source: inv.Source, InventoryComplete: inv.Complete, Gaps: inv.Gaps,
-		Target: Target{Namespace: c.Target.Namespace, ProfileID: r.Profile.ID}, Policy: c.Policy, Verification: c.Verification, Chunking: Chunking{"integer_key_ranges", c.Limits.ChunkTargetRows},
+		Target: Target{Namespace: c.Target.Namespace, ProfileID: r.Profile.ID}, Policy: c.Policy, Verification: c.Verification, Chunking: Chunking{Strategy: "integer_key_ranges", TargetRows: c.Limits.ChunkTargetRows},
 		DAG: []string{"approve", "capture", "namespace_guard", "control_tables", "create_tables", "load", "verify"},
 		Preconditions: []string{"recheck_source_identity_and_schema", "freeze_source", "empty_target_namespace",
 			"recheck_target_profile", "exact_value_and_row_sizes", "fixed_character_width_matches"},
 		Objects: make([]Entry, 0, len(inv.Objects)),
 	}}
+	if version >= BudgetVersion {
+		p.Chunking.MaxBytes = c.Limits.ChunkMaxBytes
+		p.Preconditions = append(p.Preconditions, "bounded_whole_value_reads", "preflight_transaction_bytes")
+	}
 	if version >= CoreVersion {
 		p.Preconditions = append(p.Preconditions, "capture_all_column_domains")
 	}
@@ -293,10 +300,16 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 		}
 		entry.BehaviorChanged = entry.TypeApprovalHash != "" || len(entry.Changes) > 0
 		caps := r.Profile.Capabilities
-		if n := caps["max_bind_parameters"].VerifiedCount; n > 0 && int64(len(o.Columns)) > n {
+		binds, statement := int64(len(o.Columns)), int64(len(ddl))
+		if version >= BudgetVersion && o.Kind == "table" {
+			var insert int64
+			binds, insert = entry.writeShape()
+			statement = max(statement, insert)
+		}
+		if n := caps["max_bind_parameters"].VerifiedCount; n > 0 && binds > n {
 			reasons = append(reasons, "bind_limit")
 		}
-		if n := caps["max_statement_bytes"].VerifiedBytes; n > 0 && int64(len(ddl)) > n {
+		if n := caps["max_statement_bytes"].VerifiedBytes; n > 0 && statement > n {
 			reasons = append(reasons, "statement_limit")
 		}
 		if o.Kind == "table" && byName[o.Name] > 1 {
@@ -470,7 +483,9 @@ func (p Plan) verify(expected string, ddl []byte) error {
 		p.DDLSHA256 != artifact.SHA256(ddl) {
 		return artifact.ErrInvalid
 	}
-	if !p.validScope() || !p.validTransformations() {
+	if !p.validScope() || !p.validTransformations() ||
+		p.FormatVersion >= BudgetVersion && p.Chunking.MaxBytes <= 0 ||
+		p.FormatVersion < BudgetVersion && p.Chunking.MaxBytes != 0 {
 		return artifact.ErrInvalid
 	}
 	if p.FormatVersion == 1 {
@@ -552,7 +567,7 @@ func Read(path, expected string) (Plan, error) {
 // Embedded re-renders the typed contract from an authenticated package.
 // The approved digest covers the SQL hash as well as every mapping.
 func (p Plan) Embedded(expected string) (Plan, error) {
-	if hash, err := p.Hash(); err != nil || expected != hash || p.PlanHash != expected || !p.Executable || p.FormatVersion != FormatVersion {
+	if hash, err := p.Hash(); err != nil || expected != hash || p.PlanHash != expected || !p.Executable || p.FormatVersion < PackageVersion {
 		return Plan{}, artifact.ErrInvalid
 	}
 	sql, err := p.DDL()

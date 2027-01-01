@@ -29,7 +29,7 @@ bin/dbark plan --config migration.yaml --inventory work/inventory.json --out wor
 
 - `inspect` 读取 SQL Server 2022 系统目录，先记录整库可见对象，再按 `source.schemas` 原名选择范围。可用 `source.expected_objects` 核对整库清单。需要数据库级 `VIEW DEFINITION` 和范围内的 `SELECT`，有表达式依赖时还需读取 `sys.sql_expression_dependencies`。权限缺口、行过滤或清单差异会使 `inventory_complete=false`，返回 3。
 - `plan` 离线读取清单和目标能力证据，不连接源库或目标库。它在新目录生成 `plan.json` 和 `ddl.sql`。审批时请单独保存 `plan_hash`，检查每个对象的裁决、目标映射和数据前提。工件和目录均拒绝覆盖，stdout 输出阶段摘要。
-- 新建 v8 计划需要 v4 清单和含 `max_identifier_bytes` 的实测档案。在 `target.schema_mappings` 中逐个列出源 schema，包括 `dbo`。多个 schema 迁入同一命名空间还要分别指定前缀并批准整套映射。排除对象需填写原因及逐项审批。见[整库清单、名称规则与审批示例](evidence/scope/README.md)。
+- 新建 v9 计划需要 v4 清单和含 `max_identifier_bytes` 的实测档案。在 `target.schema_mappings` 中逐个列出源 schema，包括 `dbo`。多个 schema 迁入同一命名空间还要分别指定前缀并批准整套映射。排除对象需填写原因及逐项审批。见[整库清单、名称规则与审批示例](evidence/scope/README.md)。
 - 有单列整数主键的表按键范围装载。当前的列映射覆盖整数、布尔、精确十进制、金额、浮点、有限长文本和二进制、日期时间、UUID 及 rowversion 历史值。缺少关键实测证据、名称冲突或未处理的不支持项返回 3。工件格式、摘要或配置范围不符返回 7。
 - 无主键表默认使用 `table_spool`，封存时按表写入加密数据块，保留重复行。请为 `security.spool_dir` 预留空间并保留这些文件直到校验完成。计划会用 `restart_whole_table_if_direct` 提示改用直传时的代价。如能接受**表回执前中断就整表重读、旧副本占用目标空间**，可显式设置 `policy.no_stable_key: table_generation` 后重新生成计划。按 `restart_whole_table` 逐表核对成本。复合主键或非整数主键仍会阻断。详见[无键表代次和发布](evidence/keyless/README.md)。
 - 整数唯一约束、普通及唯一索引、外键、整数默认值、CHECK 和生成列需要 `integer_structure` 实测证据。可空唯一键放宽、约束重新验证、生成列物化或改为虚拟列均须逐项批准。请核对[结构规则及审批示例](evidence/structure/README.md)。
@@ -40,6 +40,8 @@ bin/dbark plan --config migration.yaml --inventory work/inventory.json --out wor
 ## SQL Server → DM8 封存与装载
 
 仅在授权的隔离环境中预演。先核对[目标权限、冻结证据格式和实测范围](evidence/transfer/README.md)，确认源端已经停写、在途事务已排空、结构已冻结。在线装载保持冻结和审计直到独立校验结束。完整包流程须保持冻结到封存成功，并单独处理此后的源端变化。准备专用空 schema 和同名 DM8 账号，使用已验证的本机 `dm+tls` 网关。可通过 `target.ca_file` 指定私有 CA。
+
+在 `limits` 中分别设置单值、整行、批次、事务块、全局内存和临时盘上限。`chunk_target_rows` 和 `chunk_max_bytes` 绑定 v9 计划。已批准的块超限时请重新规划。调整 `workers`、`batch_rows` 或 `batch_bytes` 不会改变恢复边界。现有驱动仅按有限声明整值读取，`varchar(max)`、`nvarchar(max)`、`varbinary(max)` 和其他无界 LOB 在读取前阻断。查看[预算算法、实测内存与超限处置](evidence/resources/README.md)。
 
 默认 `policy.consistency: frozen_writes` 依赖运维停写。若有独立监视器，在 `source.audit_file` 指定审计记录，使用 v2 冻结证据。对固定只读恢复副本使用 `policy.consistency: immutable_source`，必须提供 v2 记录。请核对[证据格式、时间范围和失效处置](evidence/continuity/README.md)。缺少独立审计时，工具无法保证业务在两次检查之间始终停写。
 
@@ -61,7 +63,7 @@ bin/dbark apply --config migration.yaml --plan work/plan/plan.json \
 
 ## 导出完整包与离线导入
 
-使用 v8 计划时，`capture --package-out` 将批准的计划、捕获记录、全部表和独立源证明一起封存。保存命令返回的 `capture_hash`，连同 `plan_hash` 通过独立渠道交给导入端。密钥与包分开保管。目标端仍需同一份已验证的 DM8 能力档案和相同的迁移契约。详见[文件格式、恢复和故障验证](evidence/package/README.md)。
+使用 v8 或 v9 计划时，`capture --package-out` 将批准的计划、捕获记录、全部表和独立源证明一起封存。保存命令返回的 `capture_hash`，连同 `plan_hash` 通过独立渠道交给导入端。密钥与包分开保管。目标端仍需同一份已验证的 DM8 能力档案和相同的迁移契约。详见[文件格式、恢复和故障验证](evidence/package/README.md)。
 
 如果封存后丢失终端输出或 `--out` 写入失败，保留原计划和冻结证据，修正输出路径后重试同一条 `capture` 命令。程序会只读校验整个包并返回原审批摘要，无需连接源库。需要新快照时请另选包目录。
 
@@ -209,6 +211,7 @@ make test TAGS=dm8     # 包含 DM8 驱动和档案门禁测试
 make integration-dm8   # 单独运行真实 DM8 测试，要求已有获授权的本地镜像
 make integration-transfer    # SQL Server → DM8 封存、装载、回滚与原生回读
 make integration-recovery    # 同一线路的进程中断、断网、提交歧义与缓存重建
+make integration-resources   # 单值、单行、整块和并发预算，Linux 实测慢目标下的内存峰值
 make integration-evidence    # 固定副本、停写审计、源端断线、重试及两阶段中断
 make integration-verify      # 同一线路的全量校验、差异检测和预算门禁
 make integration-types       # 核心类型边界、精度与原生值回读

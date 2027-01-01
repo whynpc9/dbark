@@ -30,7 +30,7 @@ func (m migration) sortMemory(pageRows int) int64 {
 func (m migration) failComparisonSort(t *testing.T, dir string, pageRows int) {
 	t.Helper()
 	memory := m.sortMemory(pageRows)
-	m.yaml = strings.Replace(m.yaml, "limits: {", fmt.Sprintf("limits: {memory_budget_bytes: %d, ", memory), 1)
+	m.yaml = strings.Replace(m.yaml, "limits: {", fmt.Sprintf("limits: {sort_memory_bytes: %d, ", memory), 1)
 	m.limitPackageScratch(t, dir, 1)
 }
 
@@ -219,7 +219,7 @@ INSERT dbo.bounds19 VALUES (NULL,0x01),(NULL,0x01),(NULL,0x01)`)
 						t.Fatal(err)
 					}
 					r.Limits.TempDiskBudgetBytes = 1
-					r.Limits.MemoryBudgetBytes = m.sortMemory(tc.failAfter)
+					r.Limits.SortMemoryBytes = m.sortMemory(tc.failAfter)
 					_, _, err = r.MeasureSource(t.Context(), root, enc, o, table)
 					if !errors.Is(err, multiset.ErrBudget) {
 						t.Fatal("expected an interrupted heap sort", err)

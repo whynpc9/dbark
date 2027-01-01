@@ -20,7 +20,8 @@ import (
 )
 
 const (
-	FormatVersion     = 4
+	FormatVersion     = 5
+	packageVersion    = 4
 	directVersion     = 3
 	generatorVersion  = 2
 	LegacyEncoding    = "sqlserver_basic_v1"
@@ -81,8 +82,11 @@ func versionFor(p plan.Plan) int {
 	if p.FormatVersion < plan.DirectVersion {
 		return generatorVersion
 	}
-	if p.FormatVersion < plan.FormatVersion {
+	if p.FormatVersion < plan.PackageVersion {
 		return directVersion
+	}
+	if p.FormatVersion < plan.BudgetVersion {
+		return packageVersion
 	}
 	return FormatVersion
 }
@@ -101,6 +105,7 @@ type Table struct {
 	Whole       *Whole   `json:"whole_table,omitempty"`
 	SpoolDigest string   `json:"source_spool_digest,omitempty"`
 	Preflight   []Domain `json:"value_preflight,omitempty"`
+	Sizes       *Sizes   `json:"size_preflight,omitempty"`
 }
 
 // Domain records the exhaustive value check in the sealed manifest. It
@@ -194,7 +199,7 @@ func (m Manifest) validate(p plan.Plan, initial bool) error {
 	entries := p.Tables()
 	needsSpool := slices.ContainsFunc(entries, func(o plan.Entry) bool { return o.Spool })
 	if initial && m.Archive != nil || !initial && needsSpool && m.Archive == nil ||
-		m.Archive != nil && (m.FormatVersion != FormatVersion || !m.Archive.valid(needsSpool)) {
+		m.Archive != nil && (m.FormatVersion < packageVersion || !m.Archive.valid(needsSpool)) {
 		return artifact.ErrInvalid
 	}
 	strategy := "integer_key_ranges"
@@ -211,9 +216,12 @@ func (m Manifest) validate(p plan.Plan, initial bool) error {
 			return artifact.ErrInvalid
 		}
 		o := entries[i]
+		if (t.Sizes != nil) != (m.FormatVersion >= FormatVersion) || t.Sizes != nil && !t.Sizes.valid(t.Rows, len(o.Columns), p.Chunking.MaxBytes) {
+			return artifact.ErrInvalid
+		}
 		if o.Spool {
 			digest, err := hex.DecodeString(t.SpoolDigest)
-			if err != nil || len(digest) != 32 || m.FormatVersion != FormatVersion || t.Whole != nil || o.Direct != nil ||
+			if err != nil || len(digest) != 32 || m.FormatVersion < packageVersion || t.Whole != nil || o.Direct != nil ||
 				len(o.PrimaryKey) != 0 || p.Policy.NoStableKey != "table_spool" || initial && t.Chunks != nil {
 				return artifact.ErrInvalid
 			}

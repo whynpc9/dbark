@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/whynpc9/dbark/internal/artifact"
-	"github.com/whynpc9/dbark/internal/config"
 )
 
 const (
@@ -37,6 +36,18 @@ type Ref struct {
 	SHA256 string `json:"sha256"`
 }
 
+// Limits separates the size of one plaintext JSON document from the
+// memory for file names and record nonces and the disk quota for the store.
+type Limits struct {
+	MaxJSONBytes        int64
+	InventoryBytes      int64
+	TempDiskBudgetBytes int64
+}
+
+// MaxFiles charges 256 bytes per entry for the live and rechecked
+// inventories. A generated filename has at most 78 ASCII bytes.
+func (l Limits) MaxFiles() int64 { return l.InventoryBytes / 256 }
+
 // Store is write-exclusive during export. A reader never creates, repairs
 // or removes a file, even when the original source happens to be online.
 type Store struct {
@@ -46,7 +57,7 @@ type Store struct {
 	key    cipher.AEAD
 	files  map[string]int64
 	used   int64
-	limits config.Limits
+	limits Limits
 }
 
 func randomID() string {
@@ -55,7 +66,7 @@ func randomID() string {
 	return hex.EncodeToString(id[:])
 }
 
-func Open(path, env string, export bool, limits config.Limits) (*Store, error) {
+func Open(path, env string, export bool, limits Limits) (*Store, error) {
 	root, err := artifact.PrivateRoot(path, export)
 	if err != nil {
 		return nil, err
@@ -173,7 +184,7 @@ func (s *Store) inventory() (map[string]int64, int64, []string, error) {
 			if !temp && !fileName.MatchString(name) {
 				return nil, 0, nil, artifact.ErrInvalid
 			}
-			if int64(len(files)+len(temps)) >= s.limits.MemoryBudgetBytes/512 {
+			if int64(len(files)+len(temps)) >= s.limits.MaxFiles() {
 				return nil, 0, nil, ErrLimit
 			}
 			f, err := s.open(name)
@@ -240,7 +251,7 @@ func (s *Store) Read(name string, consume func(io.Reader) error) (Ref, error) {
 
 func (s *Store) ReadJSON(name string, out any) (Ref, error) {
 	return s.Read(name, func(src io.Reader) error {
-		limit := s.jsonLimit()
+		limit := s.limits.MaxJSONBytes
 		data, err := io.ReadAll(io.LimitReader(src, limit+1))
 		if err != nil {
 			return err
@@ -251,8 +262,6 @@ func (s *Store) ReadJSON(name string, out any) (Ref, error) {
 		return artifact.Decode(data, out)
 	})
 }
-
-func (s *Store) jsonLimit() int64 { return min(64<<20, s.limits.MemoryBudgetBytes/4) }
 
 type quota struct {
 	dst  io.Writer
@@ -275,7 +284,9 @@ func (s *Store) Write(name string, replace bool, emit func(io.Writer) error) (Re
 	if name == Manifest {
 		return Ref{}, artifact.ErrInvalid
 	}
-	return s.write(name, replace, emit, nil, nil)
+	return s.write(name, replace, emit, func(temp string, ref Ref) error {
+		return s.verify(temp, ref, nil)
+	})
 }
 
 func (s *Store) json(v any) func(io.Writer) error {
@@ -284,7 +295,7 @@ func (s *Store) json(v any) func(io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if int64(len(b)) > s.jsonLimit() {
+		if int64(len(b)) > s.limits.MaxJSONBytes {
 			return ErrLimit
 		}
 		return writeAll(dst, b)
@@ -295,12 +306,12 @@ func (s *Store) WriteJSON(name string, v any) (Ref, error) {
 	return s.Write(name, false, s.json(v))
 }
 
-func (s *Store) write(name string, replace bool, emit func(io.Writer) error, a *audit, guard func() error) (Ref, error) {
+func (s *Store) write(name string, replace bool, emit func(io.Writer) error, verify func(string, Ref) error) (Ref, error) {
 	if s.unlock == nil || s.Has(Manifest) || !fileName.MatchString(name) ||
 		s.Has(name) && !replace || replace && !strings.HasSuffix(name, ".data") || !s.Has(Start) && name != Start {
 		return Ref{}, artifact.ErrInvalid
 	}
-	if !s.Has(name) && int64(len(s.files)) >= s.limits.MemoryBudgetBytes/512 {
+	if !s.Has(name) && int64(len(s.files)) >= s.limits.MaxFiles() {
 		return Ref{}, ErrLimit
 	}
 	temp := ".dbark-" + randomID() + ".tmp"
@@ -321,17 +332,9 @@ func (s *Store) write(name string, replace bool, emit func(io.Writer) error, a *
 	if err = errors.Join(err, f.Close()); err != nil {
 		return Ref{}, err
 	}
-	ref, err := s.read(temp, name, budget-dst.left, a, discard)
-	if err != nil {
+	ref := Ref{Name: name, Size: budget - dst.left, SHA256: hex.EncodeToString(h.Sum(nil))}
+	if err := verify(temp, ref); err != nil {
 		return Ref{}, err
-	}
-	if ref.SHA256 != hex.EncodeToString(h.Sum(nil)) {
-		return Ref{}, artifact.ErrInvalid
-	}
-	if guard != nil {
-		if err := guard(); err != nil {
-			return Ref{}, err
-		}
 	}
 	if _, err := s.root.Lstat(name); !errors.Is(err, os.ErrNotExist) {
 		if err != nil || !replace || !s.Has(name) {
@@ -357,45 +360,89 @@ func (s *Store) write(name string, replace bool, emit func(io.Writer) error, a *
 	return ref, nil
 }
 
-// Audit the entire inventory in a single nonce domain, including metadata
-// and authenticated end markers. No repeated file or spare entry is legal.
-func (s *Store) check(ctx context.Context, refs []Ref) (*audit, error) {
+func (s *Store) verify(file string, ref Ref, a *audit) error {
+	actual, err := s.read(file, ref.Name, ref.Size, a, discard)
+	if err != nil {
+		return err
+	}
+	if actual != ref {
+		return artifact.ErrInvalid
+	}
+	return nil
+}
+
+// Release the temporary inventory before allocating the nonce window.
+// No repeated file or spare entry is legal.
+func (s *Store) checkInventory(ctx context.Context, refs []Ref) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	files, _, temps, err := s.inventory()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if len(temps) > 0 || len(refs) != len(files) {
-		return nil, artifact.ErrInvalid
+		return artifact.ErrInvalid
 	}
-	a := &audit{seen: make(map[[nonceBytes]byte]struct{}), max: min(1<<32-1, s.limits.MemoryBudgetBytes/64)}
 	for _, ref := range refs {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return err
 		}
 		if ref.Size <= 0 || files[ref.Name] != ref.Size {
-			return nil, artifact.ErrInvalid
-		}
-		actual, err := s.read(ref.Name, ref.Name, ref.Size, a, discard)
-		if err != nil {
-			return nil, err
-		}
-		if ref != actual {
-			return nil, artifact.ErrInvalid
+			return artifact.ErrInvalid
 		}
 		delete(files, ref.Name)
 	}
-	return a, nil
+	return nil
+}
+
+// Every pass authenticates the same file sequence and checks the original
+// byte digests. At seal time the pending manifest is part of that sequence
+// before its rename. Rechecks of an existing seal include it in refs.
+func (s *Store) audit(ctx context.Context, refs []Ref, temp string, manifest Ref) error {
+	// Charge 64 bytes per live map entry. Keep this memory bound even
+	// when the disk quota permits many more records than fit in one pass.
+	a := newAudit(ctx, s.limits.InventoryBytes/64)
+	if a.window < 1 {
+		return ErrLimit
+	}
+	for {
+		for _, ref := range refs {
+			if err := s.verify(ref.Name, ref, a); err != nil {
+				return err
+			}
+		}
+		if temp != "" {
+			if err := s.verify(temp, manifest, a); err != nil {
+				return err
+			}
+		}
+		if !a.advance() {
+			return ctx.Err()
+		}
+	}
 }
 
 func (s *Store) Check(ctx context.Context, refs []Ref) error {
-	_, err := s.check(ctx, refs)
-	return err
+	if err := s.checkInventory(ctx, refs); err != nil {
+		return err
+	}
+	return s.audit(ctx, refs, "", Ref{})
 }
 
 func (s *Store) Seal(ctx context.Context, refs []Ref, manifest any, guard func() error) (Ref, error) {
-	a, err := s.check(ctx, refs)
-	if err != nil {
+	if err := s.checkInventory(ctx, refs); err != nil {
 		return Ref{}, err
 	}
-	return s.write(Manifest, false, s.json(manifest), a, guard)
+	return s.write(Manifest, false, s.json(manifest), func(temp string, ref Ref) error {
+		if err := s.audit(ctx, refs, temp, ref); err != nil {
+			return err
+		}
+		if guard != nil {
+			if err := guard(); err != nil {
+				return err
+			}
+		}
+		return ctx.Err()
+	})
 }

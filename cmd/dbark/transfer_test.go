@@ -277,8 +277,14 @@ func TestCaptureSQLServerRecoverApproval(t *testing.T) {
 	}
 	m := prepare(t, testkit.Build(t, "dbark"), "", "")
 	other := append(m.exportArgs("other"), "--out", "other.json")
-	if first := m.cli(t, 0, other...); first == "" || m.cli(t, 0, other...) != first {
+	first := m.cli(t, 0, other...)
+	retry := m.bin.RunIn(t, m.dir, m.env, other...)
+	m.safe(t, retry.Stdout+retry.Stderr)
+	if first == "" || retry.Code != 0 || retry.Stdout != first {
 		t.Fatal("retry did not reproduce the original header")
+	}
+	if strings.Count(retry.Stderr, "resources sampled_heap_peak_bytes=") != 1 {
+		t.Fatal("expected exactly one resource report during approval recovery")
 	}
 	args := m.exportArgs("package")
 	withOutput := append(m.exportArgs("package"), "--out", "missing/approval.json")

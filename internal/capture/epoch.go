@@ -30,6 +30,7 @@ type Reader struct {
 	Epoch      Epoch
 	Limits     config.Limits
 	Profile    profile.Report
+	Resources  Resources
 }
 
 func evidenceAt(path string, p plan.Plan, at time.Time) (Freeze, string, error) {
@@ -59,7 +60,7 @@ func checkEvidence(f Freeze, p plan.Plan, now time.Time) (string, error) {
 
 func (r *Reader) CheckFreeze() error {
 	if r.offline() {
-		return nil
+		return r.checkMemory()
 	}
 	if r.continuity != nil && r.continuity.lost.Load() {
 		return failure.ErrContinuity
@@ -74,7 +75,7 @@ func (r *Reader) CheckFreeze() error {
 	if err := r.checkAudit(); err != nil {
 		return r.invalidate(err)
 	}
-	return nil
+	return r.checkMemory()
 }
 
 // Include the database broker GUID to distinguish recreated databases on
@@ -138,6 +139,13 @@ func openLive(ctx context.Context, c config.Config, p plan.Plan, path, dir strin
 	if err != nil || report.Profile.ID != p.Target.ProfileID {
 		return nil, artifact.ErrInvalid
 	}
+	if p.Chunking.MaxBytes > 0 && p.Chunking.MaxBytes != c.Limits.ChunkMaxBytes {
+		return nil, ErrChunkLimit
+	}
+	r.Profile = report
+	if err := r.admit(); err != nil {
+		return nil, err
+	}
 	driver, _ := source.Driver(source.SQLServer)
 	if build, ok := debug.ReadBuildInfo(); !ok || !driver.Linked(build) ||
 		approved != nil && approved.DriverSHA256 != driver.SHA256 {
@@ -153,7 +161,7 @@ func openLive(ctx context.Context, c config.Config, p plan.Plan, path, dir strin
 	}
 	// A heap keeps its cursor pinned across file or transaction boundaries.
 	// Reserve a second session for identity checks even with one worker.
-	connections := c.Limits.Workers
+	connections := r.Limits.Workers
 	for _, entry := range p.Tables() {
 		if entry.Direct != nil || entry.Spool {
 			connections = max(connections, 2)
@@ -161,7 +169,7 @@ func openLive(ctx context.Context, c config.Config, p plan.Plan, path, dir strin
 		}
 	}
 	db.SetMaxOpenConns(connections)
-	r.db, r.Profile, r.Epoch.DriverSHA256 = db, report, driver.SHA256
+	r.db, r.Epoch.DriverSHA256 = db, driver.SHA256
 	err = r.initialize(ctx, c)
 	if err == nil && approved != nil {
 		if err = r.CheckEpoch(*approved); err != nil {

@@ -207,7 +207,7 @@ func (r *Report) check(ctx context.Context, root *os.Root, run load.Run, c confi
 			return err
 		}
 		right, err := multiset.Measure(ctx, root, src.Limits, r.BucketBits, enc, targetCount, func(visit func([]any) error) error {
-			return dst.Scan(ctx, o, visit)
+			return dst.Scan(ctx, o, src.TargetRows(o, visit))
 		})
 		r.PeakBytes = max(r.PeakBytes, right.Peak)
 		if err != nil {

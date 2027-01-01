@@ -7,8 +7,6 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
-	"fmt"
-	"strings"
 	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
@@ -138,35 +136,10 @@ func (t *chunkTx) Claim(ctx context.Context, key target.Key) error {
 	return err
 }
 
-func insertSQL(o plan.Entry) string {
-	var fields, params []string
-	for _, c := range o.Physical().Columns {
-		if !o.Writable(c.Ordinal) {
-			continue
-		}
-		fields = append(fields, quoteColumn(c.Name))
-		bind := "?"
-		switch c.Type {
-		case "decimal", "numeric", "money", "smallmoney":
-			bind = fmt.Sprintf("CAST(? AS DECIMAL(%d,%d))", c.Precision, c.Scale)
-		case "date":
-			bind = "CAST(? AS DATE)"
-		case "time":
-			bind = fmt.Sprintf("CAST(? AS TIME(%d))", min(c.Scale, 6))
-		case "datetime", "smalldatetime", "datetime2":
-			bind = "TO_TIMESTAMP(?,'YYYY-MM-DD HH24:MI:SS.FF7')"
-		case "datetimeoffset":
-			bind = "TO_TIMESTAMP_TZ(?,'YYYY-MM-DD HH24:MI:SS.FF7 TZH:TZM')"
-		}
-		params = append(params, bind)
-	}
-	return "INSERT INTO " + o.TargetName + " (" + strings.Join(fields, ",") + ") VALUES (" + strings.Join(params, ",") + ")"
-}
-
 func (t *chunkTx) Append(ctx context.Context, rows []capture.Row) (target.WriteStats, error) {
 	var stats target.WriteStats
 	if t.stmt == nil {
-		stmt, err := t.tx.PrepareContext(ctx, insertSQL(t.work.Entry))
+		stmt, err := t.tx.PrepareContext(ctx, t.work.Entry.InsertSQL())
 		if err != nil {
 			return stats, err
 		}

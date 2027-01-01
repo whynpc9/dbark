@@ -57,6 +57,10 @@ type partition struct {
 	budget   *int
 }
 
+// Reserve half the metadata allowance for keyed ranges. Charge both
+// digest strings, the key bounds and slice capacity for each descriptor.
+const chunkBytes = 256
+
 func (b *partition) finish(upper *int64) error {
 	if *b.budget <= 0 {
 		return ErrLimit
@@ -109,13 +113,24 @@ func (r *Reader) initial(ctx context.Context) (Manifest, error) {
 	gens, tables := r.Plan.Generators(), r.Plan.Tables()
 	m.Tables = make([]Table, 0, len(tables))
 	columns := m.bindGenerators(gens, tables)
-	budget := maxFile / 256
+	budget := int(min(maxFile, metadataBytes(r.Limits)/2) / chunkBytes)
 	for _, o := range tables {
 		b := partition{table: Table{ID: o.StableID}, target: int64(r.Plan.Chunking.TargetRows), digest: newDigest(o.StableID), budget: &budget}
 		b.table.Preflight = domains(o)
+		if m.FormatVersion >= FormatVersion {
+			b.table.Sizes = &Sizes{}
+		}
 		bound := columns[o.StableID]
+		meter := r.transactions(o, true)
 		observe := func(row decoded) error {
 			read()
+			if err := meter.add(row); err != nil {
+				return err
+			}
+			if sizes := b.table.Sizes; sizes != nil {
+				sizes.ValueBytes = max(sizes.ValueBytes, row.largest)
+				sizes.RowBytes = max(sizes.RowBytes, row.size)
+			}
 			for _, c := range bound {
 				if err := m.Generators[c.index].observe(row.projected[c.field]); err != nil {
 					return err
@@ -182,6 +197,7 @@ func (r *Reader) transferScan(ctx context.Context, o plan.Entry, t Table, c Chun
 		return r.archive.scan(ctx, r, o, c, nil, func(_ int64, row decoded) error { return visit(row) })
 	}
 	d := newDigest(o.StableID)
+	meter := r.transactions(o, false)
 	evidence := scanEvidence{transferRows, domains(o), t.Preflight}
 	err := r.scan(ctx, o, c, evidence, func(key int64, row decoded) error {
 		if err := d.add(row.original); err != nil {
@@ -189,6 +205,9 @@ func (r *Reader) transferScan(ctx context.Context, o plan.Entry, t Table, c Chun
 		}
 		if !d.matchesPrefix(key, c) {
 			return r.invalidate(artifact.ErrInvalid)
+		}
+		if err := meter.add(row); err != nil {
+			return err
 		}
 		return visit(row)
 	})
@@ -207,7 +226,11 @@ func (r *Reader) Transfer(ctx context.Context, o plan.Entry, t Table, c Chunk, w
 	}
 	read, report := operation.RowCounter(ctx)
 	defer report()
-	limit := min(r.Limits.BatchBytes, r.Limits.MemoryBudgetBytes/int64(r.Limits.Workers))
+	limit := r.Limits.BatchBytes
+	maxRows := o.BatchRows(r.Limits.BatchRows, r.Profile)
+	if maxRows < 1 {
+		return target.Draft{}, ErrLimit
+	}
 	var batch []Row
 	var used int64
 	flush := func() error {
@@ -224,12 +247,8 @@ func (r *Reader) Transfer(ctx context.Context, o plan.Entry, t Table, c Chunk, w
 	}
 	err := r.transferScan(ctx, o, t, c, func(row decoded) error {
 		read()
-		// Charge the owned slice and interfaces even for all-NULL values.
-		charge := row.size + int64(32+32*len(row.projected))
-		if charge > limit {
-			return ErrLimit
-		}
-		if len(batch) >= r.Limits.BatchRows || charge > limit-used {
+		charge := row.charge()
+		if len(batch) >= maxRows || charge > limit-used {
 			if err := flush(); err != nil {
 				return err
 			}

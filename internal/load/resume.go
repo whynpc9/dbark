@@ -31,7 +31,7 @@ func Resume(ctx context.Context, dir string, b Binding, src *capture.Reader, m c
 		return Run{}, capture.ErrLimit
 	}
 	run = Run{FormatVersion: b.RunVersion, Identity: b.Identity, IdentityHash: b.IdentityHash, Tables: b.Tables,
-		AttemptID: rand.Text(), Workers: reader.Limits.Workers, BatchRows: reader.Limits.BatchRows, BatchBytes: reader.Limits.BatchBytes}
+		AttemptID: rand.Text(), Workers: reader.Limits.Workers, BatchRows: reader.Limits.BatchRows, BatchBytes: reader.Limits.BatchBytes, Resources: &reader.Resources}
 	validate := run.ValidateInputs
 	if b.Preparing {
 		validate = run.validateApproval
@@ -40,6 +40,9 @@ func Resume(ctx context.Context, dir string, b Binding, src *capture.Reader, m c
 		return Run{}, err
 	}
 	if err := reader.CheckInput(m, dir); err != nil {
+		return Run{}, err
+	}
+	if err := reader.CheckWriteLimits(m); err != nil {
 		return Run{}, err
 	}
 	previous, state, err := b.cache(dir)

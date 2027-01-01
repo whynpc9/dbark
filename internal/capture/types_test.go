@@ -110,6 +110,14 @@ func TestPreflightDiagnosticsAndLimits(t *testing.T) {
 			t.Fatal("oversized fixed slot accepted")
 		}
 	}
+	r.Limits.MaxRowBytes = 2999
+	if _, err := r.decode(o, Row{nil, make([]byte, 3000)}, nil); !errors.Is(err, ErrLimit) || errors.Is(err, ErrValue) || !strings.Contains(err.Error(), "check=row_bytes") {
+		t.Fatal("local row budget must be distinct from value or continuity failure", err)
+	}
+	r.Limits.MaxRowBytes = 3000
+	if _, err := r.decode(o, Row{nil, make([]byte, 3000)}, nil); err != nil {
+		t.Fatal("exact row budget rejected", err)
+	}
 	r.Limits.MaxValueBytes = 2048
 	if _, err := r.decode(o, Row{nil, make([]byte, 3000)}, nil); !errors.Is(err, ErrLimit) || errors.Is(err, ErrValue) {
 		t.Fatal("local budget reported as a value contract violation")
