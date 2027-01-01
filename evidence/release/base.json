@@ -1,0 +1,82 @@
+{
+  "build_tag": "oceanbase",
+  "cgo_enabled": "0",
+  "edition": "base",
+  "fault_injection_executable_sha256": "1f92f77ce23afc7c70b2c5c80f69378708a66c833a01dff8eb8ac4f23445f159",
+  "imported_libraries": {
+    "adapter-probe": [],
+    "dbark": []
+  },
+  "platform": "linux/amd64",
+  "probes": {
+    "oceanbase_mysql": {
+      "environment_fingerprint": "4858d73238833910ddad024bbb186dbd40e0de9fe639d229b0135007717c61eb",
+      "evidence_sha256": "90384aa33e3bddc793b7a970ade0b47c43c18c44d1e3b5a19aaf63384b3c8eb3",
+      "executable_sha256": "3f482b2d724182db4f869e5edfdbe6a968e19270dc2885086beb15042f05a181",
+      "observed_at": "2027-01-01T14:01:19.327468671Z",
+      "profile_id": "1ae037d8e88bcd60fc1dc210366bdc2efb5adeb06ac512897728d5d563e0f3c8",
+      "tested": {
+        "authentication": "login succeeded",
+        "batch_stop_on_error": "duplicate in middle rejected, rollback left no rows or receipt",
+        "bulk_commit_reconciliation": "multi-row commit unknown then already_done without replay",
+        "bulk_golden_write": "identical native checks passed for the multi-row path",
+        "cancel_semantics": "observed live transaction and wait, client interruption and transaction disappearance before releasing blocker",
+        "commit_reconciliation": "unknown then already_done without replay",
+        "golden_write": "native formatting, hex bytes and NULL predicates matched the golden values",
+        "reliable_chunk_recovery": "unique claim serialized and ambiguous commit reconciled",
+        "tls_verify": "server chain and address verified without plaintext fallback",
+        "transactional_bulk_with_ledger": "rollback, constraint error, same transaction IDs and both claim waits passed",
+        "transactional_insert_with_ledger": "rollback, constraint error, writer lifetime, idempotent skip and descriptor mismatch verified"
+      }
+    },
+    "postgresql": {
+      "environment_fingerprint": "710b38645f655b814abbe3027636382bf3aa1cc10bc1d7d81738fd6e29950fc4",
+      "evidence_sha256": "f0ee7b43e0f2acc96d2e639b922ea5a27042f4d288ad5362c6f9a902ada73de3",
+      "executable_sha256": "3f482b2d724182db4f869e5edfdbe6a968e19270dc2885086beb15042f05a181",
+      "observed_at": "2027-01-01T13:59:47.419919985Z",
+      "profile_id": "f559dd9f3a3baec7b7f7d64df4e21072de19b8d9337480a57d34869a31f62cc8",
+      "tested": {
+        "authentication": "login and metadata SELECT succeeded",
+        "cancel_semantics": "active request observed, client interrupted, active request count returned to zero",
+        "tls_verify": "verified handshake and server-reported encryption"
+      }
+    },
+    "sqlserver": {
+      "environment_fingerprint": "328dd26564cb13ef9adfb76cf2fd1da1bf3e342e962b8c647a54b35243064a5a",
+      "evidence_sha256": "26ac684b46ec56d2f8c4bec993b36bc96579d124a8ccdc5a2e52997cb1aae73b",
+      "executable_sha256": "3f482b2d724182db4f869e5edfdbe6a968e19270dc2885086beb15042f05a181",
+      "observed_at": "2027-01-01T14:00:00.165478428Z",
+      "profile_id": "1b8ad6a766cb35248c882be6adbce585d25f4b51cf19bffe31527c86c3d426ea",
+      "tested": {
+        "authentication": "login and metadata SELECT succeeded",
+        "cancel_semantics": "active request observed, client interrupted, active request count returned to zero",
+        "tls_verify": "verified handshake and server-reported encryption"
+      }
+    }
+  },
+  "protocols": {
+    "canonical": 2,
+    "capture": 6,
+    "cli": 1,
+    "config": 1,
+    "cross_plan": 13,
+    "inventory": 5,
+    "oceanbase_plan": 14,
+    "package": 1,
+    "plan": 10,
+    "postgresql_canonical": 3,
+    "postgresql_inventory": 7,
+    "postgresql_plan": 12,
+    "recovery": 3,
+    "run": 1,
+    "verify": 8
+  },
+  "sha256": {
+    "adapter-probe": "3f482b2d724182db4f869e5edfdbe6a968e19270dc2885086beb15042f05a181",
+    "dbark": "97aab8aaec8656acdcae5df853b0010c5e2a05cbbd4a3ee25e81737a6f66d7bc",
+    "go.mod": "c92f84cc24df886f275c69fb996e9d2c4af08186b4db29ccdb803b91abc1419a",
+    "go.sum": "dc70d82b52564809416099104c4ffd0fa8413ec3d71d93fd8f2948539f403e5b"
+  },
+  "toolchain": "go1.27.4",
+  "version": "v1.0.0-rc.1"
+}

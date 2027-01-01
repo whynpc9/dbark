@@ -1,0 +1,300 @@
+{
+  "format_version": 1,
+  "measured_at": "2027-01-01T14:39:29.998491565Z",
+  "platform": "linux/amd64",
+  "toolchain": "go1.27.4",
+  "postgresql_server_version_num": "170006",
+  "oceanbase_mysql_version": "5.7.25-OceanBase_CE-v4.3.5.6",
+  "source_driver_sha256": "29c05af28e1a75e7d02e892c66dff34d48b37727e873096412cd0a3af5326f1e",
+  "target_driver_sha256": "8dec3a0e7bf03757224eefc6131683193ee0c5547be60118ea43d1382caf7a41",
+  "rows": 8192,
+  "rows_per_transaction": 128,
+  "dataset_sha256": "d689cc499368a1fa33441647d0b96747e3b5efbdfe5d558bb49e45075cba9edc",
+  "acceptance": "independent_full_readback+chunk_receipts+enforced_unique_and_check",
+  "trials": [
+    {
+      "strategy": "prepared_row",
+      "rows_per_statement": 1,
+      "stages": {
+        "canonical": {
+          "elapsed_ns": 8413888,
+          "bytes": 4003539,
+          "rows_per_second": 973628.36301125,
+          "mib_per_second": 453.78216575152436
+        },
+        "commit": {
+          "elapsed_ns": 638427105,
+          "bytes": 4003539,
+          "rows_per_second": 12831.535402933747,
+          "mib_per_second": 5.980435807202706
+        },
+        "constraint": {
+          "elapsed_ns": 405286701,
+          "bytes": 4003539,
+          "rows_per_second": 20212.85174121714,
+          "mib_per_second": 9.42067013205736
+        },
+        "full_verify": {
+          "elapsed_ns": 47682595,
+          "bytes": 4003539,
+          "rows_per_second": 171802.7301156743,
+          "mib_per_second": 80.07266213239363
+        },
+        "index": {
+          "elapsed_ns": 930893211,
+          "bytes": 4003539,
+          "rows_per_second": 8800.1501173264,
+          "mib_per_second": 4.101514839633697
+        },
+        "network": {
+          "elapsed_ns": 11565386067,
+          "bytes": 5928901,
+          "rows_per_second": 708.3204963969665,
+          "mib_per_second": 0.4888933733348352
+        },
+        "source_read": {
+          "elapsed_ns": 16256813,
+          "bytes": 4003539,
+          "rows_per_second": 503911.80608400924,
+          "mib_per_second": 234.85982886256747
+        },
+        "spool": {
+          "elapsed_ns": 92133807,
+          "bytes": 590825,
+          "rows_per_second": 88914.15938125731,
+          "mib_per_second": 6.1156121334563185
+        },
+        "target_write": {
+          "elapsed_ns": 11326888806,
+          "bytes": 4003539,
+          "rows_per_second": 723.234785854046,
+          "mib_per_second": 0.3370804096715666
+        }
+      },
+      "commit_latency": {
+        "samples": 64,
+        "p50_ns": 5307894,
+        "p95_ns": 13366900,
+        "p99_ns": 198956008
+      },
+      "process_peak_rss_bytes": 43397120,
+      "peak_spool_bytes": 590825,
+      "tenant_log_growth_bytes": 5844544,
+      "retries": 0,
+      "verified_sha256": "d689cc499368a1fa33441647d0b96747e3b5efbdfe5d558bb49e45075cba9edc"
+    },
+    {
+      "strategy": "prepared_multirow",
+      "rows_per_statement": 32,
+      "stages": {
+        "canonical": {
+          "elapsed_ns": 7590629,
+          "bytes": 4003539,
+          "rows_per_second": 1079225.4502229,
+          "mib_per_second": 502.9981466662067
+        },
+        "commit": {
+          "elapsed_ns": 1265042931,
+          "bytes": 4003539,
+          "rows_per_second": 6475.669559707614,
+          "mib_per_second": 3.0181365592175005
+        },
+        "constraint": {
+          "elapsed_ns": 577943113,
+          "bytes": 4003539,
+          "rows_per_second": 14174.40543149097,
+          "mib_per_second": 6.606311647545771
+        },
+        "full_verify": {
+          "elapsed_ns": 46650111,
+          "bytes": 4003539,
+          "rows_per_second": 175605.15558044438,
+          "mib_per_second": 81.8448710450177
+        },
+        "index": {
+          "elapsed_ns": 943944269,
+          "bytes": 4003539,
+          "rows_per_second": 8678.478453689304,
+          "mib_per_second": 4.044806928141604
+        },
+        "network": {
+          "elapsed_ns": 1915493738,
+          "bytes": 4026437,
+          "rows_per_second": 4276.704140287824,
+          "mib_per_second": 2.004657847400299
+        },
+        "source_read": {
+          "elapsed_ns": 13541965,
+          "bytes": 4003539,
+          "rows_per_second": 604934.3651382942,
+          "mib_per_second": 281.94374442931746
+        },
+        "spool": {
+          "elapsed_ns": 89193596,
+          "bytes": 590825,
+          "rows_per_second": 91845.1589282262,
+          "mib_per_second": 6.317209455157775
+        },
+        "target_write": {
+          "elapsed_ns": 681974014,
+          "bytes": 4003539,
+          "rows_per_second": 12012.187901341355,
+          "mib_per_second": 5.598559828748492
+        }
+      },
+      "commit_latency": {
+        "samples": 64,
+        "p50_ns": 19149562,
+        "p95_ns": 28214951,
+        "p99_ns": 34919446
+      },
+      "process_peak_rss_bytes": 43397120,
+      "peak_spool_bytes": 590825,
+      "tenant_log_growth_bytes": 5007781,
+      "retries": 0,
+      "verified_sha256": "d689cc499368a1fa33441647d0b96747e3b5efbdfe5d558bb49e45075cba9edc"
+    },
+    {
+      "strategy": "prepared_multirow",
+      "rows_per_statement": 32,
+      "stages": {
+        "canonical": {
+          "elapsed_ns": 7683280,
+          "bytes": 4003539,
+          "rows_per_second": 1066211.3055882384,
+          "mib_per_second": 496.9326015752077
+        },
+        "commit": {
+          "elapsed_ns": 1303771081,
+          "bytes": 4003539,
+          "rows_per_second": 6283.311632987509,
+          "mib_per_second": 2.9284836691593727
+        },
+        "constraint": {
+          "elapsed_ns": 377149287,
+          "bytes": 4003539,
+          "rows_per_second": 21720.84180554211,
+          "mib_per_second": 10.12350400925128
+        },
+        "full_verify": {
+          "elapsed_ns": 48875673,
+          "bytes": 4003539,
+          "rows_per_second": 167608.94525176153,
+          "mib_per_second": 78.11805106050942
+        },
+        "index": {
+          "elapsed_ns": 866699606,
+          "bytes": 4003539,
+          "rows_per_second": 9451.94845282992,
+          "mib_per_second": 4.405300628497992
+        },
+        "network": {
+          "elapsed_ns": 2024744417,
+          "bytes": 4026437,
+          "rows_per_second": 4045.9427526847207,
+          "mib_per_second": 1.8964909947583928
+        },
+        "source_read": {
+          "elapsed_ns": 15781958,
+          "bytes": 4003539,
+          "rows_per_second": 519073.7423075135,
+          "mib_per_second": 241.92640222656541
+        },
+        "spool": {
+          "elapsed_ns": 86325107,
+          "bytes": 590825,
+          "rows_per_second": 94897.07322343662,
+          "mib_per_second": 6.5271234241357226
+        },
+        "target_write": {
+          "elapsed_ns": 751895352,
+          "bytes": 4003539,
+          "rows_per_second": 10895.133183374168,
+          "mib_per_second": 5.0779304711418956
+        }
+      },
+      "commit_latency": {
+        "samples": 64,
+        "p50_ns": 20267916,
+        "p95_ns": 29094011,
+        "p99_ns": 31963709
+      },
+      "process_peak_rss_bytes": 43397120,
+      "peak_spool_bytes": 590825,
+      "tenant_log_growth_bytes": 4884589,
+      "retries": 0,
+      "verified_sha256": "d689cc499368a1fa33441647d0b96747e3b5efbdfe5d558bb49e45075cba9edc"
+    },
+    {
+      "strategy": "prepared_row",
+      "rows_per_statement": 1,
+      "stages": {
+        "canonical": {
+          "elapsed_ns": 8327874,
+          "bytes": 4003539,
+          "rows_per_second": 983684.4313446624,
+          "mib_per_second": 458.46903051496236
+        },
+        "commit": {
+          "elapsed_ns": 860114378,
+          "bytes": 4003539,
+          "rows_per_second": 9524.314683645482,
+          "mib_per_second": 4.439028595137334
+        },
+        "constraint": {
+          "elapsed_ns": 397280440,
+          "bytes": 4003539,
+          "rows_per_second": 20620.194641347054,
+          "mib_per_second": 9.610521774066605
+        },
+        "full_verify": {
+          "elapsed_ns": 55965491,
+          "bytes": 4003539,
+          "rows_per_second": 146375.91582998887,
+          "mib_per_second": 68.22190336953824
+        },
+        "index": {
+          "elapsed_ns": 686653144,
+          "bytes": 4003539,
+          "rows_per_second": 11930.33203383978,
+          "mib_per_second": 5.5604089960021525
+        },
+        "network": {
+          "elapsed_ns": 12459694135,
+          "bytes": 5928901,
+          "rows_per_second": 657.4800240872847,
+          "mib_per_second": 0.4538025209087793
+        },
+        "source_read": {
+          "elapsed_ns": 12619000,
+          "bytes": 4003539,
+          "rows_per_second": 649179.8082256914,
+          "mib_per_second": 302.56536326418586
+        },
+        "spool": {
+          "elapsed_ns": 93352896,
+          "bytes": 590825,
+          "rows_per_second": 87753.03553518039,
+          "mib_per_second": 6.035748778385221
+        },
+        "target_write": {
+          "elapsed_ns": 12022229581,
+          "bytes": 4003539,
+          "rows_per_second": 681.4043888287314,
+          "mib_per_second": 0.3175843792789372
+        }
+      },
+      "commit_latency": {
+        "samples": 64,
+        "p50_ns": 8033088,
+        "p95_ns": 26506296,
+        "p99_ns": 192995436
+      },
+      "process_peak_rss_bytes": 43397120,
+      "peak_spool_bytes": 590825,
+      "tenant_log_growth_bytes": 34078692,
+      "retries": 0,
+      "verified_sha256": "d689cc499368a1fa33441647d0b96747e3b5efbdfe5d558bb49e45075cba9edc"
+    }
+  ]
+}

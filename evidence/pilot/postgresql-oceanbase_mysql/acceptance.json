@@ -1,8 +1,8 @@
 {
   "route": "postgresql-oceanbase_mysql",
   "scope": "restricted_pilot",
-  "started_at": "2027-01-01T13:15:24.737538285Z",
-  "finished_at": "2027-01-01T13:25:14.253979319Z",
+  "started_at": "2027-01-01T13:57:39.089711193Z",
+  "finished_at": "2027-01-01T14:06:42.126368506Z",
   "pilot": {
     "source": {
       "adapter": "postgresql",
@@ -33,8 +33,8 @@
       "os": "linux",
       "arch": "amd64",
       "cgo_enabled": "0",
-      "executable_sha256": "03d56acf0651f2b97108af1901d3ca0d6daece516ad54a8c1b50081251423c60",
-      "fault_injection_executable_sha256": "28dc549ac127d8e35bcf07663bc010c0ca675b61c32b10e9bd9aa89e479a0ba7"
+      "executable_sha256": "97aab8aaec8656acdcae5df853b0010c5e2a05cbbd4a3ee25e81737a6f66d7bc",
+      "fault_injection_executable_sha256": "1f92f77ce23afc7c70b2c5c80f69378708a66c833a01dff8eb8ac4f23445f159"
     },
     "protocols": {
       "canonical": 3,
@@ -57,10 +57,10 @@
       "postgresql-oceanbase_mysql-target.sql": "6399bf0b247db5d2dbe6b12383bab589949eb54d7d5ce02d1c317d82e34c19a7",
       "postgresql-oceanbase_mysql.sql": "d445f6e0f20df1954329711dd21ed1c3ad87044f76b5c427198ae15684545cb6"
     },
-    "inventory_hash": "6e292a25ca4b46531d9339460369144dcf016512ea70d5257bb2f3439222eddc",
-    "plan_hash": "f3ffeeea4566bcc118d99901e78afb242006d69f59b64ef35a8ba31a2da4fc88",
-    "capture_hash": "6e80af3e59db8b77a0eac535165993f2a615d57654411fd94173a896f68b681a",
-    "verification_report_sha256": "a782dc77e98799c565bb54bda118b1287ab5e55e8e0dd8942453d3292c013d81",
+    "inventory_hash": "30527455db41f6a5910c18acf4f1031d9b8e0f89fde9898359c436d5705a87f3",
+    "plan_hash": "17a4fdc1886af24e242430e6b31e5630facce354c784c358a9828fba13d44239",
+    "capture_hash": "6a151ed65e89b9712f01b592ee06b0299589f4ef874cb977ec5df80e085dc207",
+    "verification_report_sha256": "f1376c8066a6df5d77679abc54f11930422d86183839333864caa5ab5defe31a",
     "source_evidence": "frozen_writes",
     "source_proof": "independent_scan",
     "content_mode": "sorted_row_digest_multiset",

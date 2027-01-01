@@ -22,6 +22,7 @@ jobs:
         with:
           go-version: '1.27.4'
       - run: go mod download && go mod verify && go mod tidy -diff
+      - run: python3 -B scripts/test_release.py
       - run: go vet ./...
       - run: go vet -tags=dm8,oceanbase ./... && make test TAGS=dm8,oceanbase
       - run: make integration
