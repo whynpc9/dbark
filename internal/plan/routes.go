@@ -7,9 +7,12 @@ import (
 // Version 13 combines the existing source codecs with a different target
 // dialect. Never infer either an older approval or a codec from the target.
 const (
-	CrossVersion           = 13
-	SQLServerKingbaseRules = "sqlserver_kingbasees_v1"
-	PostgresDM8Rules       = "postgresql_dm8_v1"
+	CrossVersion            = 13
+	OceanBaseVersion        = 14
+	SQLServerOceanBaseRules = "sqlserver_oceanbase_mysql_v1"
+	PostgresOceanBaseRules  = "postgresql_oceanbase_mysql_v1"
+	SQLServerKingbaseRules  = "sqlserver_kingbasees_v1"
+	PostgresDM8Rules        = "postgresql_dm8_v1"
 )
 
 type endpoints struct{ source, target string }
@@ -21,10 +24,12 @@ type route struct {
 }
 
 var routes = map[endpoints]route{
-	{"sqlserver", "dm8"}:         {FormatVersion, catalog.FormatVersion, Rules},
-	{"postgresql", "kingbasees"}: {PostgresStructureVersion, catalog.PostgresStructureVersion, KingbaseStructureRules},
-	{"sqlserver", "kingbasees"}:  {CrossVersion, catalog.FormatVersion, SQLServerKingbaseRules},
-	{"postgresql", "dm8"}:        {CrossVersion, catalog.PostgresStructureVersion, PostgresDM8Rules},
+	{"sqlserver", "oceanbase_mysql"}:  {OceanBaseVersion, catalog.FormatVersion, SQLServerOceanBaseRules},
+	{"postgresql", "oceanbase_mysql"}: {OceanBaseVersion, catalog.PostgresStructureVersion, PostgresOceanBaseRules},
+	{"sqlserver", "dm8"}:              {FormatVersion, catalog.FormatVersion, Rules},
+	{"postgresql", "kingbasees"}:      {PostgresStructureVersion, catalog.PostgresStructureVersion, KingbaseStructureRules},
+	{"sqlserver", "kingbasees"}:       {CrossVersion, catalog.FormatVersion, SQLServerKingbaseRules},
+	{"postgresql", "dm8"}:             {CrossVersion, catalog.PostgresStructureVersion, PostgresDM8Rules},
 }
 
 func Supports(source, target string) bool {
@@ -77,15 +82,19 @@ func (p Plan) knownVersion() bool {
 // PostgresTypes identifies the source frame, including its guard column.
 // Basic v1 PostgreSQL plans predate the typed frame.
 func PostgresTypes(rules string) bool {
-	return rules == KingbaseTypesRules || rules == KingbaseStructureRules || rules == PostgresDM8Rules
+	return rules == KingbaseTypesRules || rules == KingbaseStructureRules || rules == PostgresDM8Rules || rules == PostgresOceanBaseRules
 }
 
 func KingbaseStructure(rules string) bool {
 	return rules == KingbaseStructureRules || rules == SQLServerKingbaseRules
 }
 
+func IsOceanBase(rules string) bool {
+	return rules == PostgresOceanBaseRules || rules == SQLServerOceanBaseRules
+}
+
 func (c Contract) postgresStructure() bool {
-	return c.Rules == KingbaseStructureRules || c.Rules == PostgresDM8Rules
+	return c.Rules == KingbaseStructureRules || c.Rules == PostgresDM8Rules || c.Rules == PostgresOceanBaseRules
 }
 
 func (c Contract) PostgresSource() bool {

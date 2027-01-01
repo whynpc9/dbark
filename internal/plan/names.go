@@ -7,11 +7,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"golang.org/x/text/cases"
-	"golang.org/x/text/unicode/norm"
-
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/catalog"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 // The measured native-mode DM8 profile preserves quoted spelling. Compare
@@ -39,11 +38,15 @@ func fold(s string) string {
 // not acquire the same suffix. A real conflict with a preserved name still
 // blocks both objects in the second collision pass.
 func shorten(s string) (string, bool) {
-	if len(s) <= identifierBytes {
+	return shortenTo(s, identifierBytes)
+}
+
+func shortenTo(s string, limit int) (string, bool) {
+	if len(s) <= limit {
 		return s, false
 	}
 	suffix := "_" + artifact.SHA256([]byte(s))[:16]
-	n := identifierBytes - len(suffix)
+	n := limit - len(suffix)
 	for !utf8.RuneStart(s[n]) {
 		n--
 	}

@@ -175,6 +175,19 @@ func decodeField(c catalog.Column, raw any, canonical bool, rules string) (any, 
 		case bool:
 			n = 1
 		}
+		if rules == plan.PostgresOceanBaseRules {
+			switch c.Type {
+			case "numeric":
+				if raw == "NaN" {
+					return nil, 0, 0, ErrValue
+				}
+			case "time", "timestamp", "timestamptz":
+				x, err := value.ParseCivil(c.Type, raw)
+				if err != nil || c.Type != "time" && x.Year() < 1000 {
+					return nil, 0, 0, ErrValue
+				}
+			}
+		}
 		if rules == plan.PostgresDM8Rules {
 			return dm8Field(c, raw, n)
 		}
@@ -194,8 +207,19 @@ func decodeField(c catalog.Column, raw any, canonical bool, rules string) (any, 
 		}
 		size = 8
 	case time.Time:
-		if rules == plan.SQLServerKingbaseRules && x.Nanosecond()%1000 != 0 || rules != plan.SQLServerKingbaseRules && !fitsDM8(x, c.Type) {
-			return nil, 0, 0, ErrValue
+		switch rules {
+		case plan.SQLServerOceanBaseRules:
+			if c.Type != "datetimeoffset" && (x.Nanosecond()%1000 != 0 || c.Type != "time" && x.Year() < 1000) {
+				return nil, 0, 0, ErrValue
+			}
+		case plan.SQLServerKingbaseRules:
+			if x.Nanosecond()%1000 != 0 {
+				return nil, 0, 0, ErrValue
+			}
+		default:
+			if !fitsDM8(x, c.Type) {
+				return nil, 0, 0, ErrValue
+			}
 		}
 		size = 32
 	case string:

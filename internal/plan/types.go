@@ -51,7 +51,9 @@ func (o Entry) OrderedIntegerKey() (int, bool) {
 		}
 		m := o.Mappings[i]
 		want := mapping(o.Physical().Columns[i])
-		if m.Rules == PostgresDM8Rules {
+		if IsOceanBase(m.Rules) {
+			want = oceanMapping(c, m.Rules)
+		} else if m.Rules == PostgresDM8Rules {
 			want = postgresDMMapping(c)
 		} else if IsKingbase(m.Rules) {
 			want = kingbaseMapping(c, m.Rules)

@@ -33,7 +33,7 @@ func verifyRun(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return Usage
 	}
 	if len(adapters) == 0 {
-		fmt.Fprintln(stderr, "requires a dm8 or kingbasees build")
+		fmt.Fprintln(stderr, "requires a dm8, kingbasees or oceanbase build")
 		return Blocked
 	}
 	c, err := paths.loadConfig(false)

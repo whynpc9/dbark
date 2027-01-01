@@ -1,0 +1,528 @@
+{
+  "route": "sqlserver-oceanbase_mysql",
+  "scope": "restricted_pilot",
+  "started_at": "2027-01-01T13:19:16.065373897Z",
+  "finished_at": "2027-01-01T13:30:29.63481849Z",
+  "pilot": {
+    "source": {
+      "adapter": "sqlserver",
+      "product_version": "16.0.4295.3",
+      "mode": "compatibility_level=160",
+      "driver": {
+        "module": "github.com/microsoft/go-mssqldb",
+        "version": "v1.12.0",
+        "zip_sha256": "26985297e82b779034c333c55fd76deb4a80addc9d3432f9cfc32bc166536468",
+        "go_sum": "h1:Jwg/8jz2MKlFOYf4Oj7wMOQuTpCLrP4PIx0aINasMfw="
+      },
+      "profile_id": "67bdd1100e6cee428d3bd7b4712051fd1e44bfc6b1499ec96c70b7fb164b3254"
+    },
+    "target": {
+      "adapter": "oceanbase_mysql",
+      "product_version": "5.7.25-OceanBase_CE-v4.3.5.6",
+      "mode": "MYSQL",
+      "driver": {
+        "module": "github.com/go-sql-driver/mysql",
+        "version": "v1.11.0",
+        "zip_sha256": "8dec3a0e7bf03757224eefc6131683193ee0c5547be60118ea43d1382caf7a41",
+        "go_sum": "h1:0dFnuu2mR7g+8Smo/rL18y1WnTLgVrHttzSahf20Gb4="
+      },
+      "profile_id": "6d150f033233c5d7a5f275fe8351c549ad07a81d126477e404025f821a68c413"
+    },
+    "client": {
+      "go_version": "go1.27.4",
+      "os": "linux",
+      "arch": "amd64",
+      "cgo_enabled": "0",
+      "executable_sha256": "03d56acf0651f2b97108af1901d3ca0d6daece516ad54a8c1b50081251423c60",
+      "fault_injection_executable_sha256": "28dc549ac127d8e35bcf07663bc010c0ca675b61c32b10e9bd9aa89e479a0ba7"
+    },
+    "protocols": {
+      "canonical": 2,
+      "capture": 6,
+      "cli": 1,
+      "config": 1,
+      "inventory": 5,
+      "package": 1,
+      "plan": 14,
+      "recovery": 3,
+      "run": 1,
+      "verify": 8
+    },
+    "encoding": "dbark-canonical-v2",
+    "mapping": "sqlserver_oceanbase_mysql_v1",
+    "seed": 30,
+    "fixture_sha256": {
+      "sqlserver-oceanbase_mysql-objects.json": "1388bc3810b1e14e37d7edfa0bf1baac3c21d6a1ef9f078995982f4c7b439f60",
+      "sqlserver-oceanbase_mysql-source.sql": "5bbaacdc5d22bdd48f003b3c310bced2e887a964f07edb5b48dc0dd706fc2de8",
+      "sqlserver-oceanbase_mysql-target.sql": "6399bf0b247db5d2dbe6b12383bab589949eb54d7d5ce02d1c317d82e34c19a7",
+      "sqlserver-oceanbase_mysql.sql": "2c53fb8b99af46806b98f814d718b8284fd132aff5f7ecd08cac19295747975e"
+    },
+    "inventory_hash": "3ef3590b00d2fbf77f7564fc7954101eb3fdd06fc27cd932982a996d80411c3b",
+    "plan_hash": "4575f8d804ae8114ba1a0fb9d1933b6ebb15d3b8c9e09694673dc55e4c3e6cc0",
+    "capture_hash": "7dd376042f65488475c680f54e8a043a8a1bf17d42f14010f0cd0dd6c08731dc",
+    "verification_report_sha256": "9269a4da558115b008771fe0422e9f110741fa08ad2b98cfb785a74e6ec78062",
+    "source_evidence": "frozen_writes",
+    "source_proof": "independent_scan",
+    "content_mode": "sorted_row_digest_multiset",
+    "checklist_matched": 13,
+    "approved_objects": 13,
+    "outside_selected_schemas": 0,
+    "matched_table_rows": {
+      "account29": 2,
+      "bill29": 3,
+      "empty29": 0,
+      "heap29": 5
+    },
+    "result_validated_view_rows": {
+      "echo29": 5,
+      "lines29": 3,
+      "recent30": 2
+    },
+    "constraints": "validated",
+    "identity": "not_applicable",
+    "sequence": "not_applicable",
+    "approved_changes": [
+      "accept_nulls",
+      "finite_common_civil_range",
+      "microsecond_precision",
+      "utf16_units_to_characters",
+      "utf8mb4_binary_collation",
+      "validate"
+    ],
+    "unknown_chunks": 0,
+    "full_verification": "passed_with_approved_changes",
+    "ready_for_cutover": true,
+    "post_handoff_status": "WRITES_OPEN",
+    "environment_unverified": [
+      "control_table_permission",
+      "dedicated_namespace_permission",
+      "freeze_owner",
+      "freeze_window",
+      "largest_row_bytes",
+      "largest_table_bytes",
+      "largest_value_bytes",
+      "network_baseline",
+      "source_tls_details",
+      "staging_table_permission",
+      "target_driver_redistribution",
+      "target_free_disk",
+      "target_log_capacity",
+      "temporary_free_disk"
+    ],
+    "application_cutover_pending": [
+      "permissions",
+      "functions_and_triggers",
+      "application_sql_and_transactions",
+      "manual_cutover_decision",
+      "source_unchanged_not_guaranteed_without_independent_audit"
+    ]
+  },
+  "cases": [
+    {
+      "id": "F01",
+      "exercise": "exact numeric extrema, precision guards and declared scale",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Basic",
+        "cmd/dbark.TestSQLServerOceanBase/Gates/objects",
+        "internal/plan.TestOceanBaseApprovals"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F02",
+      "exercise": "temporal range and precision, UUID and source-specific history or offset semantics",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Basic",
+        "cmd/dbark.TestSQLServerOceanBase/Gates/values",
+        "cmd/dbark.TestSQLServerOceanBase/Gates/objects"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F03",
+      "exercise": "NULL, empty values, padding, Unicode and binary",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Basic",
+        "cmd/dbark.TestSQLServerOceanBase/Pilot"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F04",
+      "exercise": "nullable unique key with an explicit behavior decision",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Pilot"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F05",
+      "exercise": "filtered composite unique key and collation gates",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Gates/objects"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F06",
+      "exercise": "permissions and an independent expected object checklist",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Gates/gaps",
+        "cmd/dbark.TestSQLServerOceanBase/Pilot"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F07",
+      "exercise": "PostgreSQL partitions and multiple inheritance scanned once per physical relation",
+      "outcome": "not_applicable"
+    },
+    {
+      "id": "F08",
+      "exercise": "name collisions across schemas and target identifier rules",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Gates/objects",
+        "internal/plan.TestNameRulesAndCollisionBoundaries"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F09",
+      "exercise": "out-of-scope function dependencies in a default, check and view",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Gates/objects"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F10",
+      "exercise": "generated values and untrusted constraint validation",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Gates/objects",
+        "cmd/dbark.TestSQLServerOceanBase/Pilot"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F11",
+      "exercise": "empty tables, block unproved identity and shared, descending, non-unit and cyclic sequence continuation",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Basic",
+        "cmd/dbark.TestSQLServerOceanBase/Gates/objects",
+        "cmd/dbark.TestSQLServerOceanBase/Pilot"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F12",
+      "exercise": "overrides, grammar, namespace, rule set, plan and DDL edits",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Gates/contracts",
+        "internal/plan.TestOceanBaseApprovals"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T01",
+      "exercise": "kill before_claim",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T01"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T02",
+      "exercise": "kill after_claim",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T02"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T03",
+      "exercise": "cancel first_row",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T03"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T04",
+      "exercise": "disconnect before_receipt",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T04"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T05",
+      "exercise": "disconnect before_commit",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T05"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T06",
+      "exercise": "forward COMMIT and discard the reply",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T06"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T07",
+      "exercise": "hold COMMIT, observe competing claim and lose reply",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T07"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T08",
+      "exercise": "refuse a real WEAK receipt session before reconciliation",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T08"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T09",
+      "exercise": "competing controllers for one run",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T09"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T10",
+      "exercise": "second run in an owned namespace",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T10"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T11",
+      "exercise": "lost control session with work in flight",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T11",
+        "cmd/dbark.TestSQLServerOceanBase/Spool/R-T15"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T12",
+      "exercise": "missing, corrupt and forged checkpoints",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T12/missing",
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T12/corrupt",
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T12/ahead"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T13",
+      "exercise": "reconcile interrupted DDL",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T13/bootstrap",
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T13/intent",
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T13/unowned",
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T13/altered",
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T13/populated",
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T13/view",
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T13/foreign"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T14",
+      "exercise": "same-shape replacement and altered receipts",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Basic/R-T14",
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/receipt_drift",
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/truncated_table"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T15",
+      "exercise": "interrupt the unsealed table spool and restart",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Spool/R-T15"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T16",
+      "exercise": "kill before the whole-table receipt",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Spool/R-T16"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T17",
+      "exercise": "lose the table receipt commit reply and reconcile",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Spool/R-T17"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T18",
+      "exercise": "revoke frozen-writes evidence",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T18"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T19",
+      "exercise": "change content while preserving count and maximum key",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Recovery/R-T19"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V01",
+      "exercise": "short capture, omitted tail, abnormal EOF and independent scan",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Verification/short_capture",
+        "cmd/dbark.TestSQLServerOceanBase/Verification/transfer_omit_tail",
+        "cmd/dbark.TestSQLServerOceanBase/Verification/transfer_abnormal_eof",
+        "cmd/dbark.TestSQLServerOceanBase/Verification/independent_scan"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V02",
+      "exercise": "opposite native sort orders",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Verification/opposite_order"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V03",
+      "exercise": "extra row outside the source range",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Verification/extra_row"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V04",
+      "exercise": "heap multiplicity drift",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Spool/R-T17/multiplicity"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V05",
+      "exercise": "same count with changed text",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Verification/same_count"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V06",
+      "exercise": "canonical golden vectors and independent native queries",
+      "tests": [
+        "internal/value.TestCoreGolden",
+        "cmd/dbark.TestSQLServerOceanBase/Basic",
+        "cmd/dbark.TestSQLServerOceanBase/Pilot"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V07",
+      "exercise": "queued values survive driver buffer reuse",
+      "tests": [
+        "internal/source.TestQueuedRowsOwnReusedBytes",
+        "cmd/dbark.TestSQLServerOceanBase/Basic"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V08",
+      "exercise": "batch and process budgets with a blocked writer",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Backpressure",
+        "cmd/dbark.TestSQLServerOceanBase/Gates/values"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V09",
+      "exercise": "short writes, disk quota and interrupted publication",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Package",
+        "cmd/dbark.TestSQLServerOceanBase/Spool/R-T15",
+        "internal/spool.TestPublicationFailureLeavesNoSealedManifest"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V10",
+      "exercise": "missing, swapped, corrupt and duplicate blocks",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Package/authentication",
+        "internal/spool.TestCompleteInventoryAndNonceDomain"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V11",
+      "exercise": "paths, links, lengths and decompression bounds",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Package/authentication",
+        "internal/spool.TestPublicationFailureLeavesNoSealedManifest",
+        "internal/spool.TestCompleteInventoryAndNonceDomain",
+        "internal/spool.TestBlockTypedRoundTrip"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V12",
+      "exercise": "redaction in public artifacts and fault hook isolation",
+      "tests": [
+        "cmd/dbark.TestOceanBaseReleaseExcludesFaults",
+        "cmd/dbark.TestSQLServerOceanBase/Package",
+        "cmd/dbark.TestSQLServerOceanBase/Spool/R-T17",
+        "cmd/dbark.TestSQLServerOceanBase/Pilot"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V13",
+      "exercise": "wrong key, substitution and authenticated nonce reuse",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Package/authentication",
+        "internal/spool.TestSealRejectsRepeatedAuthenticatedNonces",
+        "internal/spool.TestSealAuditsPendingManifestInLaterWindow"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V14",
+      "exercise": "sampled verification refused at both gates",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Gates/contracts",
+        "cmd/dbark.TestSQLServerOceanBase/Pilot"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V15",
+      "exercise": "WRITES_OPEN refuses migration operations between application inserts",
+      "tests": [
+        "cmd/dbark.TestSQLServerOceanBase/Pilot"
+      ],
+      "outcome": "passed"
+    }
+  ]
+}

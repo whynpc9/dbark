@@ -1,13 +1,13 @@
 # KingbaseES 与 OceanBase MySQL 目标契约
 
-对应 [#5](https://github.com/whynpc9/dbark/issues/5) 及 PRD T001、T002、T003。2026-12-31 测试 OceanBase，2027-01-01 为 [#25](https://github.com/whynpc9/dbark/issues/25)、[#26](https://github.com/whynpc9/dbark/issues/26) 和 [#27](https://github.com/whynpc9/dbark/issues/27) 重新测试 KingbaseES。在 Linux amd64 上用 Go 1.27.4 分别构建并运行 `adapter-probe`。每份报告绑定自己的驱动、环境、程序和测试结果。所有会话使用新建的物理连接和原生 TLS。
+对应 [#5](https://github.com/whynpc9/dbark/issues/5) 及 PRD T001、T002、T003。2027-01-01 为 [#30](https://github.com/whynpc9/dbark/issues/30) 重新测试 OceanBase，为 [#25](https://github.com/whynpc9/dbark/issues/25)、[#26](https://github.com/whynpc9/dbark/issues/26) 和 [#27](https://github.com/whynpc9/dbark/issues/27) 重新测试 KingbaseES。在 Linux amd64 上用 Go 1.27.4 分别构建并运行 `adapter-probe`。每份报告绑定自己的驱动、环境、程序和测试结果。所有会话使用新建的物理连接和原生 TLS。
 
 | 实测环境 | 独立结果 | 档案与证据 |
 | --- | --- | --- |
 | KingbaseES V009R002C012，pg 模式 | 普通和多行参数 INSERT 均通过。空二进制需要专门编码。CREATE TABLE 可以回滚 | [档案](kingbasees/profile.json) · [观察](kingbasees/evidence.json) · [六平台构建](kingbasees/builds.json) |
 | OceanBase CE 4.3.5.6，MySQL 用户租户 | 两种参数写入均通过。确认强一致读。CREATE TABLE 隐式提交，必须按目录协调 | [档案](oceanbase_mysql/profile.json) · [观察](oceanbase_mysql/evidence.json) · [六平台构建](oceanbase_mysql/builds.json) |
 
-退出 0 表示这个环境满足本次契约。六条迁移线路、其他兼容模式、代理路由、分布式故障切换和其他客户端的真实连接尚未验收。`ready_for_cutover` 保持 `false`。检查失败会保留档案、证据和未验证项并退出 3。命令参数错误或缺少破坏性测试授权时退出 2。
+退出 0 表示这个环境满足本次契约。[六条迁移线路](../README.md)各自验收。探测不覆盖其他兼容模式、代理路由、分布式故障切换或其他客户端的真实连接。`ready_for_cutover` 保持 `false`。检查失败会保留档案、证据和未验证项并退出 3。命令参数错误或缺少破坏性测试授权时退出 2。
 
 ## DBA 准备
 
@@ -33,6 +33,7 @@ CREATE SCHEMA dbark_probe AUTHORIZATION dbark_probe;
 
 ```sql
 GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,DROP ON dbark_probe.* TO 'dbark_probe'@'%';
+GRANT SELECT ON oceanbase.DBA_OBJECTS TO 'dbark_probe'@'%';
 GRANT SELECT ON oceanbase.DBA_OB_TENANTS TO 'dbark_probe'@'%';
 GRANT SELECT ON oceanbase.DBA_OB_TABLE_LOCATIONS TO 'dbark_probe'@'%';
 GRANT SELECT ON oceanbase.GV$OB_LOCKS TO 'dbark_probe'@'%';
@@ -42,6 +43,8 @@ GRANT SELECT ON oceanbase.GV$OB_TRANSACTION_SCHEDULERS TO 'dbark_probe'@'%';
 [OceanBase 适配器](../../internal/target/sqlprobe/oceanbase.go)核对登录用户、数据库及唯一可见租户的名称、ID、USER、PRIMARY、NORMAL 和 MYSQL 状态。档案保存租户 ID 和名称的 SHA256，省略原名。每个新会话设置并回读 `ob_read_consistency=STRONG`、可写状态、自动提交、读已提交、UTC、utf8mb4、严格模式以及查询和事务超时。独立会话在提交前后验证可见性。本次为单机 MINI 实例，未覆盖 OBProxy 和滞后副本。
 
 针对 [go-sql-driver/mysql v1.11.0](https://github.com/go-sql-driver/mysql/tree/v1.11.0) 核对了 `dsn.go`、`connector.go`、`packets.go` 和 `infile.go`。使用固定 TCP 地址和校验服务端的 TLS，禁用明文回退、明文及旧密码插件、参数插值、多语句、时间自动解析和匹配行计数。启用 `rejectReadOnly`，按服务端配置读取包大小，丢弃驱动日志。该版本即使 `allowAllFiles=false` 也会声明客户端本地文件能力。探测进程不注册文件或读取器，只执行固定 SQL。LOAD DATA、LOCAL 和外部加载器默认关闭，均无账本保证。实测小数精度截断时 `@@warning_count` 可能为零，写后立即使用 `SHOW COUNT(*) WARNINGS`，非零即拒绝。
+
+[迁移会话](../../internal/target/obdriver/session.go)与探针共用连接初始化。开启 `ANSI_QUOTES`、`NO_BACKSLASH_ESCAPES`、严格模式、`utf8mb4_bin` 和 `READ-COMMITTED`，查询和事务上限均为 24 小时，行锁等待为 2.2 秒。[实测边界](../../internal/target/sqlprobe/oceanbase_limits.go)包括 64 字节表名、16384 字节完整二进制索引键、`DECIMAL(65,30)` 和存储生成列。逐项确认名称或索引多一字节、精度 66、小数位 31 以及违反布尔 CHECK 时服务器拒绝。`transactional_ddl` 必须有隐式提交的实测记录。迁移需要新档案，使用[独立空库和迁移权限](../../docs/oceanbase-mysql.md)，当前装载策略为 `prepared_row`。
 
 ## 故障与精度证据
 
@@ -75,7 +78,7 @@ GRANT SELECT ON oceanbase.GV$OB_TRANSACTION_SCHEDULERS TO 'dbark_probe'@'%';
 export GOKB_ZIP=/path/to/KingbaseES_V009R004C019B0004_GOLANG.zip
 export DBARK_TEST_KINGBASE_SERVER=/path/to/Kingbase/Server
 out=$(mktemp -d)
-# 金仓使用随档案一并提交的源码，OceanBase 的历史记录使用下方注明的提交。
+# 分别使用随各自档案提交的源码。
 rev=$(git log -1 --format=%H -- evidence/targets/kingbasees/profile.json)
 git archive "$rev" | tar -x -C "$out"
 cd "$out"
@@ -95,7 +98,8 @@ CGO_ENABLED=1 DBARK_KINGBASEES_INTEGRATION=1 DBARK_OCEANBASE_INTEGRATION=1 \
 
 ```sh
 out=$(mktemp -d)
-git archive efcf521aa7be0da24471606dc98aaf2b726e0687 | tar -x -C "$out"
+rev=$(git log -1 --format=%H -- evidence/targets/oceanbase_mysql/builds.json)
+git archive "$rev" | tar -x -C "$out"
 cd "$out"
 mkdir results
 export DBARK_TARGET_EVIDENCE="$out/results"

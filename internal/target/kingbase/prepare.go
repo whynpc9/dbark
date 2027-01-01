@@ -207,31 +207,7 @@ func (m *migration) checkDDL(ctx context.Context, q reader, run string, sealed c
 	if err := m.checkSteps(ctx, q, run, s, defs); err != nil {
 		return err
 	}
-	tables := map[string]int{}
-	for i, g := range gens {
-		tables[g.TableID] = i
-	}
-	err := each(ctx, q, "SELECT table_id,run_id,physical_id,generation_no,table_hash FROM "+m.table(generations), func(rows *sql.Rows) error {
-		var g load.Generation
-		var id, digest string
-		if err := rows.Scan(&g.TableID, &id, &g.PhysicalID, &g.Number, &digest); err != nil {
-			return err
-		}
-		i, ok := tables[g.TableID]
-		if !ok || id != run || g != gens[i] || g.TableID != sealed.Tables[i].ID {
-			return artifact.ErrInvalid
-		}
-		want, err := artifact.Hash(sealed.Tables[i])
-		if err != nil || digest != want {
-			return artifact.ErrInvalid
-		}
-		delete(tables, g.TableID)
-		return nil
-	})
-	if err != nil || len(tables) != 0 {
-		return errors.Join(artifact.ErrInvalid, err)
-	}
-	return nil
+	return m.book().GenerationsMatch(ctx, q, run, sealed, gens)
 }
 
 // Check both the original physical binding and the independently generated

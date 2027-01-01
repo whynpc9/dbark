@@ -1,4 +1,4 @@
-//go:build dm8 || kingbasees
+//go:build dm8 || kingbasees || oceanbase
 
 package main_test
 
@@ -17,12 +17,17 @@ import (
 	"github.com/whynpc9/dbark/internal/verify"
 )
 
-const seed29 = 29
+func crossSeed(route string) int {
+	if strings.HasSuffix(route, "-oceanbase_mysql") {
+		return 30
+	}
+	return 29
+}
 
 func crossSource(t *testing.T, kind, route string) testkit.Database {
 	t.Helper()
 	db := testkit.StartDatabase(t, kind)
-	db.SQL(t, strings.ReplaceAll(readFile(t, pilotDir+route+".sql"), "{{seed}}", strconv.Itoa(seed29)))
+	db.SQL(t, strings.ReplaceAll(readFile(t, pilotDir+route+".sql"), "{{seed}}", strconv.Itoa(crossSeed(route))))
 	return db
 }
 
@@ -52,6 +57,8 @@ func (f crossFixture) pilot(t *testing.T, requests []config.StructureApproval, n
 		switch req.Action {
 		case "accept_nulls":
 			req.ObjectID = catalog.Key{Schema: f.schema, Kind: "unique_constraint", Parent: "account29", Name: "external29"}.ID(inv.Source)
+		case "validate":
+			req.ObjectID = catalog.Key{Schema: f.schema, Kind: "check_constraint", Parent: "bill29", Name: "valid29"}.ID(inv.Source)
 		case "virtualize":
 			req.ObjectID = catalog.Key{Schema: f.schema, Kind: "table", Name: "bill29"}.ID(inv.Source)
 		default:
@@ -60,8 +67,15 @@ func (f crossFixture) pilot(t *testing.T, requests []config.StructureApproval, n
 	}
 	m.crossApprove(t, inv, requests...)
 	sealed := m.capture(t, "capture.json", 0)
-	if sealed.Archive == nil || sealed.Archive.Mode != "table_spool" || len(sealed.Generators) != 1 || sealed.Generators[0].Maximum == nil || *sealed.Generators[0].Maximum != 703 || sealed.Generators[0].Next != 704 {
-		t.Fatal("incorrect spool or generator proof")
+	if sealed.Archive == nil || sealed.Archive.Mode != "table_spool" {
+		t.Fatal("incorrect spool proof")
+	}
+	if f.target == "oceanbase_mysql" {
+		if len(sealed.Generators) != 0 {
+			t.Fatal("unexpected generator")
+		}
+	} else if len(sealed.Generators) != 1 || sealed.Generators[0].Maximum == nil || *sealed.Generators[0].Maximum != 703 || sealed.Generators[0].Next != 704 {
+		t.Fatal("incorrect generator proof")
 	}
 	m.cli(t, 0, m.applyArgs("run")...)
 	m.planForResume(t)
@@ -77,6 +91,10 @@ func (f crossFixture) pilot(t *testing.T, requests []config.StructureApproval, n
 	status := m.liveStatus(t)
 	tables := map[string]int64{"account29": 2, "bill29": 3, "heap29": 5, "empty29": 0}
 	views := map[string]int64{"lines29": 3, "totals29": 2, "echo29": 5}
+	if f.target == "oceanbase_mysql" {
+		delete(views, "totals29")
+		views["recent30"] = 2
+	}
 	pilotCoverage(t, inv, sealed, r, status, tables, views)
 	if !r.ReadyForCutover || !status.ReadyForCutover || r.RunID != status.RunID || r.Conclusion != "passed_with_approved_changes" || len(r.StructureChanges) != len(requests) || !slices.Contains(r.Pending, "source_unchanged_not_guaranteed_without_independent_audit") {
 		t.Fatal("missing disclosure or proof")
@@ -100,8 +118,8 @@ func (f crossFixture) pilot(t *testing.T, requests []config.StructureApproval, n
 	native(t, route)
 	state := handoff(t, m, r)
 	m.scanPilot(t)
-	rec := measureClient(t, m, testkit.BuildTagged(t, "dbark", f.target+",dbarkfaults"), "../../evidence/source/"+f.db.Kind+"/profile.json", "../../evidence/"+f.profile+"/profile.json", inv, sealed, r)
-	rec.Seed, rec.Tables, rec.Views = seed29, tables, views
+	rec := measureClient(t, m, testkit.BuildTagged(t, "dbark", targetTag(f.target)+",dbarkfaults"), "../../evidence/source/"+f.db.Kind+"/profile.json", "../../evidence/"+f.profile+"/profile.json", inv, sealed, r)
+	rec.Seed, rec.Tables, rec.Views = crossSeed(route), tables, views
 	rec.Unknown, rec.Handoff = len(status.Target.UnknownChunks), state
 	rec.Changes = slices.Compact(changes)
 	rec.Inputs = map[string]string{}

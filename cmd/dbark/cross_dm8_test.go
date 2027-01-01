@@ -187,26 +187,7 @@ GRANT SELECT ON src.public29 TO reader25;`)
 	db.SQL(t, `CREATE VIEW src.review29 AS WITH items AS (SELECT id FROM src.public29) SELECT id FROM items;
 GRANT SELECT ON src.review29 TO reader25;`)
 	t.Run("contracts", f.checkOverrides)
-	db.SQL(t, `CREATE SCHEMA other29;
-CREATE SCHEMA outside29;
-CREATE FUNCTION outside29.bias29() RETURNS integer LANGUAGE SQL IMMUTABLE AS 'SELECT 1';
-CREATE TABLE other29.public29(id int PRIMARY KEY);
-CREATE TABLE src."Fold29"(id int PRIMARY KEY);
-CREATE TABLE src.fold29(id int PRIMARY KEY);
-CREATE TABLE src.bad29(id int PRIMARY KEY,qty int DEFAULT outside29.bias29(),label varchar(20),CONSTRAINT uses29 CHECK(qty>outside29.bias29()));
-CREATE UNIQUE INDEX partial29 ON src.bad29(label,qty) WHERE qty>0;
-ALTER TABLE src.bad29 ADD CONSTRAINT old29 CHECK(qty>0) NOT VALID;
-CREATE TABLE src.unsupported29(id int PRIMARY KEY, num numeric(39,1),doc jsonb, open29 numeric);
-CREATE SEQUENCE src.down29 AS int START WITH 100 INCREMENT BY -1 MAXVALUE 100;
-CREATE SEQUENCE src.cycle29 AS int START WITH 1 INCREMENT BY 1 CYCLE;
-CREATE SEQUENCE src.step29 AS int START WITH 1 INCREMENT BY 2;
-CREATE SEQUENCE src.shared29 AS int START WITH 1 INCREMENT BY 1;
-CREATE TABLE src.a29(id int PRIMARY KEY DEFAULT nextval('src.shared29'));
-CREATE TABLE src.b29(id int PRIMARY KEY DEFAULT nextval('src.shared29'));
-CREATE VIEW src.function29 AS SELECT id,outside29.bias29() AS cost FROM src.bad29;
-GRANT USAGE ON SCHEMA outside29,other29 TO reader25;
-GRANT SELECT ON ALL TABLES IN SCHEMA src,other29 TO reader25;
-GRANT SELECT ON ALL SEQUENCES IN SCHEMA src TO reader25;`)
+	f.pgObjectFixture(t)
 	t.Run("objects", func(t *testing.T) {
 		f.rejectObjects(t, catalog.Key{Schema: "outside29", Kind: "routine", Name: "bias29()"}, map[string]string{
 			"src.public29": "name_collision", "other29.public29": "name_collision", "src.Fold29": "name_collision", "src.fold29": "name_collision", "src.partial29": "filtered",
@@ -220,39 +201,8 @@ REVOKE SELECT ON src."order""line]s" FROM reader25;`)
 
 func TestPostgresDM8Hierarchy(t *testing.T) {
 	f, d := pgToDM8(t)
-	f.db.SQL(t, `DROP TABLE src."order""line]s",src.empty8;
-CREATE TABLE src.root29(id int PRIMARY KEY) PARTITION BY RANGE(id);
-CREATE TABLE src.lo29 PARTITION OF src.root29 FOR VALUES FROM (0) TO (10);
-CREATE TABLE src.hi29 PARTITION OF src.root29 FOR VALUES FROM (10) TO (20);
-INSERT INTO src.root29 VALUES(2),(4),(11);
-CREATE TABLE src.left29(x int);
-CREATE TABLE src.right29(y int);
-CREATE TABLE src.both29(z int) INHERITS(src.left29,src.right29);
-INSERT INTO src.left29 VALUES(7);
-INSERT INTO src.both29 VALUES(1,2,3),(1,2,3),(NULL,NULL,NULL);
-CREATE TABLE src.scaled29(id int primary key, rounded numeric(5,-2), tiny numeric(3,6));
-INSERT INTO src.scaled29 VALUES(1,-1234500,0.000123);
-GRANT SELECT ON ALL TABLES IN SCHEMA src TO reader25;`)
-	m := f.migration(t)
-	inv := m.crossInspect(t)
-	var changes []config.StructureApproval
-	add := func(name, action string, ordinal int) {
-		id := catalog.Key{Schema: "src", Kind: "table", Name: name}.ID(inv.Source)
-		changes = append(changes, config.StructureApproval{ObjectID: id, Action: action, Column: ordinal, Approval: config.Approval{Ref: "CROSS-29"}})
-	}
-	for _, name := range []string{"root29", "lo29", "hi29", "left29", "right29", "both29"} {
-		add(name, "flatten_hierarchy", 0)
-	}
-	add("scaled29", "remap_numeric", 2)
-	add("scaled29", "remap_numeric", 3)
-	m.crossApprove(t, inv, changes...)
-	m.capture(t, "capture.json", 0)
-	m.cli(t, 0, m.applyArgs("run")...)
-	m.planForResume(t)
-	m.cli(t, 0, "verify", "--level", "full", "--run-dir", "run")
-	if !m.liveStatus(t).ReadyForCutover {
-		t.Fatal("incomplete flattened hierarchy")
-	}
+	f.db.SQL(t, `DROP TABLE src."order""line]s",src.empty8;`)
+	f.hierarchy(t)
 	d.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE."root29")=0 AND
 (SELECT COUNT(*) FROM DBARK_PROBE."lo29")=2 AND
 (SELECT COUNT(*) FROM DBARK_PROBE."hi29")=1 AND

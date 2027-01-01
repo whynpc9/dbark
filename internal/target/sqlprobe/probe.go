@@ -75,6 +75,9 @@ func run(ctx context.Context, adapter string, d profile.Driver, engine backend, 
 }
 
 func passed(r *profile.Report) bool {
+	if r.Profile.Environment.Adapter == "oceanbase_mysql" && !r.Tested("oceanbase_mysql_v1") {
+		return false
+	}
 	if r.Profile.Environment.Adapter == "kingbasees" && (!r.Tested("kingbase_basic_v1") || !r.Tested("kingbase_types_v2") || !r.Tested("kingbase_structure_v3") || !r.Tested("max_identifier_bytes") || !r.Tested("max_decimal_precision")) {
 		return false
 	}
@@ -133,6 +136,13 @@ func (f *fixture) exercise(ctx context.Context, r *profile.Report, n int) {
 		basic(context.Context, *session, *profile.Report) error
 	}); ok {
 		if !record(r, "kingbase_basic_v1", "prepared single rows, signed integers, boolean, bounded varchar and numeric(38,8)", "native boundary values and empty string read back exactly, physical cluster identity visible", probe.basic(ctx, f.control, r)) {
+			return
+		}
+	}
+	if probe, ok := f.engine.(interface {
+		limits(context.Context, *fixture, *profile.Report) error
+	}); ok {
+		if !record(r, "oceanbase_mysql_v1", "MySQL tenant, exact decimal, stored expression and constrained boolean", "observed size limits, generated value, boolean round-trip and rejected invalid input", probe.limits(ctx, f, r)) {
 			return
 		}
 	}

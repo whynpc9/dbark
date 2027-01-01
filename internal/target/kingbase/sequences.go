@@ -87,7 +87,7 @@ func (m *migration) FinalizeGenerators(ctx context.Context, p plan.Plan, sealed 
 	if err != nil || status != "LOADING" {
 		return errors.Join(artifact.ErrInvalid, err)
 	}
-	if _, _, err = m.ledger(ctx, tx, b, p, sealed, "DATA_LOADED"); err != nil {
+	if _, _, err = m.book().Check(ctx, tx, b, p, sealed, "DATA_LOADED"); err != nil {
 		return err
 	}
 	checks, err := m.verifySequences(ctx, tx, p, sealed, s)

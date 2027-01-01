@@ -195,6 +195,10 @@ func (o Entry) preparedInsert() (string, int) {
 			continue
 		}
 		fields = append(fields, quote(c.Name))
+		if IsOceanBase(o.projectionRules()) {
+			params = append(params, "?")
+			continue
+		}
 		if len(o.Mappings) > 0 && IsKingbase(o.Mappings[0].Rules) {
 			bind := fmt.Sprintf("$%d", len(fields))
 			if IsKingbaseTyped(o.Mappings[0].Rules) {

@@ -14,6 +14,7 @@ import (
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/target"
 	"github.com/whynpc9/dbark/internal/target/kbdriver"
+	"github.com/whynpc9/dbark/internal/target/receipts"
 	"github.com/whynpc9/dbark/internal/value"
 )
 
@@ -27,31 +28,6 @@ type chunkTx struct {
 	session *session
 	tx      *sql.Tx
 	stmt    *sql.Stmt
-}
-
-const receiptFields = `chunk_id,descriptor,run_id,table_id,generation_no,physical_id,row_qty,data_digest,completed,
- claim_pid=final_pid AND claim_xid=final_xid AND claim_pid>0 AND claim_xid>0`
-
-type receipt struct {
-	target.Receipt
-	generation load.Generation
-	run        string
-}
-
-func (r *receipt) scan(row interface{ Scan(...any) error }) error {
-	var same bool
-	g := &r.generation
-	if err := row.Scan(&r.ID, &r.Descriptor, &r.run, &g.TableID, &g.Number, &g.PhysicalID, &r.Rows, &r.Digest, &r.EOF, &same); err != nil {
-		return err
-	}
-	if !same || !r.EOF || r.Rows < 0 || len(r.Digest) != 64 {
-		return target.ErrReceipt
-	}
-	return nil
-}
-
-func (r receipt) matches(run string, w load.Work) bool {
-	return r.run == run && r.generation == w.Generation && r.Key == w.Key && r.Digest == w.Chunk.Digest && r.Rows == w.Chunk.Rows
 }
 
 func (s *chunkStore) validate(ctx context.Context, q reader) error {
@@ -76,7 +52,7 @@ func (s *chunkStore) validate(ctx context.Context, q reader) error {
 // This read is intentionally separate from the transaction that will claim
 // the key. An absent row never bypasses the unique INSERT.
 func (s *chunkStore) Read(ctx context.Context, id string) (target.Receipt, bool, error) {
-	var r receipt
+	var r receipts.Chunk
 	if id != s.work.Key.ID {
 		return target.Receipt{}, false, target.ErrReceipt
 	}
@@ -88,14 +64,14 @@ func (s *chunkStore) Read(ctx context.Context, id string) (target.Receipt, bool,
 	if err := s.validate(ctx, c); err != nil {
 		return target.Receipt{}, false, err
 	}
-	err = r.scan(c.QueryRowContext(ctx, "SELECT "+receiptFields+" FROM "+s.table(chunks)+" WHERE chunk_id=$1", id))
+	err = r.Scan(c.QueryRowContext(ctx, "SELECT "+receipts.Fields+" FROM "+s.table(chunks)+" WHERE chunk_id=$1", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return target.Receipt{}, false, c.clean()
 	}
 	if err != nil {
 		return target.Receipt{}, false, err
 	}
-	if !r.matches(s.binding.RunID, s.work) {
+	if !r.Matches(s.binding.RunID, s.work) {
 		return target.Receipt{}, true, target.ErrReceipt
 	}
 	return r.Receipt, true, c.clean()

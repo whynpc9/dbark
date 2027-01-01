@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "profile_id": "b5cac5d2b57d8c64b21d8de0165b9a0c7919fa4376ff284f38b35bb7aa4dab4c",
+  "profile_id": "6d150f033233c5d7a5f275fe8351c549ad07a81d126477e404025f821a68c413",
   "environment": {
     "adapter": "oceanbase_mysql",
     "role": "target",
@@ -13,11 +13,14 @@
       "external_loader": "disabled",
       "isolation": "READ-COMMITTED",
       "load_data": "disabled",
+      "lower_case_table_names": "1",
       "max_allowed_packet": "16777216",
+      "ob_query_timeout_us": "86400000000",
       "ob_read_consistency": "STRONG",
       "ob_trx_lock_timeout_us": "2200000",
+      "ob_trx_timeout_us": "86400000000",
       "session_timezone": "+00:00",
-      "sql_mode": "STRICT_ALL_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION",
+      "sql_mode": "ANSI_QUOTES,NO_BACKSLASH_ESCAPES,STRICT_ALL_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION",
       "sql_options": "interpolateParams=false, multiStatements=false, allowAllFiles=false, no local readers",
       "tenant_id": "1002",
       "tenant_name_sha256": "93892de925e31030653da8e9bcadf2a47b911287a43e459ab92355a344069a44",
@@ -37,9 +40,9 @@
     "arch": "amd64",
     "cgo_enabled": "0"
   },
-  "environment_fingerprint": "5982263afeac64abc08ab3752fff8ae8ff39fa64ba98fd9f609db29f91c5ebd0",
+  "environment_fingerprint": "4858d73238833910ddad024bbb186dbd40e0de9fe639d229b0135007717c61eb",
   "evidence_file": "evidence.json",
-  "evidence_sha256": "35338962115b88fe548638e6a07dbc63f916a5e440744710c09d20141112e323",
+  "evidence_sha256": "1b2994feaa18b4c0bcf0e55ac73e8038d2092e3f9ea1c7902f436984d8121a8f",
   "capabilities": {
     "authentication": {
       "state": "supported",
@@ -197,6 +200,30 @@
       "limitation": "tested IN predicate, not engine maximum",
       "verified_count": 1024
     },
+    "max_decimal_precision": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(65,30) exact text",
+      "verified_count": 65
+    },
+    "max_decimal_scale": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(65,30) exact text",
+      "verified_count": 30
+    },
+    "max_identifier_bytes": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "ASCII table name, conservative UTF-8 byte cap",
+      "verified_bytes": 64
+    },
+    "max_index_bytes": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "unprefixed binary key",
+      "verified_bytes": 16384
+    },
     "max_rows_unlimited": {
       "state": "supported",
       "provenance": "tested",
@@ -230,6 +257,11 @@
       "provenance": "tested",
       "limitation": "DECIMAL(38,8) text binding, UTF-8, microsecond local time plus separate offset minutes, UUID network bytes"
     },
+    "oceanbase_mysql_v1": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "MySQL tenant, exact decimal, stored expression and constrained boolean"
+    },
     "physical_identity": {
       "state": "supported",
       "provenance": "tested",
@@ -244,7 +276,7 @@
       "state": "supported",
       "provenance": "tested",
       "limitation": "process high-water mark before publication, not a memory bound",
-      "verified_bytes": 92405760
+      "verified_bytes": 90808320
     },
     "query_timeout": {
       "state": "supported",

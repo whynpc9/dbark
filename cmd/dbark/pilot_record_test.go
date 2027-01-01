@@ -94,7 +94,11 @@ func pilotCoverage(t *testing.T, inv catalog.Inventory, sealed capture.Manifest,
 	if !slices.ContainsFunc(r.Generators, func(g verify.Generator) bool { return g.Kind == "identity" }) {
 		identity = "not_applicable"
 	}
-	if r.Identities != identity || r.Sequences != "validated" || len(r.Generators) == 0 || len(r.Generators) != len(sealed.Generators) {
+	sequence := "validated"
+	if len(sealed.Generators) == 0 {
+		sequence = "not_applicable"
+	}
+	if r.Identities != identity || r.Sequences != sequence || len(r.Generators) != len(sealed.Generators) {
 		t.Fatal("generator verification incomplete")
 	}
 	for i, g := range r.Generators {
@@ -153,10 +157,12 @@ func measureClient(t *testing.T, m *migration, faults testkit.Binary, sourceProf
 		}
 		delete(v.Protocols, "postgresql_"+key)
 	}
-	if m.plan.FormatVersion == v.Protocols["cross_plan"] {
-		v.Protocols["plan"] = v.Protocols["cross_plan"]
+	for _, name := range []string{"cross_plan", "oceanbase_plan"} {
+		if m.plan.FormatVersion == v.Protocols[name] {
+			v.Protocols["plan"] = v.Protocols[name]
+		}
+		delete(v.Protocols, name)
 	}
-	delete(v.Protocols, "cross_plan")
 	if v.Protocols["inventory"] != inv.FormatVersion || r.Encoding != "dbark-canonical-v"+strconv.Itoa(v.Protocols["canonical"]) ||
 		v.Protocols["plan"] != m.plan.FormatVersion || v.Protocols["capture"] != sealed.FormatVersion || v.Protocols["verify"] != r.FormatVersion {
 		t.Fatal("protocols differ from issued artifacts")

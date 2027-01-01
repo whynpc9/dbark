@@ -65,7 +65,7 @@ func (m *migration) Inventory(ctx context.Context, run load.Run, p plan.Plan, se
 	if err != nil || status != "VERIFYING" {
 		return result, errors.Join(artifact.ErrInvalid, err)
 	}
-	ledger, _, err := m.ledger(ctx, m.control, b, p, sealed, status)
+	ledger, _, err := m.book().Check(ctx, m.control, b, p, sealed, status)
 	if err != nil {
 		return result, err
 	}
@@ -113,7 +113,7 @@ func (m *migration) FinishVerification(ctx context.Context, to string) error {
 	if err != nil || status != "VERIFYING" {
 		return errors.Join(artifact.ErrInvalid, err)
 	}
-	if _, _, err := m.ledger(ctx, tx, b, m.plan, m.sealed, status); err != nil {
+	if _, _, err := m.book().Check(ctx, tx, b, m.plan, m.sealed, status); err != nil {
 		return err
 	}
 	if err := m.change(ctx, tx, b, status, to); err != nil {

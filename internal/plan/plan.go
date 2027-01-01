@@ -140,7 +140,7 @@ func (p Plan) Rebuild(inv catalog.Inventory, c config.Config, r profile.Report) 
 func build(inv catalog.Inventory, c config.Config, r profile.Report, version int) (Plan, error) {
 	route := routes[endpoints{c.Source.Kind, c.Target.Kind}]
 	rules := route.rule(version, len(c.Policy.Transformations) > 0)
-	if rules == "" || version == CrossVersion && inv.FormatVersion != route.inventory {
+	if rules == "" || version >= CrossVersion && inv.FormatVersion != route.inventory {
 		return Plan{}, artifact.ErrInvalid
 	}
 	c.Source.ExpectedObjects = slices.Clone(c.Source.ExpectedObjects)
@@ -202,7 +202,7 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 			wantVersion = catalog.GeneratorVersion
 			if version >= ViewVersion {
 				wantVersion = catalog.FormatVersion
-				if version == CrossVersion {
+				if version >= CrossVersion {
 					wantVersion = route.inventory
 				} else if version == PostgresVersion {
 					wantVersion = catalog.PostgresVersion
@@ -258,6 +258,9 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 	if rules == PostgresDM8Rules && !p.crossPolicy() {
 		p.Blockers = append(p.Blockers, "unsupported_route_policy")
 		p.Executable = false
+	}
+	if IsOceanBase(rules) {
+		return p.buildOceanBase(entries, r)
 	}
 	if IsKingbase(rules) {
 		return p.buildKingbase(entries, r)
@@ -469,6 +472,13 @@ func (c Contract) table(o Entry, seed *int64) (string, error) {
 		o.Names != nil && len(o.Names.Columns) != len(o.Columns) {
 		return "", artifact.ErrInvalid
 	}
+	if IsOceanBase(c.Rules) {
+		ddl, _, reasons := oceanObject(o, c.Rules)
+		if seed != nil || len(reasons) > 0 || ddl == "" {
+			return "", artifact.ErrInvalid
+		}
+		return ddl, nil
+	}
 	if IsKingbase(c.Rules) {
 		ddl, _, reasons := kingbaseTable(o, c.Rules)
 		if seed != nil || len(reasons) > 0 {
@@ -564,7 +574,7 @@ func (p Plan) verify(expected string, ddl []byte) error {
 		}
 	}
 	if p.Executable {
-		if p.FormatVersion == CrossVersion && !p.crossPolicy() {
+		if p.FormatVersion >= CrossVersion && !p.crossPolicy() {
 			return artifact.ErrInvalid
 		}
 		if len(p.Blockers) > 0 || !p.InventoryComplete || len(p.Gaps) != 0 || len(p.Objects) == 0 ||
@@ -593,7 +603,7 @@ func (p Plan) verify(expected string, ddl []byte) error {
 				}
 			}
 		}
-		if p.FormatVersion == CrossVersion && usedApprovals != len(p.Policy.TypeApprovals) {
+		if p.FormatVersion >= CrossVersion && usedApprovals != len(p.Policy.TypeApprovals) {
 			return artifact.ErrInvalid
 		}
 	}

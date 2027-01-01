@@ -158,34 +158,7 @@ SET QUOTED_IDENTIFIER ON
 GO
 CREATE VIEW dbo.review29 AS WITH items AS (SELECT id FROM dbo.public29) SELECT id FROM items`)
 	t.Run("contracts", f.checkOverrides)
-	db.SQL(t, `USE dbark8
-SET ANSI_NULLS ON
-SET QUOTED_IDENTIFIER ON
-SET ANSI_PADDING ON
-SET ANSI_WARNINGS ON
-SET ARITHABORT ON
-SET CONCAT_NULL_YIELDS_NULL ON
-SET NUMERIC_ROUNDABORT OFF
-GO
-CREATE SCHEMA other29
-GO
-CREATE SCHEMA outside29
-GO
-CREATE FUNCTION outside29.bias29(@x INT) RETURNS INT AS BEGIN RETURN @x+1 END
-GO
-CREATE TABLE other29.public29(id int PRIMARY KEY)
-CREATE TABLE dbo.bad29(id int PRIMARY KEY,qty int CONSTRAINT def29 DEFAULT (outside29.bias29(1)), label varchar(20) COLLATE Latin1_General_100_CI_AI,CONSTRAINT uses29 CHECK(outside29.bias29(qty)>0))
-CREATE UNIQUE INDEX partial29 ON dbo.bad29(label,qty) WHERE qty>0
-ALTER TABLE dbo.bad29 WITH NOCHECK ADD CONSTRAINT old29 CHECK(qty>0)
-CREATE TABLE dbo.unsupported29(id int PRIMARY KEY, zone29 datetimeoffset, txt nvarchar(max))
-CREATE SEQUENCE dbo.down29 AS int START WITH 100 INCREMENT BY -1 NO CACHE
-CREATE SEQUENCE dbo.cycle29 AS int START WITH 1 INCREMENT BY 1 CYCLE NO CACHE
-CREATE SEQUENCE dbo.step29 AS int START WITH 1 INCREMENT BY 2 NO CACHE
-CREATE SEQUENCE dbo.shared29 AS int START WITH 1 INCREMENT BY 1 NO CACHE
-CREATE TABLE dbo.a29(id int PRIMARY KEY CONSTRAINT aa29 DEFAULT NEXT VALUE FOR dbo.shared29)
-CREATE TABLE dbo.b29(id int PRIMARY KEY CONSTRAINT bb29 DEFAULT NEXT VALUE FOR dbo.shared29)
-GO
-CREATE VIEW dbo.function29 AS SELECT id,outside29.bias29(id) AS cost FROM dbo.bad29`)
+	f.sqlObjectFixture(t)
 	t.Run("objects", func(t *testing.T) {
 		f.rejectObjects(t, catalog.Key{Schema: "outside29", Kind: "sql_scalar_function", Name: "bias29"}, map[string]string{
 			"dbo.public29": "name_collision", "other29.public29": "name_collision", "dbo.partial29": "filtered_index",

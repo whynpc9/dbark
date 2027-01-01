@@ -118,7 +118,7 @@ func (c Contract) postgresChanges(entries []Entry) bool {
 		if c.Rules == PostgresDM8Rules && !pgTableFeatures(*o, c.Rules) {
 			o.refuse("unsupported_table_feature")
 		}
-		o.Spool = (len(o.PrimaryKey) == 0 || c.Rules == KingbaseStructureRules && len(o.PrimaryKey) > 1) && c.Policy.NoStableKey == "table_spool"
+		o.Spool = (len(o.PrimaryKey) == 0 || (c.Rules == KingbaseStructureRules || IsOceanBase(c.Rules)) && len(o.PrimaryKey) > 1) && c.Policy.NoStableKey == "table_spool"
 		if len(o.Hierarchy) > 0 || slices.Contains(o.Features, "partition_root") {
 			for _, edge := range o.Hierarchy {
 				if !included[edge.Parent] || !included[edge.Child] {
