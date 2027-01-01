@@ -44,14 +44,15 @@ func TestInventoryBudgetIsIndependentOfDocumentSize(t *testing.T) {
 	if _, err := s.Seal(t.Context(), []Ref{start}, "small", nil); !errors.Is(err, ErrLimit) {
 		t.Fatal("ignored file count", err)
 	}
-	s.limits.InventoryBytes = 512 // two files, at most 8 authenticated records
-	if _, err := s.Seal(t.Context(), []Ref{start}, strings.Repeat("x", 16*pageBytes), nil); !errors.Is(err, ErrLimit) {
-		t.Fatal("ignored nonce count", err)
-	}
-	seal, err := s.Seal(t.Context(), []Ref{start}, "small", nil)
+	// Two files fit, but the manifest alone spans more than two audit
+	// windows. Its authenticated end record belongs to the same package.
+	s.limits.InventoryBytes = 512
+	payload := strings.Repeat("x", 16*pageBytes)
+	seal, err := s.Seal(t.Context(), []Ref{start}, payload, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.limits.TempDiskBudgetBytes = start.Size + seal.Size
 	r, err := Open(dir, testKey, false, s.limits)
 	if err != nil {
 		t.Fatal(err)
@@ -60,6 +61,10 @@ func TestInventoryBudgetIsIndependentOfDocumentSize(t *testing.T) {
 	if err := r.Check(t.Context(), []Ref{start, seal}); err != nil {
 		t.Fatal(err)
 	}
+	var got string
+	if _, err := r.ReadJSON(Manifest, &got); err != nil || got != payload {
+		t.Fatal("manifest changed", err)
+	}
 	small := s.limits
 	small.InventoryBytes--
 	if r, err := Open(dir, testKey, false, small); !errors.Is(err, ErrLimit) {
@@ -67,6 +72,32 @@ func TestInventoryBudgetIsIndependentOfDocumentSize(t *testing.T) {
 			r.Close()
 		}
 		t.Fatal("reopened over-limit inventory", err)
+	}
+}
+
+func TestReopenWithSmallerAuditWindow(t *testing.T) {
+	dir, s, start := startStore(t)
+	name := strings.Repeat("a", 64) + "-00000000.data"
+	data, err := s.Write(name, false, func(w io.Writer) error {
+		return writeAll(w, make([]byte, 25*pageBytes))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal, err := s.Seal(t.Context(), []Ref{start, data}, "ok", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits := s.limits
+	limits.InventoryBytes = 3 * 256
+	limits.TempDiskBudgetBytes = start.Size + data.Size + seal.Size
+	r, err := Open(dir, testKey, false, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if err := r.Check(t.Context(), []Ref{start, data, seal}); err != nil {
+		t.Fatal("a smaller audit window rejected a sealed package", err)
 	}
 }
 
@@ -149,7 +180,7 @@ func TestCompleteInventoryAndNonceDomain(t *testing.T) {
 	if err := r.Check(t.Context(), refs); err != nil {
 		t.Fatal(err)
 	}
-	a := &audit{seen: make(map[[nonceBytes]byte]struct{}), max: 30}
+	a := newAudit(t.Context(), 30)
 	if _, err := r.read(name, name, block.Size, a, discard); err != nil {
 		t.Fatal(err)
 	}
@@ -214,8 +245,8 @@ func (f repeatedNonceFixture) Seal(dst, _, plain, aad []byte) []byte {
 	return f.writer.Seal(append(dst, nonce...), nonce, plain, aad)
 }
 
-func TestSealRejectsRepeatedAuthenticatedNonces(t *testing.T) {
-	dir, s, first := startStore(t)
+func repeatNonces(t *testing.T, s *Store) {
+	t.Helper()
 	secret, err := artifact.Secret(testKey, "package", s.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -229,6 +260,11 @@ func TestSealRejectsRepeatedAuthenticatedNonces(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.key = repeatedNonceFixture{s.key, writer}
+}
+
+func TestSealRejectsRepeatedAuthenticatedNonces(t *testing.T) {
+	dir, s, first := startStore(t)
+	repeatNonces(t, s)
 	refs := []Ref{first}
 	for _, name := range []string{strings.Repeat("a", 64) + ".table", strings.Repeat("b", 64) + ".table"} {
 		ref, err := s.WriteJSON(name, []int{len(refs)})
@@ -242,5 +278,33 @@ func TestSealRejectsRepeatedAuthenticatedNonces(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(dir, Manifest)); !os.IsNotExist(err) {
 		t.Fatal("published a failed audit")
+	}
+}
+
+func TestSealAuditsPendingManifestInLaterWindow(t *testing.T) {
+	dir, s, start := startStore(t)
+	s.limits.InventoryBytes = 4 * 256 // 16 records per pass
+	data, err := s.Write(strings.Repeat("a", 64)+"-00000000.data", false, func(w io.Writer) error {
+		return writeAll(w, make([]byte, 20*pageBytes))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The table and the unpublished manifest collide after the first
+	// window. Both files pass individual authentication.
+	repeatNonces(t, s)
+	table, err := s.WriteJSON(strings.Repeat("a", 64)+".table", []int{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard := func() error {
+		t.Fatal("ran the publication guard before all windows passed")
+		return nil
+	}
+	if _, err := s.Seal(t.Context(), []Ref{start, data, table}, "seal", guard); !errors.Is(err, artifact.ErrInvalid) {
+		t.Fatal("missed repeated nonce in pending manifest", err)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 3 || s.Has(Manifest) {
+		t.Fatal("failed audit left a manifest or temporary file", err)
 	}
 }

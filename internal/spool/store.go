@@ -284,7 +284,9 @@ func (s *Store) Write(name string, replace bool, emit func(io.Writer) error) (Re
 	if name == Manifest {
 		return Ref{}, artifact.ErrInvalid
 	}
-	return s.write(name, replace, emit, nil, nil)
+	return s.write(name, replace, emit, func(temp string, ref Ref) error {
+		return s.verify(temp, ref, nil)
+	})
 }
 
 func (s *Store) json(v any) func(io.Writer) error {
@@ -304,7 +306,7 @@ func (s *Store) WriteJSON(name string, v any) (Ref, error) {
 	return s.Write(name, false, s.json(v))
 }
 
-func (s *Store) write(name string, replace bool, emit func(io.Writer) error, a *audit, guard func() error) (Ref, error) {
+func (s *Store) write(name string, replace bool, emit func(io.Writer) error, verify func(string, Ref) error) (Ref, error) {
 	if s.unlock == nil || s.Has(Manifest) || !fileName.MatchString(name) ||
 		s.Has(name) && !replace || replace && !strings.HasSuffix(name, ".data") || !s.Has(Start) && name != Start {
 		return Ref{}, artifact.ErrInvalid
@@ -330,17 +332,9 @@ func (s *Store) write(name string, replace bool, emit func(io.Writer) error, a *
 	if err = errors.Join(err, f.Close()); err != nil {
 		return Ref{}, err
 	}
-	ref, err := s.read(temp, name, budget-dst.left, a, discard)
-	if err != nil {
+	ref := Ref{Name: name, Size: budget - dst.left, SHA256: hex.EncodeToString(h.Sum(nil))}
+	if err := verify(temp, ref); err != nil {
 		return Ref{}, err
-	}
-	if ref.SHA256 != hex.EncodeToString(h.Sum(nil)) {
-		return Ref{}, artifact.ErrInvalid
-	}
-	if guard != nil {
-		if err := guard(); err != nil {
-			return Ref{}, err
-		}
 	}
 	if _, err := s.root.Lstat(name); !errors.Is(err, os.ErrNotExist) {
 		if err != nil || !replace || !s.Has(name) {
@@ -366,45 +360,89 @@ func (s *Store) write(name string, replace bool, emit func(io.Writer) error, a *
 	return ref, nil
 }
 
-// Audit the entire inventory in a single nonce domain, including metadata
-// and authenticated end markers. No repeated file or spare entry is legal.
-func (s *Store) check(ctx context.Context, refs []Ref) (*audit, error) {
+func (s *Store) verify(file string, ref Ref, a *audit) error {
+	actual, err := s.read(file, ref.Name, ref.Size, a, discard)
+	if err != nil {
+		return err
+	}
+	if actual != ref {
+		return artifact.ErrInvalid
+	}
+	return nil
+}
+
+// Release the temporary inventory before allocating the nonce window.
+// No repeated file or spare entry is legal.
+func (s *Store) checkInventory(ctx context.Context, refs []Ref) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	files, _, temps, err := s.inventory()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if len(temps) > 0 || len(refs) != len(files) {
-		return nil, artifact.ErrInvalid
+		return artifact.ErrInvalid
 	}
-	a := &audit{seen: make(map[[nonceBytes]byte]struct{}), max: min(1<<32-1, s.limits.InventoryBytes/64)}
 	for _, ref := range refs {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return err
 		}
 		if ref.Size <= 0 || files[ref.Name] != ref.Size {
-			return nil, artifact.ErrInvalid
-		}
-		actual, err := s.read(ref.Name, ref.Name, ref.Size, a, discard)
-		if err != nil {
-			return nil, err
-		}
-		if ref != actual {
-			return nil, artifact.ErrInvalid
+			return artifact.ErrInvalid
 		}
 		delete(files, ref.Name)
 	}
-	return a, nil
+	return nil
+}
+
+// Every pass authenticates the same file sequence and checks the original
+// byte digests. At seal time the pending manifest is part of that sequence
+// before its rename. Rechecks of an existing seal include it in refs.
+func (s *Store) audit(ctx context.Context, refs []Ref, temp string, manifest Ref) error {
+	// Charge 64 bytes per live map entry. Keep this memory bound even
+	// when the disk quota permits many more records than fit in one pass.
+	a := newAudit(ctx, s.limits.InventoryBytes/64)
+	if a.window < 1 {
+		return ErrLimit
+	}
+	for {
+		for _, ref := range refs {
+			if err := s.verify(ref.Name, ref, a); err != nil {
+				return err
+			}
+		}
+		if temp != "" {
+			if err := s.verify(temp, manifest, a); err != nil {
+				return err
+			}
+		}
+		if !a.advance() {
+			return ctx.Err()
+		}
+	}
 }
 
 func (s *Store) Check(ctx context.Context, refs []Ref) error {
-	_, err := s.check(ctx, refs)
-	return err
+	if err := s.checkInventory(ctx, refs); err != nil {
+		return err
+	}
+	return s.audit(ctx, refs, "", Ref{})
 }
 
 func (s *Store) Seal(ctx context.Context, refs []Ref, manifest any, guard func() error) (Ref, error) {
-	a, err := s.check(ctx, refs)
-	if err != nil {
+	if err := s.checkInventory(ctx, refs); err != nil {
 		return Ref{}, err
 	}
-	return s.write(Manifest, false, s.json(manifest), a, guard)
+	return s.write(Manifest, false, s.json(manifest), func(temp string, ref Ref) error {
+		if err := s.audit(ctx, refs, temp, ref); err != nil {
+			return err
+		}
+		if guard != nil {
+			if err := guard(); err != nil {
+				return err
+			}
+		}
+		return ctx.Err()
+	})
 }

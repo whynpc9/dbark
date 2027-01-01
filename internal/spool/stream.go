@@ -4,6 +4,7 @@ package spool
 
 import (
 	"bufio"
+	"context"
 	"crypto/cipher"
 	"encoding/binary"
 	"io"
@@ -18,26 +19,56 @@ const (
 	magic      = "DBARKP01"
 	pageBytes  = 64 << 10
 	nonceBytes = 12
+	maxRecords = 1<<32 - 1
 )
 
 type audit struct {
-	seen map[[nonceBytes]byte]struct{}
-	max  int64
+	ctx    context.Context
+	seen   map[[nonceBytes]byte]struct{}
+	window int64
+	skip   int64
+	count  int64
 }
 
+func newAudit(ctx context.Context, window int64) *audit {
+	return &audit{ctx: ctx, seen: make(map[[nonceBytes]byte]struct{}), window: window}
+}
+
+// Each pass retains one consecutive window of nonces and compares every
+// later record against it. A duplicate is detected on the pass containing
+// its first occurrence, including when the two records span different files.
 func (a *audit) add(sealed []byte) error {
 	if a == nil {
+		return nil
+	}
+	if err := a.ctx.Err(); err != nil {
+		return err
+	}
+	if a.count >= maxRecords {
+		return ErrLimit
+	}
+	a.count++
+	if a.count <= a.skip {
 		return nil
 	}
 	k := [nonceBytes]byte(sealed[:nonceBytes])
 	if _, exists := a.seen[k]; exists {
 		return artifact.ErrInvalid
 	}
-	if int64(len(a.seen)) >= a.max {
-		return ErrLimit
+	if int64(len(a.seen)) < a.window {
+		a.seen[k] = struct{}{}
 	}
-	a.seen[k] = struct{}{}
 	return nil
+}
+
+func (a *audit) advance() bool {
+	a.skip += int64(len(a.seen))
+	if a.skip >= a.count {
+		return false
+	}
+	clear(a.seen)
+	a.count = 0
+	return true
 }
 
 type records struct {
