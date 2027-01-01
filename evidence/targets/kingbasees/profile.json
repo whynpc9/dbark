@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "profile_id": "370c16f0b86b9f29b2976e60135aecb1b44d8b141270d933efa298d9f374a8b5",
+  "profile_id": "378e1c3dc75b57560066898ae40d25cc160b578d1192f0300cd62aaf0d999aa4",
   "environment": {
     "adapter": "kingbasees",
     "role": "target",
@@ -31,7 +31,7 @@
   },
   "environment_fingerprint": "deaca2d19556a95fc0d18a05ce62f12efd7f1fb6dfd78dabb9b4d3047a45f1c0",
   "evidence_file": "evidence.json",
-  "evidence_sha256": "cd60b2b79cd2810c6aaa014d5cd65f0f76d4c547049ab95dd0ceb2e056b16dc1",
+  "evidence_sha256": "4e40505d51ba3056ca6a1d482124699697737799b049c6fa0f5f571afbb2bbb9",
   "capabilities": {
     "authentication": {
       "state": "supported",
@@ -168,6 +168,11 @@
       "provenance": "tested",
       "limitation": "prepared single rows, signed integers, boolean, bounded varchar and numeric(38,8)"
     },
+    "kingbase_structure_v3": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "pg mode, immediate btree keys, NULLs distinct, stored integer expressions, positive noncycling sequences"
+    },
     "kingbase_types_v2": {
       "state": "supported",
       "provenance": "tested",
@@ -258,7 +263,7 @@
       "state": "supported",
       "provenance": "tested",
       "limitation": "process high-water mark before publication, not a memory bound",
-      "verified_bytes": 161841152
+      "verified_bytes": 180617216
     },
     "query_timeout": {
       "state": "supported",

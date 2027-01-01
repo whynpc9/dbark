@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
+	"math/big"
 	"reflect"
 	"slices"
 
@@ -44,7 +46,7 @@ func (f Freeze) coversGenerators(gens []plan.Entry) bool {
 		n++
 		switch f.SequenceUsage[o.StableID] {
 		case "catalog_defaults_only":
-			if o.Counter.TableID == "" {
+			if o.Counter.TableID == "" && len(o.Counter.Bindings) == 0 {
 				return false
 			}
 		case "direct_calls_no_other_bindings":
@@ -69,6 +71,13 @@ func (r *Reader) positions(ctx context.Context) ([]Position, error) {
 	for i, o := range gens {
 		p := &out[i]
 		p.ID = o.StableID
+		if o.Counter.Rule == plan.PostgresContinuation {
+			err = c.QueryRowContext(ctx, "SELECT last_value::bigint,is_called FROM "+o.PostgresName()).Scan(&p.Current, &p.Called)
+			if err != nil {
+				return nil, r.sourceError(ctx, err)
+			}
+			continue
+		}
 		query, check := source.CheckMessages(ctx)
 		if o.Kind == "sequence" {
 			err = c.QueryRowContext(query, `SELECT CONVERT(bigint,current_value),CONVERT(bigint,last_used_value),is_exhausted
@@ -112,6 +121,9 @@ func (r *Reader) CheckGenerators(ctx context.Context) error {
 // sp_sequence_get_range. Before the first call it equals start_value.
 // Validate before adding one, including at the signed BIGINT boundary.
 func continuation(c plan.Counter, p Position, high *int64) (int64, bool) {
+	if c.Rule == plan.PostgresContinuation {
+		return postgresContinuation(c, p, high)
+	}
 	if c.Cycle || c.Cached || c.Increment != 1 || c.Minimum > c.Start || c.Start > c.Maximum ||
 		p.Current == nil || p.Exhausted || p.Called != (p.LastUsed != nil) {
 		return 0, false
@@ -155,6 +167,54 @@ func continuation(c plan.Counter, p Position, high *int64) (int64, bool) {
 	return next, true
 }
 
+// A cached PostgreSQL sequence stores the last reservation. is_called=false
+// makes last_value itself eligible, including after a manual restart.
+// Stay on the same progression while skipping the combined high water.
+// The distance between signed endpoints can exceed MaxInt64.
+func postgresContinuation(c plan.Counter, p Position, high *int64) (int64, bool) {
+	if c.Kind != "sequence" || c.Increment <= 0 || c.Cycle || c.CacheSize < 1 || c.Cached != (c.CacheSize > 1) ||
+		p.Current == nil || p.Exhausted || p.LastUsed != nil || *p.Current < c.Minimum || *p.Current > c.Maximum || c.Start < c.Minimum || c.Start > c.Maximum {
+		return 0, false
+	}
+	next, step := big.NewInt(*p.Current), big.NewInt(c.Increment)
+	if p.Called {
+		next.Add(next, step)
+	}
+	if high != nil && next.Cmp(big.NewInt(*high)) <= 0 {
+		n := new(big.Int).Sub(big.NewInt(*high), next)
+		n.Quo(n, step)
+		n.Add(n, big.NewInt(1))
+		next.Add(next, n.Mul(n, step))
+	}
+	if !next.IsInt64() || next.Int64() > c.Maximum {
+		return 0, false
+	}
+	v := next.Int64()
+	for _, b := range c.Bindings {
+		switch b.Type {
+		case "int":
+			if v < math.MinInt32 || v > math.MaxInt32 {
+				return 0, false
+			}
+		case "smallint":
+			if v < math.MinInt16 || v > math.MaxInt16 {
+				return 0, false
+			}
+		case "bigint":
+		default:
+			return 0, false
+		}
+	}
+	return v, true
+}
+
+func generatorColumns(c *plan.Counter) []plan.CounterBinding {
+	if c.TableID != "" {
+		return []plan.CounterBinding{{TableID: c.TableID, Column: c.Column}}
+	}
+	return c.Bindings
+}
+
 type boundColumn struct{ index, field int }
 
 func (m *Manifest) bindGenerators(gens, tables []plan.Entry) map[string][]boundColumn {
@@ -168,10 +228,11 @@ func (m *Manifest) bindGenerators(gens, tables []plan.Entry) map[string][]boundC
 	columns := map[string][]boundColumn{}
 	for i, o := range gens {
 		m.Generators = append(m.Generators, Continuation{ID: o.StableID})
-		id := o.Counter.TableID
-		for j, col := range byID[id].Columns {
-			if col.Ordinal == o.Counter.Column {
-				columns[id] = append(columns[id], boundColumn{i, j})
+		for _, b := range generatorColumns(o.Counter) {
+			for j, col := range byID[b.TableID].Columns {
+				if col.Ordinal == b.Column {
+					columns[b.TableID] = append(columns[b.TableID], boundColumn{i, j})
+				}
 			}
 		}
 	}
@@ -209,14 +270,16 @@ func (m Manifest) validateGenerators(p plan.Plan) error {
 	for i, o := range gens {
 		b, pos := m.Generators[i], m.Epoch.Positions[i]
 		c := o.Counter
-		if c.TableID != "" {
-			t := byID[c.TableID]
-			if !slices.ContainsFunc(t.Preflight, func(d Domain) bool {
-				return d.Column == c.Column && (d.NonNull > 0) == (b.Maximum != nil)
-			}) {
+		nonNull := false
+		for _, col := range generatorColumns(c) {
+			t := byID[col.TableID]
+			j := slices.IndexFunc(t.Preflight, func(d Domain) bool { return d.Column == col.Column })
+			if j < 0 {
 				return artifact.ErrInvalid
 			}
-		} else if b.Maximum != nil {
+			nonNull = nonNull || t.Preflight[j].NonNull > 0
+		}
+		if nonNull != (b.Maximum != nil) {
 			return artifact.ErrInvalid
 		}
 		want, ok := continuation(*c, pos, b.Maximum)

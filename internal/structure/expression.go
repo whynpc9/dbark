@@ -20,6 +20,10 @@ type Expr struct {
 // Parse is shared by SQL Server discovery and DM8 readback. Only the
 // common subset with the same precedence and explicit parentheses is used.
 func Parse(kind, text string) (*Expr, string) {
+	return parse(kind, text, sqlsyntax.SQLServer)
+}
+
+func parse(kind, text string, dialect sqlsyntax.Dialect) (*Expr, string) {
 	k := sqlsyntax.Generated
 	switch kind {
 	case Default:
@@ -27,7 +31,7 @@ func Parse(kind, text string) (*Expr, string) {
 	case Check, Index:
 		k = sqlsyntax.Check
 	}
-	tree, err := sqlsyntax.Parse(sqlsyntax.Source{Kind: k, Dialect: sqlsyntax.SQLServer, SQL: text})
+	tree, err := sqlsyntax.Parse(sqlsyntax.Source{Kind: k, Dialect: dialect, SQL: text})
 	if err != nil {
 		return nil, err.(*sqlsyntax.Rejection).Reason
 	}
@@ -39,12 +43,20 @@ func Parse(kind, text string) (*Expr, string) {
 }
 
 func (d *Rule) Parse(text string) {
+	d.parse(text, sqlsyntax.SQLServer)
+}
+
+func (d *Rule) ParsePostgres(text string) {
+	d.parse(text, sqlsyntax.PostgreSQL)
+}
+
+func (d *Rule) parse(text string, dialect sqlsyntax.Dialect) {
 	d.RejectedHash = ""
-	d.Expression, d.Rejected = Parse(d.Kind, text)
+	d.Expression, d.Rejected = parse(d.Kind, text, dialect)
 	if d.Rejected != "" {
 		// Bind even an opaque exclusion to the reviewed definition. Do not
 		// copy unsupported expressions (which may contain secrets) to JSON.
-		d.RejectedHash = sqlsyntax.TokenDigest(sqlsyntax.Source{Dialect: sqlsyntax.SQLServer, SQL: text})
+		d.RejectedHash = sqlsyntax.TokenDigest(sqlsyntax.Source{Dialect: dialect, SQL: text})
 	}
 }
 

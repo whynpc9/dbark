@@ -195,6 +195,9 @@ func (kingbase) basic(ctx context.Context, s *session, r *profile.Report) error 
 	if err := kingbaseTypes(ctx, tx); err != nil {
 		return err
 	}
+	if err := kingbaseStructures(ctx, tx); err != nil {
+		return err
+	}
 	if err := tx.Rollback(); err != nil {
 		return err
 	}
@@ -204,6 +207,7 @@ func (kingbase) basic(ctx context.Context, s *session, r *profile.Report) error 
 	cap := r.Profile.Capabilities["max_decimal_precision"]
 	cap.VerifiedCount = 1000
 	r.Profile.Capabilities["max_decimal_precision"] = cap
+	r.Record("kingbase_structure_v3", profile.Supported, "pg mode, immediate btree keys, NULLs distinct, stored integer expressions, positive noncycling sequences", "checked constraint violations, multiple NULLs, shared cached sequence defaults, nontransactional setval, generated values, cascading FK and joined view readback")
 	r.Record("kingbase_types_v2", profile.Supported, "pg mode, ISO UTC, finite numeric and NaN, native JSONB formatting", "transactional typed bind and readback of 1000 digits, NaN, microseconds, 24:00, UUID, empty bytea, Unicode, JSON and JSONB with large numbers")
 	return nil
 }
@@ -234,6 +238,53 @@ func kingbaseTypes(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	if a != amount || n != "NaN" || local != "2000-02-29 23:59:59.123456" || instant != "2000-02-29 16:01:02.000001+00" || clock != "24:00:00" || u != guid || !empty || text != txt || j != raw || jb != normalized {
+		return errValue
+	}
+	return nil
+}
+
+// Every allocation here uses a disposable sequence in the isolated probe.
+// The migration itself never calls nextval to discover or verify a position.
+func kingbaseStructures(ctx context.Context, tx *sql.Tx) error {
+	for _, stmt := range []string{
+		"CREATE SEQUENCE dbk_s AS integer INCREMENT 3 MINVALUE 2 MAXVALUE 2000 START 5 CACHE 4 NO CYCLE",
+		"CREATE TABLE dbk_p(id int PRIMARY KEY DEFAULT nextval('dbk_s'), a int UNIQUE, b int DEFAULT 7 CHECK(b>0), c int GENERATED ALWAYS AS (b+2) STORED)",
+		"CREATE INDEX dbk_idx ON dbk_p(b DESC,id)",
+		"CREATE TABLE dbk_c(id int PRIMARY KEY DEFAULT nextval('dbk_s'), ref int REFERENCES dbk_p(id) ON DELETE CASCADE)",
+		"CREATE VIEW dbk_v AS SELECT p.id,c.id AS child,p.c FROM dbk_p p JOIN dbk_c c ON c.ref=p.id",
+		"INSERT INTO dbk_p(a) VALUES(NULL),(NULL),(9)",
+		"INSERT INTO dbk_c(ref) VALUES(5)",
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	var ok bool
+	if err := tx.QueryRowContext(ctx, "SELECT count(*)=1 AND bool_and(id=5 AND child=14 AND c=9) FROM dbk_v").Scan(&ok); err != nil || !ok {
+		return errValue
+	}
+	for _, test := range []struct{ stmt, state string }{
+		{"INSERT INTO dbk_p(id) VALUES(5)", "23505"},
+		{"INSERT INTO dbk_p(id,a) VALUES(20,9)", "23505"},
+		{"INSERT INTO dbk_p(id,b) VALUES(20,0)", "23514"},
+		{"INSERT INTO dbk_c(id,ref) VALUES(20,42)", "23503"},
+	} {
+		if _, err := tx.ExecContext(ctx, "SAVEPOINT dbk_try"); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, test.stmt); err == nil || kbdriver.SQLState(err) != test.state {
+			return errValue
+		}
+		if _, err := tx.ExecContext(ctx, "ROLLBACK TO dbk_try"); err != nil {
+			return err
+		}
+	}
+	for _, stmt := range []string{"DELETE FROM dbk_p WHERE id=5", "SAVEPOINT dbk_restart", "SELECT setval('dbk_s',35,false)", "ROLLBACK TO dbk_restart"} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT last_value=35 AND NOT is_called AND NOT EXISTS(SELECT 1 FROM dbk_c) FROM dbk_s").Scan(&ok); err != nil || !ok {
 		return errValue
 	}
 	return nil

@@ -63,8 +63,8 @@ func (p *structurePlanner) change(o *Entry, column int, action, impact string, t
 		delete(p.requests, k)
 		c.Ref = r.Ref
 		rules := structureRules
-		if p.contract.Rules == KingbaseTypesRules {
-			rules = KingbaseTypesRules
+		if IsKingbaseTyped(p.contract.Rules) {
+			rules = p.contract.Rules
 		}
 		c.Hash, _ = artifact.Hash(struct {
 			Rules, Inventory, Source, Namespace, Name, Profile, Environment string
@@ -84,7 +84,16 @@ func (c Contract) planStructures(entries []Entry) bool {
 	for _, a := range c.Policy.StructureApprovals {
 		p.requests[slot{a.ObjectID, a.Column}] = a
 	}
-	rejectDuplicateIndexes(entries)
+	p.layouts(entries)
+	return len(p.requests) == 0
+}
+
+func (p *structurePlanner) layouts(entries []Entry) {
+	c := p.contract
+	pg := c.Rules == KingbaseStructureRules
+	if !pg {
+		rejectDuplicateIndexes(entries)
+	}
 	for i := range entries {
 		o := &entries[i]
 		if o.Kind != "table" || o.Decision == Excluded {
@@ -92,6 +101,16 @@ func (c Contract) planStructures(entries []Entry) bool {
 		}
 		p.tables[[2]string{o.Schema, o.Name}] = o
 		o.Layout = &Layout{Rules: structureRules}
+		if pg {
+			o.Layout.Rules = c.Rules
+			p.pgPrimary(o)
+			for _, col := range o.Columns {
+				if col.Generated != nil {
+					p.pgGenerated(o, col)
+				}
+			}
+			continue
+		}
 		if c.FormatVersion >= DirectVersion && len(o.PrimaryKey) == 0 && o.PrimaryIndex == nil && c.Policy.NoStableKey == "table_generation" {
 			o.Direct = &Direct{Strategy: "table_generation", OnInterruption: "restart_whole_table", Publication: "full_verify_then_rename"}
 		}
@@ -107,12 +126,17 @@ func (c Contract) planStructures(entries []Entry) bool {
 			}
 		}
 	}
-	if c.FormatVersion >= GeneratorVersion {
+	if pg {
+		p.pgSequences(entries)
+	} else if c.FormatVersion >= GeneratorVersion {
 		p.generators(entries)
 	}
 	for _, foreign := range []bool{false, true} {
 		for i := range entries {
 			o := &entries[i]
+			if o.Parent == "" && o.Rule != nil && pg && o.Decision != Excluded {
+				o.refuse("parent_table_required")
+			}
 			if o.Parent == "" || (o.Kind == structure.Foreign) != foreign {
 				continue
 			}
@@ -143,7 +167,6 @@ func (c Contract) planStructures(entries []Entry) bool {
 			return cmp.Or(strings.Compare(a.ID, b.ID), cmp.Compare(a.Column, b.Column))
 		})
 	}
-	return len(p.requests) == 0
 }
 
 // DM8 -3236 applies to explicit indexes with the same ordered columns,
@@ -276,6 +299,9 @@ func (p *structurePlanner) member(o, t *Entry) structure.Rule {
 	}
 	switch d.Kind {
 	case structure.Index, structure.Unique:
+		if p.contract.Rules == KingbaseStructureRules {
+			return p.pgIndex(o, t, d)
+		}
 		return p.index(o, t, d)
 	case structure.Default:
 		c, name, ok := column(t, d.Column)
@@ -384,7 +410,7 @@ func (p *structurePlanner) foreign(o, t *Entry, d structure.Rule) structure.Rule
 	}
 	valid := slices.Equal(r.Columns, parent.Physical().PrimaryKey)
 	for _, it := range parent.Layout.Items {
-		if it.Rule.Kind == structure.Unique && slices.EqualFunc(it.Rule.Keys, r.Columns, func(k structure.Key, name string) bool { return k.Name == name }) {
+		if (it.Rule.Kind == structure.Unique || p.contract.Rules == KingbaseStructureRules && it.Rule.Kind == structure.Index && it.Rule.Unique) && slices.EqualFunc(it.Rule.Keys, r.Columns, func(k structure.Key, name string) bool { return k.Name == name }) {
 			valid = true
 		}
 	}

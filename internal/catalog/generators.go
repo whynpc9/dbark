@@ -10,16 +10,17 @@ import (
 // here, including values outside int64. Keep exact decimal text even for
 // blocked objects. Current allocations belong exclusively in capture.
 type Generator struct {
-	Type              string `json:"type"`
-	Column            int    `json:"identity_column_ordinal,omitempty"`
-	Start             string `json:"start"`
-	Increment         string `json:"increment"`
-	Minimum           string `json:"minimum,omitempty"`
-	Maximum           string `json:"maximum,omitempty"`
-	Cycle             bool   `json:"cycle"`
-	Cached            bool   `json:"cached"`
-	CacheSize         *int64 `json:"cache_size,omitempty"`
-	NotForReplication bool   `json:"not_for_replication,omitempty"`
+	Owner             *SequenceOwner `json:"postgresql_owner,omitempty"`
+	Type              string         `json:"type"`
+	Column            int            `json:"identity_column_ordinal,omitempty"`
+	Start             string         `json:"start"`
+	Increment         string         `json:"increment"`
+	Minimum           string         `json:"minimum,omitempty"`
+	Maximum           string         `json:"maximum,omitempty"`
+	Cycle             bool           `json:"cycle"`
+	Cached            bool           `json:"cached"`
+	CacheSize         *int64         `json:"cache_size,omitempty"`
+	NotForReplication bool           `json:"not_for_replication,omitempty"`
 	// Referencing IDs cover the whole visible database, even an excluded
 	// schema. Each default is its own object, including on the same table.
 	Uses []string `json:"referencing_objects,omitempty"`

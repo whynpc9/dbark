@@ -71,15 +71,20 @@ func PostgresIdentity(ctx context.Context, c interface {
 // One metadata snapshot covers the complete visible catalog and the selected
 // schemas. No table data is read by inspect. Capture has its own freeze check.
 func InspectPostgres(ctx context.Context, db *sql.DB, schemas []string, expected []Key) (Inventory, error) {
-	return inspectPostgres(ctx, db, schemas, expected, true)
+	return inspectPostgres(ctx, db, schemas, expected, PostgresStructureVersion)
 }
 
 // InspectBasicPostgres reproduces the v5 catalog for an existing v1 plan.
 func InspectBasicPostgres(ctx context.Context, db *sql.DB, schemas []string, expected []Key) (Inventory, error) {
-	return inspectPostgres(ctx, db, schemas, expected, false)
+	return inspectPostgres(ctx, db, schemas, expected, ViewVersion)
 }
 
-func inspectPostgres(ctx context.Context, db *sql.DB, schemas []string, expected []Key, typed bool) (Inventory, error) {
+// InspectTypedPostgres retains v6 catalog semantics for existing type approvals.
+func InspectTypedPostgres(ctx context.Context, db *sql.DB, schemas []string, expected []Key) (Inventory, error) {
+	return inspectPostgres(ctx, db, schemas, expected, PostgresVersion)
+}
+
+func inspectPostgres(ctx context.Context, db *sql.DB, schemas []string, expected []Key, version int) (Inventory, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return Inventory{}, err
@@ -115,16 +120,13 @@ func inspectPostgres(ctx context.Context, db *sql.DB, schemas []string, expected
 			s.gap(name, "schema_not_visible")
 		}
 	}
-	if err := s.postgresObjects(ctx, tx, typed); err != nil {
+	if err := s.postgresObjects(ctx, tx, version); err != nil {
 		return Inventory{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Inventory{}, err
 	}
-	if typed {
-		return SealPostgres(s)
-	}
-	return Seal(s)
+	return sealScope(s, version)
 }
 
 // SealPostgres binds the extended type descriptors and physical hierarchy.
@@ -135,8 +137,9 @@ func SealPostgres(s Snapshot) (Inventory, error) {
 
 const pgUserSchema = `n.nspname <> 'information_schema' AND left(n.nspname,3) <> 'pg_'`
 
-func (s *Snapshot) postgresObjects(ctx context.Context, tx *sql.Tx, typed bool) error {
-	tables := map[int64]int{}
+func (s *Snapshot) postgresObjects(ctx context.Context, tx *sql.Tx, version int) error {
+	typed, structured := version >= PostgresVersion, version >= PostgresStructureVersion
+	relations := map[int64]int{}
 	err := each(ctx, tx, pgRelations, func(r *sql.Rows) error {
 		var o Object
 		var oid, file int64
@@ -166,8 +169,8 @@ func (s *Snapshot) postgresObjects(ctx context.Context, tx *sql.Tx, typed bool) 
 			physical += ":" + partitionKey
 		}
 		o.DefinitionDigest = artifact.SHA256([]byte(physical))
-		if o.Kind == "table" {
-			tables[oid] = len(s.Objects)
+		if o.Kind == "table" || structured && (o.Kind == "view" || o.Kind == "sequence") {
+			relations[oid] = len(s.Objects)
 		}
 		s.Objects = append(s.Objects, o)
 		return nil
@@ -184,7 +187,7 @@ func (s *Snapshot) postgresObjects(ctx context.Context, tx *sql.Tx, typed bool) 
 		if err := r.Scan(&oid, &col.Ordinal, &col.Name, &typ, &mod, &col.Nullable, &col.Collation, &features, &key, &detail.Family, &detail.Extension, &detail.OIDCandidate, &detail.Element, &detail.Dimensions); err != nil {
 			return err
 		}
-		i, ok := tables[oid]
+		i, ok := relations[oid]
 		if !ok {
 			return nil
 		}
@@ -240,10 +243,15 @@ func (s *Snapshot) postgresObjects(ctx context.Context, tx *sql.Tx, typed bool) 
 		return err
 	}
 	if typed {
-		if err := s.postgresHierarchy(ctx, tx, tables); err != nil {
+		if err := s.postgresHierarchy(ctx, tx, relations); err != nil {
 			return err
 		}
 		if err := s.postgresLargeObjects(ctx, tx); err != nil {
+			return err
+		}
+	}
+	if structured {
+		if err := s.postgresStructures(ctx, tx, relations); err != nil {
 			return err
 		}
 	}
@@ -256,9 +264,12 @@ func (s *Snapshot) postgresObjects(ctx context.Context, tx *sql.Tx, typed bool) 
 		if err := r.Scan(&o.Schema, &o.Kind, &o.Parent, &o.Name, &parent); err != nil {
 			return err
 		}
+		if structured && (o.Kind == "index" || o.Kind == "constraint") {
+			return nil
+		}
 		s.Discovery.Database = append(s.Discovery.Database, o.Key())
 		if selected(s.Source.Schemas, o.Schema) {
-			if index, ok := tables[parent]; ok {
+			if index, ok := relations[parent]; ok {
 				t := &s.Objects[index]
 				t.Features = append(t.Features, "dependent_"+o.Kind)
 				o.Dependencies = []Dependency{{Kind: "parent", ObjectID: t.Key().ID(s.Source)}}
@@ -312,7 +323,7 @@ const pgColumns = `SELECT c.oid::bigint,a.attnum,a.attname,
  LEFT JOIN pg_collation coll ON coll.oid=a.attcollation
  LEFT JOIN pg_constraint pk ON pk.conrelid=c.oid AND pk.contype='p'
  LEFT JOIN LATERAL unnest(pk.conkey) WITH ORDINALITY k(num,ord) ON k.num=a.attnum
- WHERE c.relkind IN ('r','p') AND ` + pgUserSchema + ` ORDER BY c.oid,a.attnum`
+ WHERE c.relkind IN ('r','p','v') AND ` + pgUserSchema + ` ORDER BY c.oid,a.attnum`
 
 const pgOtherObjects = `SELECT n.nspname,x.kind,x.parent,x.name,x.parent_id::bigint FROM (
  SELECT c.relnamespace AS ns, 'index' AS kind, c.relname::text AS parent, i.relname::text AS name,c.oid AS parent_id

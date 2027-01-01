@@ -188,6 +188,22 @@ func (m *migration) Loaded(ctx context.Context, tables, completed int, rows int6
 	if err != nil || len(ledger.Published) != tables || len(ledger.Completed) != completed || total != rows {
 		return errors.Join(target.ErrReceipt, err)
 	}
+	if b.Rules == plan.KingbaseStructureRules {
+		if err := m.createMembers(ctx, tx, m.plan, true, nil); err != nil {
+			return err
+		}
+		s, hash, err := m.catalog(ctx, tx, b.Rules)
+		if err != nil || hash != b.ControlHash || !s.finalized(m.plan, m.sealed) {
+			return errors.Join(artifact.ErrInvalid, err)
+		}
+		final, err := s.finalHash()
+		if err != nil {
+			return err
+		}
+		if err := one(tx.ExecContext(ctx, "UPDATE "+m.table(jobs)+" SET final_hash=$1 WHERE run_id=$2 AND final_hash=''", final, b.RunID)); err != nil {
+			return err
+		}
+	}
 	if err := m.change(ctx, tx, b, status, "DATA_LOADED"); err != nil {
 		return err
 	}
@@ -206,14 +222,14 @@ func (m *migration) Progress(ctx context.Context, _ string, b load.Binding) (loa
 		return p, err
 	}
 	defer tx.Rollback()
-	s, hash, err := m.catalog(ctx, tx)
+	s, hash, err := m.catalog(ctx, tx, b.Rules)
 	if err != nil {
 		return p, err
 	}
-	if !b.Preparing && (hash != b.ControlHash || len(s) != len(controls)+len(b.Tables)) {
+	if !b.Preparing && (hash != b.ControlHash || s.tableCount() != len(controls)+len(b.Tables)) {
 		return p, artifact.ErrInvalid
 	}
-	p.Status, err = m.job(ctx, tx, b.Identity, hash)
+	p.Status, err = m.job(ctx, tx, b.Identity, hash, s)
 	if err != nil {
 		return p, err
 	}
@@ -297,16 +313,24 @@ func (m *migration) Progress(ctx context.Context, _ string, b load.Binding) (loa
 	return p, m.control.clean()
 }
 
-// The basic plan builds its only constraint in CREATE TABLE. There are no
-// deferred structures, generators or keyless generations on this route.
+// All foreign keys are validated together with the DATA_LOADED transition.
 func (m *migration) Finalize(ctx context.Context, _ plan.Entry, _ load.Generation, _ bool, freeze func() error) error {
 	if err := freeze(); err != nil {
 		return err
 	}
 	return m.Check(ctx)
 }
-func (*migration) FinalizeGenerators(context.Context, plan.Plan, capture.Manifest, []load.Generation) error {
-	return artifact.ErrInvalid
+func (m *migration) FinalizeViews(ctx context.Context, p plan.Plan, freeze func() error) error {
+	if err := freeze(); err != nil {
+		return err
+	}
+	// The final views were already compiled inside the DDL transaction.
+	// Re-read their definitions, result columns and dependencies after load.
+	_, status, err := m.bound(ctx, m.control, m.binding, p, m.sealed)
+	if err != nil || status != "LOADING" {
+		return errors.Join(artifact.ErrInvalid, err)
+	}
+	return m.Check(ctx)
 }
 func (*migration) BeginWhole(context.Context, string, plan.Plan, capture.Manifest, plan.Entry, load.Generation, func() error) (plan.Entry, load.Generation, error) {
 	return plan.Entry{}, load.Generation{}, artifact.ErrInvalid

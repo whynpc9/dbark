@@ -14,17 +14,28 @@ import (
 
 const KingbaseTypesRules = "postgresql_kingbasees_types_v2"
 
-func IsKingbase(rules string) bool { return rules == KingbaseRules || rules == KingbaseTypesRules }
+const KingbaseStructureRules = "postgresql_kingbasees_structure_v3"
+
+func IsKingbaseTyped(rules string) bool {
+	return rules == KingbaseTypesRules || rules == KingbaseStructureRules
+}
+
+func IsKingbase(rules string) bool { return rules == KingbaseRules || IsKingbaseTyped(rules) }
 
 func (c Contract) CanonicalVersion() string {
-	if c.Rules == KingbaseTypesRules {
+	if IsKingbaseTyped(c.Rules) {
 		return value.PostgresVersion
 	}
 	return value.Version
 }
 
+func KingbaseStructureVerified(r profile.Report) bool {
+	t := kingbaseTarget("", r, KingbaseStructureRules)
+	return len(t.Missing) == 0 && len(t.Unsupported) == 0
+}
+
 func KingbaseTypesVerified(r profile.Report) bool {
-	t := kingbaseTarget("", r, true)
+	t := kingbaseTarget("", r, KingbaseTypesRules)
 	return len(t.Missing) == 0 && len(t.Unsupported) == 0
 }
 
@@ -104,7 +115,7 @@ func (c Contract) postgresChanges(entries []Entry) bool {
 		if o.Kind != "table" || o.Decision == Excluded {
 			continue
 		}
-		o.Spool = len(o.PrimaryKey) == 0 && c.Policy.NoStableKey == "table_spool"
+		o.Spool = (len(o.PrimaryKey) == 0 || c.Rules == KingbaseStructureRules && len(o.PrimaryKey) > 1) && c.Policy.NoStableKey == "table_spool"
 		if len(o.Hierarchy) > 0 || slices.Contains(o.Features, "partition_root") {
 			for _, edge := range o.Hierarchy {
 				if !included[edge.Parent] || !included[edge.Child] {
@@ -118,7 +129,13 @@ func (c Contract) postgresChanges(entries []Entry) bool {
 				p.change(o, col.Ordinal, "remap_numeric", "exact_values_future_scale_rounding_or_range_changes", structure.Rule{})
 			}
 		}
-		o.BehaviorChanged = len(o.Changes) > 0
+	}
+	if c.Rules == KingbaseStructureRules {
+		p.tables = map[[2]string]*Entry{}
+		p.layouts(entries)
+	}
+	for i := range entries {
+		entries[i].BehaviorChanged = len(entries[i].Changes) > 0
 	}
 	return len(p.requests) == 0
 }

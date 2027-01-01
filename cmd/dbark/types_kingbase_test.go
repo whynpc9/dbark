@@ -70,7 +70,7 @@ GRANT SELECT ON ALL TABLES IN SCHEMA src TO reader25;`)
 	m.pgApproveChanges(t, 10)
 	sealed := m.capture(t, "capture.json", 0)
 	want := map[string]int64{`sale"25`: 5, "empty25": 0, "types26": 3, "root26": 0, "mid26": 0, "a26": 2, "b26": 1, "left26": 1, "right26": 1, "both26": 3}
-	if len(sealed.Tables) != len(want) || sealed.Archive == nil || sealed.Encoding != "postgresql_types_v2" {
+	if len(sealed.Tables) != len(want) || sealed.Archive == nil || sealed.Encoding != "postgresql_structure_v3" {
 		t.Fatal("incomplete table spool")
 	}
 	for i, o := range m.plan.Tables() {
@@ -113,12 +113,16 @@ SELECT (SELECT count(*) FROM dbark_probe.root26),(SELECT count(*) FROM dbark_pro
 	m.cli(t, 6, "verify", "--level", "full", "--run-dir", "run")
 }
 
-// Exercise an actual v5/v10 publication and a committed control schema
-// from the previous executable and profile, not a re-encoded test value.
+// Resume a committed control schema published by an earlier executable.
 func TestPostgresKingbasePriorRun(t *testing.T) {
-	prev := os.Getenv("DBARK_PG_BASIC_ROOT")
+	t.Run("v10", func(t *testing.T) { testKingbasePrior(t, "DBARK_PG_BASIC_ROOT", 10, "postgresql_basic_v1") })
+	t.Run("v11", func(t *testing.T) { testKingbasePrior(t, "DBARK_PG_TYPED_ROOT", 11, "postgresql_types_v2") })
+}
+
+func testKingbasePrior(t *testing.T, env string, version int, encoding string) {
+	prev := os.Getenv(env)
 	if prev == "" || os.Getenv("DBARK_INTEGRATION") != "1" || os.Getenv("DBARK_KINGBASEES_INTEGRATION") != "1" {
-		t.Skip("set DBARK_PG_BASIC_ROOT to the pre-v11 KingbaseES fault build")
+		t.Skip("set " + env + " to the prior KingbaseES fault build")
 	}
 	root, err := filepath.Abs(prev)
 	if err != nil {
@@ -134,7 +138,7 @@ func TestPostgresKingbasePriorRun(t *testing.T) {
 	m.yaml = strings.Replace(m.yaml, current, filepath.Join(root, "evidence/targets/kingbasees/profile.json"), 1)
 	writeFile(t, m.file("migration.yaml"), []byte(m.yaml))
 	m.pgApprove(t)
-	if m.plan.FormatVersion != 10 || m.capture(t, "capture.json", 0).Encoding != "postgresql_basic_v1" {
+	if m.plan.FormatVersion != version || m.capture(t, "capture.json", 0).Encoding != encoding {
 		t.Fatal("expected old approval")
 	}
 	result := m.bin.RunIn(t, m.dir, append(m.env, "DBARK_TEST_POINT=after_ddl"), m.applyArgs("run")...)

@@ -22,7 +22,7 @@ func (m *migration) pgInspectAll(t *testing.T) catalog.Inventory {
 	writeFile(t, m.file("migration.yaml"), []byte(m.yaml))
 	m.cli(t, 0, "inspect", "--config", "migration.yaml", "--out", "inv.json")
 	inv, err := catalog.Read(m.file("inv.json"))
-	if err != nil || !inv.Complete || inv.FormatVersion != catalog.PostgresVersion {
+	if err != nil || !inv.Complete || inv.FormatVersion != catalog.PostgresStructureVersion {
 		t.Fatal("typed catalog", err, inv.Gaps)
 	}
 	m.proof = `{"format_version":1,"level":"frozen_writes","epoch":"NEVER_LOG freeze 26","database":"postgres","server_fingerprint":"` + inv.Source.ServerFingerprint + `","frozen_at":"2026-01-01T00:00:00Z","writes_stopped":true,"transactions_drained":true,"schema_frozen":true}`
@@ -40,13 +40,18 @@ func (m *migration) pgPlan(t *testing.T, name string, code int) plan.Plan {
 		t.Fatal("plan header")
 	}
 	p, err := plan.Read(m.file(name+"/plan.json"), h.Hash)
-	if err != nil || p.Rules != plan.KingbaseTypesRules || p.FormatVersion != plan.PostgresVersion || p.Executable != (code == 0) {
+	if err != nil || p.Rules != plan.KingbaseStructureRules || p.FormatVersion != plan.PostgresStructureVersion || p.Executable != (code == 0) {
 		t.Fatal("typed plan", err)
 	}
 	return p
 }
 
 func (m *migration) pgApproveChanges(t *testing.T, want int) {
+	t.Helper()
+	m.pgApproveActions(t, want, "flatten_hierarchy", "remap_numeric")
+}
+
+func (m *migration) pgApproveActions(t *testing.T, want int, actions ...string) {
 	t.Helper()
 	m.pgInspectAll(t)
 	base := m.yaml
@@ -59,10 +64,10 @@ func (m *migration) pgApproveChanges(t *testing.T, want int) {
 		var requests []config.StructureApproval
 		for _, o := range p.Objects {
 			if o.Decision == plan.Blocked || o.Decision == plan.Unverified {
-				t.Fatalf("%s %v %v", o.Name, o.Reasons, p.Target.Missing)
+				t.Fatalf("%s %v %v %+v", o.Name, o.Reasons, p.Target.Missing, o.Conversion)
 			}
 			for _, change := range o.Changes {
-				if change.Action != "flatten_hierarchy" && change.Action != "remap_numeric" || change.Approved != (step == 2) || (change.Hash == "") != (step == 0) {
+				if !slices.Contains(actions, change.Action) || change.Approved != (step == 2) || (change.Hash == "") != (step == 0) {
 					t.Fatal("unreviewed change", change)
 				}
 				requests = append(requests, config.StructureApproval{ObjectID: o.StableID, Column: change.Column, Action: change.Action, Approval: config.Approval{Ref: "PG-26", Hash: change.Hash}})

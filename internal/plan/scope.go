@@ -160,7 +160,12 @@ func (p Contract) decideScope(objects []catalog.Object) ([]Entry, *Approval, []s
 		o := &entries[i]
 		*o = Entry{Object: obj, Decision: Auto}
 		pre := prefixes[o.Schema]
-		if IsKingbase(p.Rules) {
+		if p.Rules == KingbaseStructureRules && o.Rule != nil {
+			// Constraint and default names are table-local in PostgreSQL.
+			// Reserve a deterministic relation name for backing indexes too.
+			o.Names = &NameMap{Name: "dbk_rule_" + artifact.SHA256([]byte(o.StableID))[:32]}
+			o.TargetName = quote(p.Target.Namespace) + "." + quote(o.Names.Name)
+		} else if IsKingbase(p.Rules) {
 			o.kingbaseNames(p.Target.Namespace, pre)
 		} else {
 			o.planNames(p.Target.Namespace, pre)
@@ -190,7 +195,9 @@ func (p Contract) decideScope(objects []catalog.Object) ([]Entry, *Approval, []s
 				index[key] = o
 			}
 		}
-		collide(before, pre+o.Name)
+		if p.Rules != KingbaseStructureRules || o.Rule == nil {
+			collide(before, pre+o.Name)
+		}
 		collide(after, o.Names.Name)
 	}
 	if len(requests) > 0 {
@@ -253,13 +260,13 @@ func (p Plan) validScope() bool {
 	if err != nil || !reflect.DeepEqual(prefix, p.Scope.Prefix) || p.Executable && len(blockers) != 0 {
 		return false
 	}
-	if p.Rules == KingbaseTypesRules && !p.postgresChanges(want) && p.Executable {
+	if IsKingbaseTyped(p.Rules) && !p.postgresChanges(want) && p.Executable {
 		return false
 	}
 	if !kingbase && p.FormatVersion >= StructureVersion && !p.planStructures(want) && p.Executable {
 		return false
 	}
-	if !kingbase && p.FormatVersion >= ViewVersion {
+	if (!kingbase || p.Rules == KingbaseStructureRules) && p.FormatVersion >= ViewVersion {
 		order, matched := p.planViews(want)
 		if !slices.Equal(order, p.ViewOrder) || p.Executable && !matched {
 			return false

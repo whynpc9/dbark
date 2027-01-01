@@ -86,3 +86,5 @@ func (t *faultTx) Commit() error {
 }
 
 func preparationCheckpoint() { pause("after_ddl") }
+
+func sequenceCheckpoint() { pause("after_setval") }

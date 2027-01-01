@@ -51,7 +51,7 @@ func (c Contract) viewInputs(entries []Entry) (map[string]*Entry, map[string]con
 	return byID, reviews
 }
 
-// Edges come from SQL Server's catalog, including for a manual rewrite.
+// Edges come from the source catalog, including for a manual rewrite.
 // Kahn's algorithm makes the approved creation order independent of discovery.
 func (c Contract) planViews(entries []Entry) ([]string, bool) {
 	byID, reviews := c.viewInputs(entries)
@@ -110,6 +110,10 @@ func (c Contract) planViews(entries []Entry) ([]string, bool) {
 
 func (c Contract) compileView(o *Entry, byID map[string]*Entry, review config.ViewOverride, names map[string]string) (*ViewPlan, string) {
 	v := &ViewPlan{ID: o.StableID, Grammar: sqlsyntax.Grammar, Rules: viewRules}
+	pg := c.Rules == KingbaseStructureRules
+	if pg {
+		v.Rules = KingbaseStructureRules
+	}
 	var def sqlsyntax.ViewDefinition
 	if o.View != nil {
 		def = *o.View
@@ -134,6 +138,9 @@ func (c Contract) compileView(o *Entry, byID map[string]*Entry, review config.Vi
 		if b.Status != "mapped" || dep == nil || b.Kind != "expression" || dep.Kind != "table" && dep.Kind != "view" || dep.Decision == Excluded || dep.Names == nil || len(dep.Names.Columns) != len(dep.Columns) {
 			return reject("unsafe_dependency")
 		}
+		if pg && (len(dep.Hierarchy) > 0 || slices.Contains(dep.Features, "partition_root")) {
+			return reject("flattened_relation_semantics")
+		}
 		if slices.ContainsFunc(c.Policy.Transformations, func(t config.Transformation) bool { return t.TableID == dep.StableID }) {
 			return reject("transformed_dependency")
 		}
@@ -143,7 +150,10 @@ func (c Contract) compileView(o *Entry, byID map[string]*Entry, review config.Vi
 	v.Dependencies = slices.Compact(v.Dependencies)
 	for i, col := range o.Columns {
 		m := mapping(col)
-		if m.Decision == Blocked || !viewType(col) {
+		if pg {
+			m = kingbaseMapping(col, c.Rules)
+		}
+		if m.Decision == Blocked || !viewType(col) || pg && (len(col.Features) > 0 || col.Generated != nil) {
 			return reject("output_type")
 		}
 		typ := m.Target
@@ -162,6 +172,9 @@ func (c Contract) compileView(o *Entry, byID map[string]*Entry, review config.Vi
 	}
 	manual := review.Approval.ID != ""
 	dialect := sqlsyntax.SQLServer
+	if pg {
+		dialect = sqlsyntax.PostgreSQL
+	}
 	if manual {
 		a := review.Approval
 		if !review.Valid() || a.ID != o.StableID || a.SourceDigest != o.DefinitionDigest || a.Target != o.TargetName || !slices.Equal(a.Dependencies, v.Dependencies) || !slices.Equal(a.Columns, v.Columns) {
@@ -180,7 +193,7 @@ func (c Contract) compileView(o *Entry, byID map[string]*Entry, review config.Vi
 	}
 	b := viewBinder{def: def, manual: manual, namespace: c.Target.Namespace, names: names, output: o, byID: byID, plan: v}
 	if c.Scope != nil {
-		b.fold = !manual && strings.Contains(c.Scope.Environment.Collation, "_CI_")
+		b.fold = !pg && !manual && strings.Contains(c.Scope.Environment.Collation, "_CI_")
 	}
 	sql := b.compile(q)
 	if b.failure != nil {
