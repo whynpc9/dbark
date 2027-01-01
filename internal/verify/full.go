@@ -275,12 +275,20 @@ func (r *Report) check(ctx context.Context, root *os.Root, run load.Run, c confi
 		}
 		r.Tables = append(r.Tables, t)
 	}
+	if err := r.checkViews(ctx, root, src, m, dst, before, run); err != nil {
+		return err
+	}
 	if err := src.Recheck(ctx, c); err != nil {
 		return err
 	}
 	after, err := dst.Inventory(ctx, run, src.Plan, m)
 	if err != nil {
 		return err
+	}
+	r.recheckViews(src.Plan, before, after)
+	if len(before.Views) != len(after.Views) {
+		r.Coverage.ExactTargetScope = false
+		r.Unverified = append(r.Unverified, "target_view_changed")
 	}
 	if !reflect.DeepEqual(before.Generators, after.Generators) {
 		if r.Sequences != "not_applicable" {

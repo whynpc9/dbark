@@ -20,7 +20,8 @@ import (
 )
 
 const (
-	FormatVersion     = 5
+	FormatVersion     = 6
+	budgetVersion     = 5
 	packageVersion    = 4
 	directVersion     = 3
 	generatorVersion  = 2
@@ -62,6 +63,7 @@ type Epoch struct {
 }
 
 type Manifest struct {
+	Views         []ViewProof    `json:"view_proofs,omitempty"`
 	FormatVersion int            `json:"format_version"`
 	Encoding      string         `json:"encoding_version"`
 	PlanHash      string         `json:"plan_hash"`
@@ -87,6 +89,9 @@ func versionFor(p plan.Plan) int {
 	}
 	if p.FormatVersion < plan.BudgetVersion {
 		return packageVersion
+	}
+	if p.FormatVersion < plan.ViewVersion {
+		return budgetVersion
 	}
 	return FormatVersion
 }
@@ -206,9 +211,9 @@ func (m Manifest) validate(p plan.Plan, initial bool) error {
 	if slices.ContainsFunc(entries, func(o plan.Entry) bool { return o.Direct != nil || o.Spool }) {
 		strategy = "per_table"
 	}
-	if !p.Executable || p.Chunking.Strategy != strategy || p.Chunking.TargetRows < 1 ||
+	if !m.validViews(p) || !p.Executable || p.Chunking.Strategy != strategy || p.Chunking.TargetRows < 1 ||
 		m.FormatVersion != versionFor(p) || m.Encoding == "" || m.Encoding != EncodingFor(p.Rules) || m.PlanHash != p.PlanHash ||
-		m.Tables == nil || len(m.Tables) != len(entries) || len(m.Tables) == 0 && (m.FormatVersion < generatorVersion || len(m.Generators) == 0) {
+		m.Tables == nil || len(m.Tables) != len(entries) || len(m.Tables) == 0 && len(p.ViewOrder) == 0 && (m.FormatVersion < generatorVersion || len(m.Generators) == 0) {
 		return artifact.ErrInvalid
 	}
 	for i, t := range m.Tables {
@@ -216,7 +221,7 @@ func (m Manifest) validate(p plan.Plan, initial bool) error {
 			return artifact.ErrInvalid
 		}
 		o := entries[i]
-		if (t.Sizes != nil) != (m.FormatVersion >= FormatVersion) || t.Sizes != nil && !t.Sizes.valid(t.Rows, len(o.Columns), p.Chunking.MaxBytes) {
+		if (t.Sizes != nil) != (m.FormatVersion >= budgetVersion) || t.Sizes != nil && !t.Sizes.valid(t.Rows, len(o.Columns), p.Chunking.MaxBytes) {
 			return artifact.ErrInvalid
 		}
 		if o.Spool {

@@ -25,7 +25,7 @@ var checks = []string{
 	"exact_decimal", "unicode", "local_timestamp", "datetime_offset", "uuid", "binary", "null", "empty_string", "empty_binary",
 	"golden_write", "bulk_golden_write", "lob_read_mode", "lob_write_mode", "max_verified_value_bytes", "max_verified_row_bytes",
 	"max_bind_parameters", "max_statement_bytes", "core_types_v2", "max_decimal_precision", "max_inline_row_bytes",
-	"checked_projection", "max_identifier_bytes", "integer_structure", "identity_explicit_insert", "sequence_reseed",
+	"checked_projection", "max_identifier_bytes", "integer_structure", "identity_explicit_insert", "sequence_reseed", "view_subset_v1",
 }
 
 // Run emits a profile even for a blocked combination. The current native
@@ -178,6 +178,8 @@ func (f *fixture) run(ctx context.Context, r *profile.Report, n int) {
 }
 
 func (f *fixture) catalog(ctx context.Context, r *profile.Report) {
+	record(r, "view_subset_v1", "native compiled SELECT, signed integer operations and direct catalog dependencies",
+		"zero-row CTE, signed division and remainder, integer mean, NULL result and one valid view dependency checked", f.viewProbe(ctx))
 	record(r, "identity_explicit_insert", "native signed integer identity with increment 1 and a sealed seed",
 		"pinned explicit insert preserved negative, zero and positive IDs, peer and reset session refused explicit IDs, first generated ID matched the seed", f.identityProbe(ctx))
 	record(r, "sequence_reseed", "ascending increment 1, NOCYCLE NOCACHE, dedicated sequence",

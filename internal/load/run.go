@@ -22,6 +22,8 @@ var (
 	ErrUnknown           = failure.ErrUnknown
 	ErrGuard             = failure.ErrGuard
 	ErrIndexPrivilege    = errors.New("target CREATE INDEX privilege not verified")
+	ErrViewPrivilege     = errors.New("target CREATE VIEW privilege not verified")
+	ErrViewPreflight     = errors.New("target view compilation preflight unavailable or failed before loading")
 	ErrSequencePrivilege = errors.New("target CREATE SEQUENCE privilege not verified")
 )
 

@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "profile_id": "82a8c236a8391da74fe6c6c4758cc0b2db6d8d6ec420bb3c644d30b7e74afeb4",
+  "profile_id": "59af97e174cf304faa89ddfffec420dcfbfbfe0d7fc4a818cb65fdb3c08550af",
   "environment": {
     "adapter": "dm8",
     "role": "target",
@@ -35,7 +35,7 @@
   },
   "environment_fingerprint": "ae760876f580dc4c1d493cb284df1e264396d9f758ea6f8fb3a0b9bba5bbd8a3",
   "evidence_file": "evidence.json",
-  "evidence_sha256": "fe5ebe7a838ac8f22a351ba10cbc924c9915ed6ef55e53deb56d1aea985dcfdb",
+  "evidence_sha256": "328ef332dd3304d340911aa8304f0d186bb4bc094efa14215d35e5c7344ebade",
   "capabilities": {
     "authentication": {
       "state": "supported",
@@ -268,7 +268,7 @@
       "state": "supported",
       "provenance": "tested",
       "limitation": "process high-water mark before publication, not a memory bound",
-      "verified_bytes": 93507584
+      "verified_bytes": 94396416
     },
     "query_timeout": {
       "state": "supported",
@@ -334,6 +334,11 @@
       "state": "supported",
       "provenance": "tested",
       "limitation": "DECIMAL(38,8) via text, UTF-8, six fractional digits, +05:45, UUID network bytes"
+    },
+    "view_subset_v1": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "native compiled SELECT, signed integer operations and direct catalog dependencies"
     },
     "write_strategy": {
       "state": "supported",

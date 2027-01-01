@@ -82,7 +82,7 @@ func (m *migration) readInitial(ctx context.Context, steps []initialStep, sealed
 	for i := range steps {
 		byID[steps[i].id] = &steps[i]
 	}
-	if len(steps) == 0 || len(byID) != len(steps) {
+	if len(byID) != len(steps) {
 		return nil, artifact.ErrInvalid
 	}
 	rows, err := m.control.QueryContext(ctx, `SELECT RUN_ID,STEP_ID,EXPECTED_HASH,STEP_STATE,PHYSICAL_ID FROM DDL_STEPS`)
@@ -107,7 +107,7 @@ func (m *migration) readInitial(ctx context.Context, steps []initialStep, sealed
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	fresh := len(byID) == len(steps)
+	fresh := len(steps) > 0 && len(byID) == len(steps)
 	if !fresh && len(byID) > 0 || fresh && sealed {
 		return nil, artifact.ErrInvalid
 	}
@@ -380,14 +380,17 @@ func (m *migration) activate(ctx context.Context, b load.Binding, p plan.Plan, s
 	if err := m.Check(ctx); err != nil {
 		return err
 	}
+	if err := m.precompileViews(ctx, p); err != nil {
+		return err
+	}
 	activationCheckpoint()
-	if err := m.startLoading(ctx, steps); err != nil {
+	if err := m.startLoading(ctx, steps, p.Views()); err != nil {
 		return errors.Join(load.ErrUnknown, err)
 	}
 	return nil
 }
 
-func (m *migration) startLoading(ctx context.Context, steps []initialStep) error {
+func (m *migration) startLoading(ctx context.Context, steps []initialStep, views []plan.Entry) error {
 	tx, err := m.control.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err
@@ -439,6 +442,12 @@ func (m *migration) startLoading(ctx context.Context, steps []initialStep) error
 					}
 				}
 			}
+		}
+	}
+	for _, o := range views {
+		if err := exactlyOne(tx.ExecContext(ctx, `INSERT INTO DDL_STEPS (RUN_ID,STEP_ID,EXPECTED_HASH,STEP_STATE)
+ VALUES (?,?,?,'PENDING')`, run, o.StableID, o.Conversion.SelectHash)); err != nil {
+			return err
 		}
 	}
 	if err := exactlyOne(tx.ExecContext(ctx, "UPDATE MIGRATION_JOBS SET JOB_STATE='LOADING' WHERE JOB_STATE='PREPARING' AND "+ownerWhere, ownerArgs(m.owner)...)); err != nil {

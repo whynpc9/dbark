@@ -47,6 +47,7 @@ type Target struct {
 }
 
 type Policy struct {
+	ViewOverrides      []ViewOverride      `yaml:"view_overrides" json:"view_overrides,omitempty"`
 	Consistency        string              `yaml:"consistency" json:"consistency"`
 	ExistingObjects    string              `yaml:"existing_objects" json:"existing_objects"`
 	Unsupported        string              `yaml:"unsupported" json:"unsupported"`
@@ -63,6 +64,7 @@ type Policy struct {
 }
 
 type Verification struct {
+	Views       string `yaml:"views" json:"views,omitempty"`
 	Level       string `yaml:"level" json:"level"`
 	ContentMode string `yaml:"content_mode" json:"content_mode"`
 	SourceProof string `yaml:"source_proof" json:"source_proof"`
@@ -210,6 +212,9 @@ func (c *Config) validate(dir string, offline bool) error {
 	if err := c.Target.Credential.validate(dir); err != nil {
 		return err
 	}
+	if err := c.Policy.loadOverrides(dir); err != nil {
+		return err
+	}
 	p := c.Policy
 	if p.AllowLossy {
 		return errors.New("policy.allow_lossy must be false: lossy changes require individual approvals")
@@ -232,7 +237,7 @@ func (c *Config) validate(dir string, offline bool) error {
 		return errors.New("unsupported migration policy")
 	}
 	v := c.Verification
-	if (v.Level != "full" && v.Level != "sampled") || v.ContentMode != "sorted_row_digest_multiset" ||
+	if (v.Views != "" && v.Views != "compiled" && v.Views != "result_validated") || (v.Level != "full" && v.Level != "sampled") || v.ContentMode != "sorted_row_digest_multiset" ||
 		v.SourceProof != "independent_scan" || v.BucketBits < 1 || v.BucketBits > 16 {
 		return errors.New("unsupported verification settings")
 	}

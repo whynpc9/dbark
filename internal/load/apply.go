@@ -145,6 +145,20 @@ func (r *Run) continueLoad(ctx context.Context, dir string, src *capture.Reader,
 			return err
 		}
 	}
+	if len(src.Plan.ViewOrder) > 0 {
+		views, ok := dst.(interface {
+			FinalizeViews(context.Context, plan.Plan, func() error) error
+		})
+		if !ok {
+			return ErrViewPreflight
+		}
+		if err := views.FinalizeViews(ctx, src.Plan, src.CheckFreeze); err != nil {
+			return err
+		}
+		if err := src.CheckSource(ctx); err != nil {
+			return err
+		}
+	}
 	if err := dst.Loaded(ctx, len(m.Tables), r.CompletedChunks, r.LoadedRows); err != nil {
 		return err
 	}

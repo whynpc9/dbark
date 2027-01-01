@@ -220,6 +220,21 @@ func (r *Reader) sealExport(ctx context.Context, c config.Config, s *spool.Store
 		refs = append(refs, ref)
 		refs = append(refs, record.Data...)
 	}
+	if len(m.Views) > 0 {
+		// The independent view scans share the scratch budget with all
+		// completed table files, including those reused after interruption.
+		reader := *r
+		reader.Limits.TempDiskBudgetBytes -= s.Used()
+		for i, o := range reader.Plan.Views() {
+			same, _, err := reader.CheckView(ctx, o, m.Views[i])
+			if err != nil {
+				return Manifest{}, err
+			}
+			if !same {
+				return Manifest{}, artifact.ErrInvalid
+			}
+		}
+	}
 	root, err := artifact.Hash(index)
 	if err != nil {
 		return Manifest{}, err

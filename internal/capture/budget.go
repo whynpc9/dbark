@@ -177,12 +177,12 @@ func (r *Reader) admit() error {
 		return artifact.ErrInvalid
 	}
 	var widest int64
-	for _, o := range r.Plan.Tables() {
+	for _, o := range append(r.Plan.Tables(), r.Plan.Views()...) {
 		n, err := driverRow(o)
 		if err != nil {
 			return err
 		}
-		if o.BatchRows(l.BatchRows, r.Profile) < 1 {
+		if o.Kind != "view" && o.BatchRows(l.BatchRows, r.Profile) < 1 {
 			return &PreflightError{o.StableID, 0, "prepared_statement", ErrLimit}
 		}
 		widest = max(widest, n)

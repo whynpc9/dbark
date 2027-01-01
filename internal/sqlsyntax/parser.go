@@ -20,23 +20,7 @@ func Parse(src Source) (tree *Tree, err error) {
 			if !ok {
 				panic(v)
 			}
-			line, col := 1, 1
-			var prev rune
-			for _, c := range src.SQL[:r.span.Start] {
-				switch c {
-				case '\r':
-					line++
-					col = 1
-				case '\n':
-					if prev != '\r' {
-						line++
-					}
-					col = 1
-				default:
-					col++
-				}
-				prev = c
-			}
+			line, col := position(src.SQL[:r.span.Start])
 			tree = nil
 			err = &Rejection{r.span, src.ID, r.reason, line, col}
 		}
@@ -74,6 +58,30 @@ func Parse(src Source) (tree *Tree, err error) {
 		p.fail("unexpected_token")
 	}
 	return tree, nil
+}
+
+func position(text string) (int, int) {
+	return advancePosition(text, 1, 1)
+}
+
+func advancePosition(text string, line, col int) (int, int) {
+	var prev rune
+	for _, c := range text {
+		switch c {
+		case '\r':
+			line++
+			col = 1
+		case '\n':
+			if prev != '\r' {
+				line++
+			}
+			col = 1
+		default:
+			col++
+		}
+		prev = c
+	}
+	return line, col
 }
 
 func (p *parser) advance() token {

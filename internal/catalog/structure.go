@@ -155,7 +155,7 @@ func (s *Snapshot) structures(ctx context.Context, conn *sql.Conn, inScope map[i
 		if index, ok := inScope[id]; ok {
 			o := &s.Objects[index]
 			d.Kind = o.Kind
-			if version < FormatVersion || !d.SequenceDefault(def.String) {
+			if version < GeneratorVersion || !d.SequenceDefault(def.String) {
 				d.Parse(def.String)
 			}
 			if legacyRule != 0 {

@@ -219,6 +219,8 @@ func (r *Reader) initialize(ctx context.Context, c config.Config) error {
 		inv, err = catalog.InspectScopeSQLServer(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
 	} else if r.Plan.FormatVersion == plan.StructureVersion {
 		inv, err = catalog.InspectStructureSQLServer(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
+	} else if r.Plan.FormatVersion < plan.ViewVersion {
+		inv, err = catalog.InspectGeneratorSQLServer(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
 	} else {
 		inv, err = catalog.InspectSQLServer(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
 	}

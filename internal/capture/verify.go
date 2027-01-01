@@ -25,6 +25,26 @@ func (r *Reader) Count(ctx context.Context, o plan.Entry) (int64, error) {
 	}
 	defer conn.Close()
 	var n int64
+	if o.Kind == "view" {
+		rows, err := source.ViewRows(ctx, conn, "SELECT COUNT_BIG(*) FROM "+o.Qualified())
+		if err != nil {
+			return 0, r.sourceError(ctx, err)
+		}
+		defer rows.Close()
+		if !rows.Next() {
+			if rows.Err() != nil {
+				return 0, r.sourceError(ctx, rows.Err())
+			}
+			return 0, ErrValue
+		}
+		if err := rows.Scan(&n); err != nil {
+			return 0, r.sourceError(ctx, err)
+		}
+		if rows.Next() {
+			return 0, ErrValue
+		}
+		return n, r.sourceError(ctx, rows.Err())
+	}
 	ctx, check := source.CheckMessages(ctx)
 	err = conn.QueryRowContext(ctx, "SELECT COUNT_BIG(*) FROM "+o.Qualified()).Scan(&n)
 	if err != nil {

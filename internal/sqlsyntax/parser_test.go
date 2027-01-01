@@ -252,6 +252,16 @@ func FuzzParse(f *testing.F) {
 			for _, k := range []sqlsyntax.Kind{sqlsyntax.View, sqlsyntax.Default, sqlsyntax.Check, sqlsyntax.Generated} {
 				src := sqlsyntax.Source{Dialect: d, Kind: k, SQL: sql}
 				tree, err := sqlsyntax.Parse(src)
+				if k == sqlsyntax.View {
+					v := sqlsyntax.FreezeView(src)
+					if f := v.Failure; f != nil {
+						if len(v.Tokens) != 0 || f.Start < 0 || f.End < f.Start || f.End > len(sql) || f.Line < 1 || f.Column < 1 {
+							t.Fatal("invalid frozen rejection")
+						}
+					} else if err != nil || !reflect.DeepEqual(tree.Query, v.Query(d)) {
+						t.Fatal("frozen view changed the parse tree")
+					}
+				}
 				if err != nil {
 					var r *sqlsyntax.Rejection
 					if tree != nil || !errors.As(err, &r) || r.Start < 0 || r.End < r.Start || r.End > len(sql) || r.Line < 1 || r.Column < 1 {

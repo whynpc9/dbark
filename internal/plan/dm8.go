@@ -8,6 +8,7 @@ import (
 
 	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/profile"
+	"github.com/whynpc9/dbark/internal/sqlsyntax"
 )
 
 // This route uses prepared inserts and reconciles DDL through the catalog.
@@ -46,6 +47,9 @@ func dm8Target(namespace string, r profile.Report, objects []catalog.Object, ver
 			t.InlineBytes = r.Profile.Capabilities["max_inline_row_bytes"].VerifiedBytes
 		}
 		for _, o := range objects {
+			if version >= ViewVersion && o.Kind == "view" {
+				t.Required = append(t.Required, sqlsyntax.Grammar)
+			}
 			if version >= GeneratorVersion && o.Generator != nil {
 				capability := "identity_explicit_insert"
 				if o.Kind == "sequence" {

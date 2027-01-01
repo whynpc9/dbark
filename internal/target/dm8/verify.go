@@ -109,12 +109,18 @@ type scope struct {
 	tables, chunks, indexes int
 }
 
-func (m *migration) scope(ctx context.Context, p plan.Plan, whole wholeInventory) (s scope, err error) {
+func (m *migration) scope(ctx context.Context, p plan.Plan, whole wholeInventory, viewShapes []verify.ViewShape) (s scope, err error) {
 	// Indexes and constraints are checked separately from the object name set.
 	expected := map[string]bool{"MIGRATION_JOBS": true, "TABLE_GENERATIONS": true, "CHUNK_RECEIPTS": true,
 		"TABLE_RECEIPTS": true, "DDL_STEPS": true}
 	entries := p.Tables()
-	stepCount := len(entries) + len(whole.retained) + len(whole.current)
+	views := map[string]bool{}
+	for i, o := range p.Views() {
+		if viewShapes[i].PhysicalID > 0 {
+			views[o.PhysicalName()] = true
+		}
+	}
+	stepCount := len(viewShapes) + len(entries) + len(whole.retained) + len(whole.current)
 	for _, name := range whole.retained {
 		expected[name] = true
 	}
@@ -153,6 +159,11 @@ func (m *migration) scope(ctx context.Context, p plan.Plan, whole wholeInventory
 		}
 		switch kind {
 		case "INDEX", "CONSTRAINT":
+		case "VIEW":
+			if !views[name] {
+				s.exact = false
+			}
+			delete(views, name)
 		case "SEQUENCE":
 			if !sequences[name] {
 				s.exact = false
@@ -173,7 +184,7 @@ func (m *migration) scope(ctx context.Context, p plan.Plan, whole wholeInventory
 	if err := rows.Close(); err != nil {
 		return s, err
 	}
-	if len(expected) != 0 || len(sequences) != 0 {
+	if len(expected) != 0 || len(sequences) != 0 || len(views) > 0 {
 		s.exact = false
 	}
 	var jobs, gens, ddl, invalid int
@@ -208,7 +219,12 @@ func (m *migration) Inventory(ctx context.Context, r load.Run, p plan.Plan, seal
 	if wholeErr != nil && !errors.Is(wholeErr, artifact.ErrInvalid) && !errors.Is(wholeErr, target.ErrReceipt) {
 		return result, wholeErr
 	}
-	scope, err := m.scope(ctx, p, whole)
+	views, err := m.viewInventory(ctx, p, true, true)
+	if err != nil {
+		return result, err
+	}
+	result.Views = views
+	scope, err := m.scope(ctx, p, whole, views)
 	if err != nil {
 		return result, err
 	}
@@ -219,6 +235,13 @@ func (m *migration) Inventory(ctx context.Context, r load.Run, p plan.Plan, seal
 	}
 	result.ExactScope = wholeErr == nil && len(whole.staged) == 0 && scope.exact && scope.tables == len(entries) &&
 		r.CompletedChunks == active && scope.chunks == active+whole.oldBatches
+	// Recovery allows a pending view to be absent. Verification requires
+	// every published view to have a live physical identity.
+	for _, view := range views {
+		if view.PhysicalID <= 0 {
+			result.ExactScope = false
+		}
+	}
 
 	for i, o := range entries {
 		shape, err := m.inspectTable(ctx, o)
