@@ -3,14 +3,24 @@
 package main_test
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/capture"
+	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/load"
+	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/target/dm8"
 	"github.com/whynpc9/dbark/internal/testkit"
+	"github.com/whynpc9/dbark/internal/value"
 	"github.com/whynpc9/dbark/internal/verify"
 )
 
@@ -80,9 +90,12 @@ INSERT INTO dbo.check9 VALUES
 		t.Fatal(err)
 	}
 	m.cli(t, 2, "verify", "--level", "sampled", "--run-dir", "run")
+	m.cli(t, 2, "verify", "--level", "full", "--level", "sampled", "--run-dir", "run")
+	writeFile(t, m.file("weakened.yaml"), []byte(strings.Replace(m.yaml, "verification: {", "verification: {level: sampled, ", 1)))
+	m.cli(t, 7, "verify", "--level", "sampled", "--config", "weakened.yaml", "--run-dir", "run")
 	loaded, err := load.Read(m.file("run"))
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || loaded.Status != "DATA_LOADED" {
+		t.Fatal("a runtime override changed the run", err)
 	}
 	t.Run("preserve unrelated output", func(t *testing.T) {
 		path := m.file("run/verify.json")
@@ -146,7 +159,7 @@ INSERT INTO dbo.check9 VALUES
 		name, change, restore string
 		count                 int64
 	}{
-		{"extra outside source range", `INSERT INTO DBARK_PROBE."check9" ("id","label") VALUES (9000,'outside')`,
+		{"extra outside source range", `INSERT INTO DBARK_PROBE."check9" ("id","label") VALUES (9000,'NEVER_LOG_DIAG')`,
 			`DELETE FROM DBARK_PROBE."check9" WHERE "id"=9000`, 6},
 		{"missing row", `DELETE FROM DBARK_PROBE."check9" WHERE "id"=3`,
 			`INSERT INTO DBARK_PROBE."check9" ("id","label") VALUES (3,'X')`, 4},
@@ -165,6 +178,56 @@ INSERT INTO dbo.check9 VALUES
 				diff.Source.Digest == diff.Target.Digest || len(diff.Differences) == 0 ||
 				!slices.Contains(diff.Problems, "content_mismatch") {
 				t.Fatal("undetected target damage")
+			}
+			if diff.Diagnosis != "integer_primary_key" || diff.Truncated {
+				t.Fatal("missing key proof")
+			}
+			var fingerprint string
+			for _, bucket := range diff.Differences {
+				if len(bucket.Rows) != 1 || bucket.ID != nil || len(bucket.Fingerprint) != 64 {
+					t.Fatal("missing or unsafe bucket details")
+				}
+				row := bucket.Rows[0]
+				if len(row.Fingerprint) != 64 || fingerprint != "" && fingerprint != row.Fingerprint {
+					t.Fatal("failed to pair changed key")
+				}
+				fingerprint = row.Fingerprint
+				if test.count == 6 && (row.Kind != "extra_target" || row.SourceRows != 0 || row.TargetRows != 1) ||
+					test.count == 4 && (row.Kind != "missing_target" || row.SourceRows != 1 || row.TargetRows != 0) ||
+					test.count == 5 && (row.Kind != "changed" || !slices.Equal(row.Columns, []int{2})) {
+					t.Fatal("incorrect diagnosis")
+				}
+			}
+			details := func() verify.Details {
+				t.Helper()
+				d, err := verify.ReadDiagnostics(m.file("run"), "KEY8", loaded)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return d
+			}
+			if len(details().Values) != 0 {
+				t.Fatal("unauthorized values")
+			}
+			if test.count == 6 {
+				m.cli(t, 6, "verify", "--run-dir", "run", "--diagnostic-values")
+				m.safe(t, readFile(t, m.file("run/verify.json")))
+				path := m.file("run/verify-details.enc")
+				info, err := os.Stat(path)
+				if err != nil || info.Mode().Perm() != 0600 || strings.Contains(readFile(t, path), "NEVER_LOG_DIAG") {
+					t.Fatal("unsafe diagnostic file")
+				}
+				d := details()
+				if len(d.Values) != 1 || d.Values[0].Fingerprint != fingerprint || d.Values[0].Source != nil || !bytes.Contains(d.Values[0].Target, []byte("NEVER_LOG_DIAG")) {
+					t.Fatal("authorized diagnosis did not match the affected row")
+				}
+				m.verify(t, 6)
+				if len(details().Values) != 0 {
+					t.Fatal("stale values from previous authorization")
+				}
+				t.Run("change during diagnosis", func(t *testing.T) {
+					m.checkChangedReread(t, dest, sealed, index)
+				})
 			}
 			dest.AssertSQL(t, `EXISTS (SELECT 1 FROM DBARK_PROBE.MIGRATION_JOBS WHERE JOB_STATE='BLOCKED')`)
 		})
@@ -232,4 +295,177 @@ UPDATE dbo.check9 SET label=N'X' WHERE id=3`)
 COMMIT;`)
 		m.cli(t, 3, "verify", "--run-dir", "run")
 	})
+}
+
+type changingTarget struct {
+	verify.Target
+	change func()
+}
+
+func (d changingTarget) ScanByKey(ctx context.Context, o plan.Entry, visit func([]any) error) error {
+	d.change()
+	return d.Target.ScanByKey(ctx, o, visit)
+}
+
+// Change the persisted row after both primary scans and the second COUNT.
+// Matching row counts cannot make the newly observed values trustworthy.
+func (m migration) checkChangedReread(t *testing.T, db testkit.DM8, sealed capture.Manifest, index int) {
+	for _, entry := range m.env {
+		name, v, _ := strings.Cut(entry, "=")
+		t.Setenv(name, v)
+	}
+	cfg, err := config.Load(m.file("migration.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := m.file("run")
+	run, err := load.Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	src, err := capture.OpenRun(ctx, cfg, m.plan, m.file("freeze.json"), dir, sealed.Epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	dst, err := dm8.OpenVerifier(ctx, cfg.Target, src.Profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dst.Close()
+	changed := false
+	testTarget := changingTarget{dst, func() {
+		db.Admin(t, `UPDATE DBARK_PROBE."check9" SET "label"='NEVER_LOG_CHANGED' WHERE "id"=9000;
+COMMIT;`)
+		changed = true
+	}}
+	report, err := verify.Execute(ctx, dir, run, cfg, src, sealed, testTarget, verify.Options{DiagnosticValues: true})
+	if !changed || !errors.Is(err, verify.ErrMismatch) || report.Status != "BLOCKED" {
+		t.Fatal("reread drift was not blocked", err)
+	}
+	doc, err := verify.ReadDiagnostics(dir, "KEY8", run)
+	if err != nil || len(doc.Values) != 0 || len(doc.Tables) <= index || !slices.Contains(doc.Tables[index].Problems, "diagnosis_incomplete") ||
+		len(doc.Tables[index].Differences) != 1 || len(doc.Tables[index].Differences[0].Rows) != 0 {
+		t.Fatal("published partial rows or lost the original mismatch", err)
+	}
+}
+
+// V14. Rehearsal results must agree in the command, report, cache and
+// authoritative target, including after a rerun with the default flags.
+func TestVerifySQLServerDM8Sampled(t *testing.T) {
+	if os.Getenv("DBARK_INTEGRATION") != "1" || os.Getenv("DBARK_DM8_INTEGRATION") != "1" {
+		t.Skip("run make integration-verify")
+	}
+	dest := testkit.StartDM8(t)
+	dsn, root := dest.Gateway(t)
+	m := prepare(t, testkit.BuildTagged(t, "dbark", "dm8"), dsn, root)
+	fullHash := m.plan.PlanHash
+	m.db.SQL(t, `INSERT dbark8.dbo.empty8 (id)
+SELECT TOP (32) ROW_NUMBER() OVER (ORDER BY object_id) FROM dbark8.sys.all_objects ORDER BY object_id`)
+	m.dir = t.TempDir()
+	m.yaml = strings.Replace(m.yaml, "security: {", "verification: {level: sampled}\nsecurity: {spool_dir: scratch, ", 1)
+	m.approve(t)
+	if m.plan.PlanHash == fullHash || m.plan.Verification.Level != "sampled" {
+		t.Fatal("sample not approved")
+	}
+	m.capture(t, "capture.json", 0)
+	m.cli(t, 0, m.applyArgs("run")...)
+	if err := os.Rename(m.file("approved"), m.file("plan")); err != nil {
+		t.Fatal(err)
+	}
+	m.cli(t, 2, "verify", "--run-dir", "run", "--level", "full")
+	// Choose an actual omitted source row and replacement, using the first
+	// digest byte independently of the sample selector for these 8-bit buckets.
+	index := -1
+	for i, o := range m.plan.Tables() {
+		if o.Name == "empty8" {
+			index = i
+		}
+	}
+	if index < 0 || m.plan.Verification.BucketBits != 8 {
+		t.Fatal("missing rehearsal fixture")
+	}
+	o := m.plan.Tables()[index]
+	enc, err := value.New(o.StableID, m.plan.Rules, o.Columns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucket := func(id int) byte {
+		h, err := enc.RowHash([]any{int64(id)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h[0]
+	}
+	in, out, replacement := 1, 0, 0
+	for i := 2; i <= 32; i++ {
+		if bucket(i) < bucket(in) {
+			in = i
+		}
+	}
+	for i := 1; i <= 32; i++ {
+		if bucket(i)%16 != bucket(in)%16 {
+			out = i
+			break
+		}
+	}
+	for i := 1000; i < 1100; i++ {
+		if bucket(i)%16 != bucket(in)%16 {
+			replacement = i
+			break
+		}
+	}
+	if out == 0 || replacement == 0 {
+		t.Fatal("expected a strict subset")
+	}
+	move := func(from, to int) {
+		dest.Admin(t, `UPDATE DBARK_PROBE."empty8" SET "id"=`+strconv.Itoa(to)+` WHERE "id"=`+strconv.Itoa(from)+`;
+COMMIT;`)
+		dest.AssertSQL(t, `EXISTS (SELECT 1 FROM DBARK_PROBE."empty8" WHERE "id"=`+strconv.Itoa(to)+`)`)
+	}
+	for _, flags := range [][]string{{"--level", "sampled"}, nil} {
+		var result struct {
+			Status, Conclusion, Level string
+			Ready                     bool `json:"ready_for_cutover"`
+			Complete                  bool `json:"scope_complete"`
+		}
+		if json.Unmarshal([]byte(m.cli(t, 0, append([]string{"verify", "--run-dir", "run"}, flags...)...)), &result) != nil || result.Status != "SAMPLED" || result.Level != "sampled" || result.Conclusion != "sampled" || result.Ready || result.Complete {
+			t.Fatal("sample promoted to acceptance")
+		}
+		report := m.details(t, "run")
+		if report.Status != "SAMPLED" || report.ReadyForCutover || report.ScopeComplete || !slices.Contains(report.Unverified, "full_content_not_compared") {
+			t.Fatal("unsafe sample report")
+		}
+		for _, table := range report.Tables {
+			if table.Sample == nil || table.Sample.SourceRows != table.Sample.TargetRows || table.Source.ExactCount != table.Source.Scanned || table.Source.Scanned > 0 && table.Sample.SourceRows == 0 {
+				t.Fatal("sample coverage missing")
+			}
+		}
+		status := (recoveryCase{migration: m}).status(t)
+		if status.Status != "SAMPLED" || status.ReadyForCutover || len(status.Differences) != 0 {
+			t.Fatal("unsafe sampled target state")
+		}
+		dest.AssertSQL(t, `EXISTS (SELECT 1 FROM DBARK_PROBE.MIGRATION_JOBS WHERE JOB_STATE='SAMPLED')`)
+		if len(flags) != 0 {
+			move(out, replacement)
+		}
+	}
+	// The second rehearsal missed the out-of-sample change. Removing a
+	// selected row without changing the exact count must still fail.
+	move(in, out)
+	m.cli(t, 6, "verify", "--run-dir", "run")
+	bad := m.details(t, "run").Tables[index]
+	if bad.Source.ExactCount != 32 || bad.Target.ExactCount != 32 || bad.Sample.SourceRows != bad.Sample.TargetRows+1 ||
+		len(bad.Differences) != 1 || len(bad.Differences[0].Rows) != 1 || bad.Differences[0].Rows[0].Kind != "missing_target" {
+		t.Fatal("no diagnosis of sampled change")
+	}
+	move(out, in)
+	move(replacement, out)
+	dest.Admin(t, `INSERT INTO DBARK_PROBE."empty8" VALUES (9000);
+COMMIT;`)
+	m.cli(t, 6, "verify", "--run-dir", "run")
+	if r := m.details(t, "run"); r.ReadyForCutover || r.Status != "BLOCKED" || r.Level != "sampled" || r.Tables[index].Sample.Method != "all_buckets_count_mismatch" {
+		t.Fatal("rehearsal ignored an extra row")
+	}
 }

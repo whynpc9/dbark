@@ -155,6 +155,12 @@ func (r *Reader) initial(ctx context.Context) (Manifest, error) {
 			m.Tables = append(m.Tables, b.table)
 			continue
 		}
+		// A cursor can end cleanly after losing the last open-ended range.
+		// Its own partition totals cannot establish table coverage.
+		count, err := r.Count(ctx, o)
+		if err != nil {
+			return Manifest{}, err
+		}
 		evidence := scanEvidence{preflightRows, b.table.Preflight, nil}
 		if err := r.scan(ctx, o, Chunk{}, evidence, func(key int64, row decoded) error {
 			if err := observe(row); err != nil {
@@ -167,6 +173,9 @@ func (r *Reader) initial(ctx context.Context) (Manifest, error) {
 		// Empty tables also produce one (-inf,+inf) read and a receipt.
 		if err := b.finish(nil); err != nil {
 			return Manifest{}, err
+		}
+		if b.table.Rows != count {
+			return Manifest{}, target.ErrIncomplete
 		}
 		m.Tables = append(m.Tables, b.table)
 	}

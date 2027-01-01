@@ -371,7 +371,7 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, evidence 
 	if err != nil {
 		return r.sourceError(ctx, err)
 	}
-	stream := source.NewStream(rows, len(o.Columns))
+	stream := source.NewStream(scanCheckpoint(rows, evidence.purpose, bounds), len(o.Columns))
 	defer stream.Close()
 	var previous int64
 	seen, drift := false, false

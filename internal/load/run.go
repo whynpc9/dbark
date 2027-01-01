@@ -144,7 +144,7 @@ func Read(dir string) (Run, error) {
 
 func (r *Run) VerificationState(dir, status string) error {
 	switch status {
-	case "VERIFYING", "BLOCKED", "READY_FOR_CUTOVER":
+	case "VERIFYING", "BLOCKED", "SAMPLED", "READY_FOR_CUTOVER":
 		return r.save(dir, status)
 	}
 	return artifact.ErrInvalid

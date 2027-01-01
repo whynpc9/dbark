@@ -27,7 +27,7 @@ type Status struct {
 
 func validStatus(s string) bool {
 	switch s {
-	case "PREPARING", "LOADING", "DATA_LOADED", "VERIFYING", "BLOCKED", "READY_FOR_CUTOVER", "PAUSED", "RECOVERY_REQUIRED":
+	case "PREPARING", "LOADING", "DATA_LOADED", "VERIFYING", "BLOCKED", "SAMPLED", "READY_FOR_CUTOVER", "PAUSED", "RECOVERY_REQUIRED":
 		return true
 	}
 	return false

@@ -12,7 +12,8 @@ import (
 	"github.com/whynpc9/dbark/internal/value"
 )
 
-const FormatVersion = 6
+const FormatVersion = 7
+const fingerprintVersion = 6
 const generatorVersion = 5
 
 type Evidence = multiset.Evidence
@@ -30,7 +31,7 @@ type Loss struct {
 	ApprovalHash string `json:"approval_hash"`
 }
 
-var ErrMismatch = errors.New("full verification found differences")
+var ErrMismatch = errors.New("verification found differences")
 
 // TargetShape describes the observed catalog. The receipt checks establish
 // transfer completion only. They never supply the content evidence.
@@ -80,10 +81,11 @@ func (g Generator) validated() bool {
 }
 
 type Difference struct {
-	ID          *int   `json:"bucket_id,omitempty"`
-	Fingerprint string `json:"bucket_fingerprint,omitempty"`
-	SourceRows  int64  `json:"source_rows"`
-	TargetRows  int64  `json:"target_rows"`
+	ID          *int            `json:"bucket_id,omitempty"`
+	Fingerprint string          `json:"bucket_fingerprint,omitempty"`
+	SourceRows  int64           `json:"source_rows"`
+	TargetRows  int64           `json:"target_rows"`
+	Rows        []RowDifference `json:"rows,omitempty"`
 }
 
 type Table struct {
@@ -97,7 +99,10 @@ type Table struct {
 	CaptureMatched    bool         `json:"source_matches_capture"`
 	Source            *Evidence    `json:"source,omitempty"`
 	Target            *Evidence    `json:"target,omitempty"`
+	Sample            *Sample      `json:"sample,omitempty"`
 	Differences       []Difference `json:"difference_buckets"`
+	Diagnosis         string       `json:"diagnosis,omitempty"`
+	Truncated         bool         `json:"diagnosis_truncated,omitempty"`
 	Problems          []string     `json:"problems"`
 }
 
@@ -165,7 +170,7 @@ type Report struct {
 // A v1 report predates both fields. Omit only their zero values so strict
 // artifact decoding preserves v1 while a v2 no-loss report still writes [].
 func (r Report) compatibleWith(p plan.Plan) bool {
-	if r.FormatVersion < 4 && r.StructureChanges != nil || r.FormatVersion < generatorVersion && r.Generators != nil || r.FormatVersion < FormatVersion && r.Fingerprints != "" {
+	if r.FormatVersion < 4 && r.StructureChanges != nil || r.FormatVersion < generatorVersion && r.Generators != nil || r.FormatVersion < fingerprintVersion && r.Fingerprints != "" {
 		return false
 	}
 	switch r.FormatVersion {
@@ -177,8 +182,8 @@ func (r Report) compatibleWith(p plan.Plan) bool {
 		return p.FormatVersion < plan.StructureVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil
 	case 4:
 		return p.FormatVersion < plan.GeneratorVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil && r.StructureChanges != nil
-	case generatorVersion, FormatVersion:
-		if r.FormatVersion == generatorVersion && p.FormatVersion >= plan.PackageVersion || r.FormatVersion == FormatVersion && r.Fingerprints != fingerprintScheme {
+	case generatorVersion, fingerprintVersion, FormatVersion:
+		if r.FormatVersion == generatorVersion && p.FormatVersion >= plan.PackageVersion || r.FormatVersion >= fingerprintVersion && r.Fingerprints != fingerprintScheme {
 			return false
 		}
 		return r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil && r.StructureChanges != nil && r.Generators != nil
@@ -241,11 +246,13 @@ func newReport(r load.Run, p plan.Plan, m capture.Manifest) Report {
 
 func validate(r load.Run, p plan.Plan, m capture.Manifest) error {
 	switch r.Status {
-	case "DATA_LOADED", "VERIFYING", "READY_FOR_CUTOVER", "BLOCKED":
+	case "DATA_LOADED", "VERIFYING", "READY_FOR_CUTOVER", "SAMPLED", "BLOCKED":
 	default:
 		return artifact.ErrInvalid
 	}
-	if p.Verification.Level != "full" || p.Verification.SourceProof != "independent_scan" ||
+	if (p.Verification.Level != "full" && p.Verification.Level != "sampled") ||
+		r.Status == "READY_FOR_CUTOVER" && p.Verification.Level != "full" || r.Status == "SAMPLED" && p.Verification.Level != "sampled" ||
+		p.Verification.SourceProof != "independent_scan" ||
 		p.Verification.ContentMode != "sorted_row_digest_multiset" || p.Verification.BucketBits < 1 || p.Verification.BucketBits > 16 ||
 		r.ValidateInputs(p, m) != nil || len(r.UnknownChunks) != 0 {
 		return artifact.ErrInvalid

@@ -557,7 +557,7 @@ func TestDM8ReleaseExcludesFaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, literal := range []string{"DBARK_TEST_POINT", "DBARK_TEST_PROXY", "DBARK_TEST_CHUNK", "DBARK_PAUSED", "before_discovery", "wait_after_heap_block"} {
+	for _, literal := range []string{"DBARK_TEST_POINT", "DBARK_TEST_PROXY", "DBARK_TEST_CHUNK", "DBARK_PAUSED", "before_discovery", "wait_after_heap_block", "capture_short_cursor", "transfer_omit_tail", "transfer_abnormal_eof"} {
 		if bytes.Contains(data, []byte(literal)) {
 			t.Fatal("test-only injection present in release", literal)
 		}

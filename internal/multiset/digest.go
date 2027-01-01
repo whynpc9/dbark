@@ -33,6 +33,11 @@ type Summary struct {
 	Peak    int64
 }
 
+// BucketID is shared by full comparison, rehearsals and failure diagnosis.
+func BucketID(row value.Hash, bits int) int {
+	return int(binary.BigEndian.Uint16(row[:2]) >> (16 - bits))
+}
+
 func number(h hash.Hash, n int64) {
 	h.Write(binary.BigEndian.AppendUint64(nil, uint64(n)))
 }
@@ -67,7 +72,7 @@ func digest(ctx context.Context, s *sorter, schema value.Hash, bits int) (Summar
 		}
 	}
 	err := s.sorted(ctx, func(row value.Hash) error {
-		target := int(binary.BigEndian.Uint16(row[:2]) >> (16 - bits))
+		target := BucketID(row, bits)
 		if target < id {
 			return artifact.ErrInvalid
 		}

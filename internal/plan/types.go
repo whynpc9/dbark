@@ -38,6 +38,26 @@ func basicType(name string) bool {
 	return false
 }
 
+// OrderedIntegerKey recognizes only an exact, non-null, single-column
+// integer primary key with the original native mapping on both sides.
+// Older plans without a typed proof use the unordered comparison.
+func (o Entry) OrderedIntegerKey() (int, bool) {
+	if len(o.PrimaryKey) != 1 || o.Direct != nil || o.Spool || len(o.Mappings) != len(o.Columns) {
+		return 0, false
+	}
+	for i, c := range o.Columns {
+		if c.Name != o.PrimaryKey[0] || c.Nullable {
+			continue
+		}
+		m := o.Mappings[i]
+		want := mapping(o.Physical().Columns[i])
+		return i, (want.Canonical.Kind == "int" || want.Canonical.Kind == "uint") &&
+			m.Column == c.Ordinal && m.Source == c.Type && m.Target == want.Target && m.Canonical == want.Canonical &&
+			m.Read == want.Read && m.Bind == want.Bind && m.Decision == Auto && m.LossPolicy == "exact_only" && !m.Narrowing && m.Transform == nil
+	}
+	return 0, false
+}
+
 func mapping(c catalog.Column) Mapping {
 	m := Mapping{Column: c.Ordinal, Source: c.Type, Encoding: value.Version, Rules: Rules, LossPolicy: "exact_only",
 		Read: "native", Bind: "native", Preflight: "integer_range", Decision: Blocked}

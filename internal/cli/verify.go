@@ -23,9 +23,17 @@ func verifyRun(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	f.SetOutput(io.Discard)
 	var paths runFiles
 	paths.flags(f, true)
-	level := f.String("level", "full", "verification level")
-	if f.Parse(args) != nil || f.NArg() != 0 || paths.dir == "" || *level != "full" || paths.config == "" || !paths.valid(f) {
-		fmt.Fprintln(stderr, "usage: dbark verify --run-dir DIR --level full [--config FILE] [--package DIR | --plan FILE --capture FILE --freeze-evidence FILE]")
+	var level string
+	f.Func("level", "assert the approved verification level", func(s string) error {
+		if level != "" || (s != "full" && s != "sampled") {
+			return errors.New("invalid verification level")
+		}
+		level = s
+		return nil
+	})
+	values := f.Bool("diagnostic-values", false, "include differing canonical values in encrypted verify-details.enc")
+	if f.Parse(args) != nil || f.NArg() != 0 || paths.dir == "" || paths.config == "" || !paths.valid(f) {
+		fmt.Fprintln(stderr, "usage: dbark verify --run-dir DIR [--level full|sampled] [--diagnostic-values] [--config FILE] [--package DIR | --plan FILE --capture FILE --freeze-evidence FILE]")
 		return Usage
 	}
 	if openVerifier == nil {
@@ -35,6 +43,10 @@ func verifyRun(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	c, err := paths.loadConfig(false)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
+		return Usage
+	}
+	if level != "" && level != c.Verification.Level {
+		fmt.Fprintln(stderr, "verification level must match the approved configuration")
 		return Usage
 	}
 	defer measureResources(c.Limits, stderr)()
@@ -60,8 +72,8 @@ func verifyRun(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return transferError(stderr, err, Blocked)
 	}
 	defer dst.Close()
-	fmt.Fprintln(stderr, "verifying complete source and target tables with independent counts")
-	report, err := verify.Full(ctx, paths.dir, run, c, src, m, dst)
+	fmt.Fprintln(stderr, "verifying with independent counts and", src.Plan.Verification.Level, "content comparison")
+	report, err := verify.Execute(ctx, paths.dir, run, c, src, m, dst, verify.Options{DiagnosticValues: *values})
 	if report.RunID != "" {
 		result := struct {
 			Result
@@ -83,7 +95,7 @@ func verifyRun(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	case err == nil:
 		return OK
 	case errors.Is(err, verify.ErrMismatch), errors.Is(err, value.ErrValue), errors.Is(err, capture.ErrValue):
-		fmt.Fprintln(stderr, "full verification failed; inspect verify.json")
+		fmt.Fprintln(stderr, "verification failed; inspect verify.json")
 		return VerifyFailed
 	case errors.Is(err, verify.ErrBudget):
 		fmt.Fprintln(stderr, "verification memory or temporary disk budget exceeded")

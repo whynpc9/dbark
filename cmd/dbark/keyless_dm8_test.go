@@ -296,6 +296,22 @@ ALTER TABLE DBARK_PROBE."moved17" RENAME TO "events17";`)
 			!slices.Contains(r.Problems, "content_mismatch") || slices.Contains(r.Problems, "row_count_mismatch") != (count != 7) {
 			t.Fatal("incorrect multiplicity evidence", count, r.Problems)
 		}
+		if r.Diagnosis != "canonical_row" || r.Truncated {
+			t.Fatal("heap not compared by complete canonical row")
+		}
+		var excess, deficit int64
+		for _, b := range r.Differences {
+			for _, g := range b.Rows {
+				if g.Kind != "multiplicity" || len(g.Fingerprint) != 64 || len(g.Columns) != 0 {
+					t.Fatal("fabricated heap key or column")
+				}
+				excess += max(g.TargetRows-g.SourceRows, 0)
+				deficit += max(g.SourceRows-g.TargetRows, 0)
+			}
+		}
+		if excess != 1 && count >= 7 || deficit != 1 && count <= 7 || excess-deficit != count-7 {
+			t.Fatal("wrong duplicate counts", excess, deficit)
+		}
 	}
 	const addSeven = `INSERT INTO DBARK_PROBE."events17" VALUES(7,9,1);
 `
