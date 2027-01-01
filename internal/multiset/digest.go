@@ -93,14 +93,38 @@ func digest(ctx context.Context, s *sorter, schema value.Hash, bits int) (Summar
 
 type Scan func(func([]any) error) error
 
+const maxPageRows = 1 << 15
+
+func sortOverhead(bits int) int64 { return (128 << bits) + (128 << 10) }
+
+// Reservation includes both bucket summaries and all merge buffers. Only
+// one sort is active at once, even during generation transfer and readback.
+func Reservation(limits config.Limits, bits int) (int64, error) {
+	if bits < 1 || bits > 16 {
+		return 0, artifact.ErrInvalid
+	}
+	memory := limits.MemoryBudgetBytes
+	if limits.SortMemoryBytes > 0 {
+		memory = min(memory, limits.SortMemoryBytes)
+	}
+	base := sortOverhead(bits)
+	if memory < base+8*sha256.Size {
+		return 0, ErrBudget
+	}
+	return min(memory, base+maxPageRows*8*sha256.Size), nil
+}
+
 func Measure(ctx context.Context, root *os.Root, limits config.Limits, bits int, enc value.Encoder, count int64, read Scan) (out Summary, err error) {
 	if count < 0 || bits < 1 || bits > 16 {
 		return Summary{}, artifact.ErrInvalid
 	}
 	// Keep both sides' bucket summaries and reserve space for the merge
 	// cursors, output page, ciphertext and a single decoded row.
-	available := limits.MemoryBudgetBytes - (128 << bits) - (128 << 10)
-	pageRows := int(min(1<<15, available/(8*sha256.Size)))
+	memory, err := Reservation(limits, bits)
+	if err != nil {
+		return Summary{}, err
+	}
+	pageRows := int((memory - sortOverhead(bits)) / (8 * sha256.Size))
 	s, err := newSorter(root, pageRows, limits.TempDiskBudgetBytes)
 	if err != nil {
 		return Summary{}, err

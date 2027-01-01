@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/binary"
+	"errors"
 	"io"
 	"math"
 	"reflect"
@@ -41,7 +42,7 @@ func TestBlockTypedRoundTrip(t *testing.T) {
 	if other.Decode(bytes.NewReader(out.Bytes()), maxFrame, maxFrame, skip) == nil {
 		t.Fatal("wrong block")
 	}
-	if b.Decode(bytes.NewReader(out.Bytes()), maxFrame, 4, skip) == nil {
+	if err := b.Decode(bytes.NewReader(out.Bytes()), maxFrame, 4, skip); !errors.Is(err, ErrLimit) {
 		t.Fatal("oversized value")
 	}
 	gz, _ := gzip.NewReader(bytes.NewReader(out.Bytes()))

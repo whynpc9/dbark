@@ -199,11 +199,17 @@ func (a *archiveReader) scan(ctx context.Context, r *Reader, o plan.Entry, c Chu
 		ref := t.Data[n]
 		block := t.block(r, o, n)
 		d := newDigest(o.StableID)
+		meter := r.transactions(o, false)
 		actual, err := a.store.Read(ref.Name, func(in io.Reader) error {
 			maxFrame := min(r.Limits.MemoryBudgetBytes/int64(r.Limits.Workers), r.Profile.Profile.Capabilities["max_verified_row_bytes"].VerifiedBytes+int64(16*len(o.Columns)))
 			return block.Decode(in, maxFrame, r.Limits.MaxValueBytes, func(values []any) error {
 				if err := ctx.Err(); err != nil {
 					return err
+				}
+				if d.rows%128 == 0 {
+					if err := r.checkMemory(); err != nil {
+						return err
+					}
 				}
 				row, err := r.validateRow(o, values, observed, true)
 				if err != nil {
@@ -220,6 +226,9 @@ func (a *archiveReader) scan(ctx context.Context, r *Reader, o plan.Entry, c Chu
 					previous, seen = key, true
 				}
 				if err := d.add(row.original); err != nil {
+					return err
+				}
+				if err := meter.add(row); err != nil {
 					return err
 				}
 				return visit(key, row)
@@ -340,7 +349,7 @@ func openArchive(ctx context.Context, c config.Config, path, mode, approved stri
 			return nil, Manifest{}, err
 		}
 	}
-	s, err := spool.Open(path, c.Security.EncryptionKeyEnv, false, c.Limits)
+	s, err := spool.Open(path, c.Security.EncryptionKeyEnv, false, spoolLimits(c.Limits))
 	if err != nil {
 		return nil, Manifest{}, err
 	}
@@ -363,6 +372,9 @@ func openArchive(ctx context.Context, c config.Config, path, mode, approved stri
 		return nil, Manifest{}, artifact.ErrInvalid
 	}
 	p, err := sealed.Plan.Embedded(approved)
+	if err == nil && p.Chunking.MaxBytes > 0 && p.Chunking.MaxBytes != c.Limits.ChunkMaxBytes {
+		return nil, Manifest{}, ErrChunkLimit
+	}
 	if err != nil || m.Validate(p) != nil || !p.MatchesConfig(c) {
 		return nil, Manifest{}, artifact.ErrInvalid
 	}
@@ -382,14 +394,22 @@ func openArchive(ctx context.Context, c config.Config, path, mode, approved stri
 	a := newArchive(s)
 	a.path, a.approved = path, hash
 	r := &Reader{archive: a, Plan: p, Profile: report, Epoch: ep, Limits: c.Limits, SpoolDir: c.Security.SpoolDir}
+	if err := r.admit(); err != nil {
+		return nil, Manifest{}, err
+	}
 	// The package remains on disk throughout preflight, load and verify.
 	// spool.Open already checked its size against the original budget.
 	r.Limits.TempDiskBudgetBytes -= s.Used()
 	var start startFile
 	initial, err := s.ReadJSON(spool.Start, &start)
-	if err != nil || initial != sealed.Index.Start || !start.matches(p, s.ID, mode, m.Archive.Folder) ||
-		r.CheckEpoch(start.Base.Epoch) != nil {
+	if err != nil {
+		return nil, Manifest{}, err
+	}
+	if initial != sealed.Index.Start || !start.matches(p, s.ID, mode, m.Archive.Folder) {
 		return nil, Manifest{}, artifact.ErrInvalid
+	}
+	if err := r.CheckEpoch(start.Base.Epoch); err != nil {
+		return nil, Manifest{}, err
 	}
 	a.refs = []spool.Ref{initial, last}
 	count := 0
@@ -407,7 +427,10 @@ func openArchive(ctx context.Context, c config.Config, path, mode, approved stri
 		}
 		var t tableIndex
 		ref, err := s.ReadJSON(tableName(o.StableID), &t)
-		if err != nil || ref != sealed.Index.Tables[count] || !equalTable(t.Table, m.Tables[i]) ||
+		if err != nil {
+			return nil, Manifest{}, err
+		}
+		if ref != sealed.Index.Tables[count] || !equalTable(t.Table, m.Tables[i]) ||
 			a.add(r, o, t, ref, initial.SHA256) != nil || t.Table.Rows > math.MaxInt64-total {
 			return nil, Manifest{}, artifact.ErrInvalid
 		}

@@ -66,7 +66,7 @@ func run(ctx context.Context, adapter string, d profile.Driver, engine backend, 
 	f := &fixture{engine: engine, queries: engine.queries(), control: c, address: address}
 	f.exercise(ctx, r, n)
 	if rss := target.PeakRSS(); rss > 0 {
-		r.Record("process_peak_rss", profile.Supported, "process high-water mark before publication, not a memory bound", "Linux getrusage RUSAGE_SELF")
+		r.Record("process_peak_rss", profile.Supported, "process high-water mark before publication, not a memory bound", "Linux /proc/self/status VmHWM")
 		r.VerifiedBytes("process_peak_rss", rss)
 	} else {
 		r.Record("process_peak_rss", profile.Unverified, "requires Linux process accounting", "not measured")

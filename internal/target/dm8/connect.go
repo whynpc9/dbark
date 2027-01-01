@@ -79,7 +79,7 @@ const options = "?autoCommit=true&maxRows=0&continueBatchOnError=false&batchAllo
 func (e endpoint) pool() *sql.DB {
 	db := sql.OpenDB(connector{e})
 	db.SetMaxIdleConns(0) // never recycle a session with an ambiguous outcome
-	db.SetMaxOpenConns(8)
+	db.SetMaxOpenConns(profile.DM8Connections)
 	return db
 }
 

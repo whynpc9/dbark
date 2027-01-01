@@ -130,8 +130,11 @@ func readCell(src *bytes.Buffer, maxValue int64) (any, error) {
 			return nil, artifact.ErrInvalid
 		}
 		n := int64(binary.BigEndian.Uint32(src.Next(4)))
-		if n > int64(src.Len()) || n > maxValue {
+		if n > int64(src.Len()) {
 			return nil, artifact.ErrInvalid
+		}
+		if n > maxValue {
+			return nil, ErrLimit
 		}
 		b := src.Next(int(n))
 		switch tag {

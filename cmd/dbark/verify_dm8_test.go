@@ -71,7 +71,7 @@ INSERT INTO dbo.check9 VALUES
 	m.dir = t.TempDir()
 	m.yaml = strings.Replace(m.yaml, "security: {", "verification: {bucket_bits: 3}\nsecurity: {spool_dir: scratch, ", 1)
 	// Two 32-byte records per sort page force non-power-of-two merge passes.
-	m.yaml = strings.Replace(m.yaml, "limits: {", "limits: {memory_budget_bytes: 132608, ", 1)
+	m.yaml = strings.Replace(m.yaml, "limits: {", "limits: {sort_memory_bytes: 132608, ", 1)
 	m.approve(t)
 
 	sealed := m.capture(t, "capture.json", 0)

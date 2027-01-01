@@ -37,6 +37,7 @@ func verifyRun(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		fmt.Fprintln(stderr, err)
 		return Usage
 	}
+	defer measureResources(c.Limits, stderr)()
 	run, err := load.Read(paths.dir)
 	if err != nil {
 		fmt.Fprintln(stderr, "invalid run identity")

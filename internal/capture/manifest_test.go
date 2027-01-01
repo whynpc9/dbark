@@ -149,12 +149,12 @@ func TestInvalidRangeEvenWithRecomputedIDs(t *testing.T) {
 
 func TestSpoolApprovalRequiresSealedUnorderedBlocks(t *testing.T) {
 	p, m := sample(t, []int64{1, 2}, 1)
-	p.FormatVersion = plan.FormatVersion
+	p.FormatVersion = plan.PackageVersion
 	p.Policy.NoStableKey = "table_spool"
 	p.Chunking.Strategy = "per_table"
 	p.Objects[0].Kind = "table"
 	p.Objects[0].Spool = true
-	m.FormatVersion = FormatVersion
+	m.FormatVersion = packageVersion
 	m.Tables[0].SpoolDigest = strings.Repeat("a", 64)
 	chunks := m.Tables[0].Chunks
 	m.Tables[0].Chunks = nil

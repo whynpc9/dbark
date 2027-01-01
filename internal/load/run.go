@@ -56,15 +56,16 @@ type Run struct {
 	Status          string `json:"status"`
 	ReadyForCutover bool   `json:"ready_for_cutover"`
 	Identity
-	IdentityHash    string       `json:"identity_hash"`
-	AttemptID       string       `json:"attempt_id"`
-	Workers         int          `json:"workers"`
-	BatchRows       int          `json:"batch_rows"`
-	BatchBytes      int64        `json:"batch_bytes"`
-	Tables          []Generation `json:"tables"`
-	CompletedChunks int          `json:"completed_chunks"`
-	LoadedRows      int64        `json:"loaded_rows"`
-	UnknownChunks   []string     `json:"unknown_chunks,omitempty"`
+	IdentityHash    string             `json:"identity_hash"`
+	AttemptID       string             `json:"attempt_id"`
+	Workers         int                `json:"workers"`
+	BatchRows       int                `json:"batch_rows"`
+	BatchBytes      int64              `json:"batch_bytes"`
+	Resources       *capture.Resources `json:"resources,omitempty"`
+	Tables          []Generation       `json:"tables"`
+	CompletedChunks int                `json:"completed_chunks"`
+	LoadedRows      int64              `json:"loaded_rows"`
+	UnknownChunks   []string           `json:"unknown_chunks,omitempty"`
 }
 
 // Work binds a unique claim to its immutable input and the physical table.
@@ -164,7 +165,7 @@ func start(dir string, source *capture.Reader, m capture.Manifest, dest Destinat
 		SourceIdentity: m.Epoch.SourceIdentity, EpochHash: ep, Encoding: m.Encoding,
 		Rules: p.Rules, Strategy: "prepared_row", DestinationID: dest.ID(),
 	}, AttemptID: rand.Text(), Workers: source.Limits.Workers, BatchRows: source.Limits.BatchRows,
-		BatchBytes: source.Limits.BatchBytes, Tables: []Generation{}}
+		BatchBytes: source.Limits.BatchBytes, Resources: &source.Resources, Tables: []Generation{}}
 	if r.Namespace != p.Target.Namespace || r.NamespaceKey == "" || r.TargetIdentity == "" {
 		return Run{}, artifact.ErrInvalid
 	}

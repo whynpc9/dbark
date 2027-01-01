@@ -96,7 +96,7 @@ func (f *fixture) storedProjection(ctx context.Context) error {
 		if err != nil || check.add([]any{hi, amount}) != nil {
 			return errGolden
 		}
-		if err := exactlyOne(tx.ExecContext(ctx, insertSQL(o), hi, amount)); err != nil {
+		if err := exactlyOne(tx.ExecContext(ctx, o.InsertSQL(), hi, amount)); err != nil {
 			return err
 		}
 		err = check.check(ctx, tx, o, capture.Chunk{After: &lo, Through: &hi, Rows: 1})

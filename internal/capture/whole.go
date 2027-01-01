@@ -81,9 +81,12 @@ func (r Reader) TransferWhole(ctx context.Context, o plan.Entry, t Table, commit
 	if o.Direct == nil || t.Whole == nil || t.ID != o.StableID {
 		return artifact.ErrInvalid
 	}
-	limit := min(r.Limits.BatchBytes, r.Limits.MemoryBudgetBytes/2)
-	r.Limits.MemoryBudgetBytes -= limit
-	maxRows := min(r.Limits.BatchRows, r.Plan.Chunking.TargetRows)
+	limit := min(r.Limits.BatchBytes, r.Limits.ChunkMaxBytes)
+	maxRows := min(o.BatchRows(r.Limits.BatchRows, r.Profile), r.Plan.Chunking.TargetRows)
+	if maxRows < 1 {
+		return ErrLimit
+	}
+	meter := r.transactions(o, false)
 	var batch []Row
 	read, report := operation.RowCounter(ctx)
 	defer report()
@@ -104,10 +107,10 @@ func (r Reader) TransferWhole(ctx context.Context, o plan.Entry, t Table, commit
 	observed := domains(o)
 	full, err := r.whole(ctx, transferRows, o, t, observed, func(row decoded) error {
 		read()
-		charge := row.size + int64(32+32*len(row.projected))
-		if charge > limit {
-			return ErrLimit
+		if err := meter.add(row); err != nil {
+			return err
 		}
+		charge := row.charge()
 		if len(batch) >= maxRows || charge > limit-used {
 			if err := flush(); err != nil {
 				return err

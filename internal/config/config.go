@@ -74,9 +74,12 @@ type Limits struct {
 	BatchRows           int   `yaml:"batch_rows"`
 	BatchBytes          int64 `yaml:"batch_bytes"`
 	ChunkTargetRows     int   `yaml:"chunk_target_rows"`
+	ChunkMaxBytes       int64 `yaml:"chunk_max_bytes"`
 	MemoryBudgetBytes   int64 `yaml:"memory_budget_bytes"`
+	SortMemoryBytes     int64 `yaml:"sort_memory_bytes"`
 	TempDiskBudgetBytes int64 `yaml:"temp_disk_budget_bytes"`
 	MaxValueBytes       int64 `yaml:"max_value_bytes"`
+	MaxRowBytes         int64 `yaml:"max_row_bytes"`
 	RetryMaxAttempts    int   `yaml:"retry_max_attempts"`
 	RetryBudgetSeconds  int   `yaml:"retry_budget_seconds"`
 }
@@ -100,8 +103,9 @@ func defaults() Config {
 			Level: "full", ContentMode: "sorted_row_digest_multiset", SourceProof: "independent_scan", BucketBits: 8,
 		},
 		Limits: Limits{
-			Workers: 2, BatchRows: 500, BatchBytes: 4 << 20, ChunkTargetRows: 20000,
-			MemoryBudgetBytes: 512 << 20, TempDiskBudgetBytes: 50 << 30, MaxValueBytes: 8 << 20,
+			Workers: 2, BatchRows: 500, BatchBytes: 4 << 20, ChunkTargetRows: 20000, ChunkMaxBytes: 256 << 20,
+			MemoryBudgetBytes: 512 << 20, SortMemoryBytes: 32 << 20, TempDiskBudgetBytes: 50 << 30,
+			MaxValueBytes: 8 << 20, MaxRowBytes: 16 << 20,
 			RetryMaxAttempts: 5, RetryBudgetSeconds: 120,
 		},
 		Security: Security{
@@ -234,7 +238,8 @@ func (c *Config) validate(dir string, offline bool) error {
 	}
 	l := c.Limits
 	if l.Workers < 1 || l.BatchRows < 1 || l.BatchBytes < 1 || l.ChunkTargetRows < 1 ||
-		l.MemoryBudgetBytes < 1 || l.TempDiskBudgetBytes < 1 || l.MaxValueBytes < 1 ||
+		l.ChunkMaxBytes < 1 || l.MemoryBudgetBytes < 1 || l.SortMemoryBytes < 1 ||
+		l.TempDiskBudgetBytes < 1 || l.MaxValueBytes < 1 || l.MaxRowBytes < 1 ||
 		l.RetryMaxAttempts < 1 || l.RetryBudgetSeconds < 1 {
 		return errors.New("limits must be positive")
 	}

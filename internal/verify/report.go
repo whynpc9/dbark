@@ -178,7 +178,7 @@ func (r Report) compatibleWith(p plan.Plan) bool {
 	case 4:
 		return p.FormatVersion < plan.GeneratorVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil && r.StructureChanges != nil
 	case generatorVersion, FormatVersion:
-		if r.FormatVersion == generatorVersion && p.FormatVersion >= plan.FormatVersion || r.FormatVersion == FormatVersion && r.Fingerprints != fingerprintScheme {
+		if r.FormatVersion == generatorVersion && p.FormatVersion >= plan.PackageVersion || r.FormatVersion == FormatVersion && r.Fingerprints != fingerprintScheme {
 			return false
 		}
 		return r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil && r.StructureChanges != nil && r.Generators != nil

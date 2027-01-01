@@ -1,8 +1,8 @@
 {
   "format_version": 1,
-  "observed_at": "2027-01-01T01:02:28.893164046Z",
+  "observed_at": "2027-01-01T01:58:29.18235692Z",
   "environment_fingerprint": "964c1b8279b72a3835792f3542636fa09e0de9fafc22b403ae63b44241595d6b",
-  "executable_sha256": "bbb4b874196f9b80d6c3ac2320753534e5406da311c8d745880b7111ddc7ecac",
+  "executable_sha256": "600a369fd927f5599a8c9c3e7633ff2f1baf3f8e8ede360cd4cbad6c612cd063",
   "observations": {
     "authentication": "password login succeeded",
     "auto_commit": "claim, writes and receipt shared session and transaction stamps; rollback removed both",
@@ -48,7 +48,7 @@
     "null": "independent native SQL formatting, byte and NULL checks matched all golden values",
     "physical_identity": "same name and structure produced distinct object IDs",
     "prefetch_memory": "not tested",
-    "process_peak_rss": "Linux getrusage RUSAGE_SELF",
+    "process_peak_rss": "Linux /proc/self/status VmHWM",
     "query_timeout": "worker interrupted and transaction absent from V$TRX while the blocking lock was still held",
     "redistribution_license": "no redistribution decision",
     "reliable_chunk_recovery": "unique serialization and reconciliation confirmed for prepared inserts",

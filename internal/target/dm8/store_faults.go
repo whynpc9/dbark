@@ -49,12 +49,13 @@ func (s *faultStore) Begin(ctx context.Context) (target.Tx[capture.Row], error) 
 		db.Close()
 		return nil, err
 	}
-	return &faultTx{t, db}, nil
+	return &faultTx{chunkTx: t, pool: db}, nil
 }
 
 type faultTx struct {
 	*chunkTx
-	pool *sql.DB
+	pool   *sql.DB
+	paused bool
 }
 
 func pause(point string) {
@@ -97,7 +98,14 @@ func (t *faultTx) Claim(ctx context.Context, k target.Key) error {
 }
 
 func (t *faultTx) Append(ctx context.Context, rows []capture.Row) (target.WriteStats, error) {
+	if os.Getenv("DBARK_TEST_POINT") == "slow_append" && !t.paused {
+		t.paused = true
+		pause("slow_append")
+	}
 	stats, err := t.chunkTx.Append(ctx, rows)
+	if err == nil && os.Getenv("DBARK_TEST_POINT") == "slow_append" {
+		fmt.Fprintln(os.Stderr, "DBARK_BATCH", stats.Affected)
+	}
 	if err == nil && os.Getenv("DBARK_TEST_POINT") == "control_loss" {
 		pause("control_loss")
 		if err := t.control.Close(); err != nil {

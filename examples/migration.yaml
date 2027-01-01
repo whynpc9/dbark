@@ -30,9 +30,12 @@ limits:
   batch_rows: 500
   batch_bytes: 4194304
   chunk_target_rows: 20000
+  chunk_max_bytes: 268435456
   memory_budget_bytes: 536870912
+  sort_memory_bytes: 33554432
   temp_disk_budget_bytes: 53687091200
   max_value_bytes: 8388608
+  max_row_bytes: 16777216
   retry_max_attempts: 5
   retry_budget_seconds: 120
 security:

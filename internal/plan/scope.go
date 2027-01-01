@@ -198,7 +198,7 @@ func (p Contract) decideScope(objects []catalog.Object) ([]Entry, *Approval, []s
 func (p Plan) validScope() bool {
 	direct := slices.ContainsFunc(p.Objects, func(o Entry) bool { return o.Direct != nil })
 	spool := slices.ContainsFunc(p.Objects, func(o Entry) bool { return o.Spool })
-	if direct && p.FormatVersion < DirectVersion || spool && p.FormatVersion < FormatVersion || (p.Chunking.Strategy == "per_table") != (direct || spool) {
+	if direct && p.FormatVersion < DirectVersion || spool && p.FormatVersion < PackageVersion || (p.Chunking.Strategy == "per_table") != (direct || spool) {
 		return false
 	}
 	if p.FormatVersion < GeneratorVersion && slices.ContainsFunc(p.Objects, func(o Entry) bool { return o.HasGenerator() || o.Counter != nil }) {
@@ -316,6 +316,7 @@ func (p Plan) MatchesConfig(c config.Config) bool {
 	if p.Scope == nil || p.Source.Kind != "sqlserver" || !p.MatchesSourceScope(c.Source) ||
 		p.Target.Kind != "dm8" || c.Target.Kind != p.Target.Kind || c.Target.Namespace != p.Target.Namespace ||
 		c.Verification != p.Verification || c.Limits.ChunkTargetRows != p.Chunking.TargetRows ||
+		p.FormatVersion >= BudgetVersion && c.Limits.ChunkMaxBytes != p.Chunking.MaxBytes ||
 		!slices.Equal(c.Target.SchemaMappings, p.Scope.Schemas) {
 		return false
 	}

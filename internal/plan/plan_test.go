@@ -152,6 +152,11 @@ func TestCapabilitiesAndHashScope(t *testing.T) {
 	q = build(t, in, func(c *config.Config, _ *profile.Report) {
 		c.Limits.Workers++
 		c.Limits.BatchRows++
+		c.Limits.BatchBytes++
+		c.Limits.MemoryBudgetBytes++
+		c.Limits.MaxValueBytes++
+		c.Limits.MaxRowBytes++
+		c.Limits.SortMemoryBytes++
 		c.Source.Env = "REPLACED"
 		c.Target.Env = "ALSO_REPLACED"
 	})
@@ -160,6 +165,7 @@ func TestCapabilitiesAndHashScope(t *testing.T) {
 	}
 	for _, change := range []func(*config.Config, *profile.Report){
 		func(c *config.Config, _ *profile.Report) { c.Limits.ChunkTargetRows++ },
+		func(c *config.Config, _ *profile.Report) { c.Limits.ChunkMaxBytes++ },
 		func(c *config.Config, _ *profile.Report) { c.Verification.BucketBits++ },
 		func(c *config.Config, _ *profile.Report) { c.Policy.Consistency = "immutable_source" },
 		func(c *config.Config, _ *profile.Report) { c.Target.Namespace = "other" },
@@ -206,6 +212,21 @@ func TestScopeAndDDLRefusals(t *testing.T) {
 	}
 }
 
+func TestPreparedInsertMustFitProfile(t *testing.T) {
+	o := basicTable("t")
+	for i, name := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+		o.Columns = append(o.Columns, catalog.Column{Ordinal: i + 2, Name: name, Type: "datetime", Scale: 3})
+	}
+	p := build(t, []catalog.Object{o}, func(_ *config.Config, r *profile.Report) {
+		c := r.Profile.Capabilities["max_statement_bytes"]
+		c.VerifiedBytes = 350 // DDL fits, the timestamp conversion expressions do not.
+		r.Profile.Capabilities["max_statement_bytes"] = c
+	})
+	if p.Executable || !slices.Contains(p.Objects[0].Reasons, "statement_limit") {
+		t.Fatal("accepted a prepared INSERT larger than the tested statement ceiling", p.Objects[0].Reasons)
+	}
+}
+
 func TestKeylessRequiresExplicitWholeTableRecovery(t *testing.T) {
 	heap := basicTable("events")
 	heap.PrimaryKey = nil
@@ -239,5 +260,57 @@ func TestKeylessRequiresExplicitWholeTableRecovery(t *testing.T) {
 	heap.Columns = append(heap.Columns, catalog.Column{Ordinal: 2, Name: "j", Type: "int", MaxBytes: 4, Precision: 10})
 	if build(t, []catalog.Object{heap}, direct).Executable {
 		t.Fatal("dropped a composite primary key")
+	}
+}
+
+func TestBatchRowsUsesExactStatementAndEvidence(t *testing.T) {
+	r, err := profile.Read("../../evidence/dm8/gateway/profile.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := plan.Entry{Object: basicTable("t"), TargetName: `"NS"."t"`}
+	o.Columns = append(o.Columns, catalog.Column{Ordinal: 2, Name: `名"?`, Type: "date"})
+	q := `INSERT INTO "NS"."t" ("i","名""?") VALUES (?,CAST(? AS DATE))`
+	if o.InsertSQL() != q {
+		t.Fatal(o.InsertSQL())
+	}
+	caps := r.Profile.Capabilities
+	set := func(binds, size int64) {
+		b, s := caps["max_bind_parameters"], caps["max_statement_bytes"]
+		b.VerifiedCount, s.VerifiedBytes = binds, size
+		caps["max_bind_parameters"], caps["max_statement_bytes"] = b, s
+	}
+	n := int64(len(q))
+	set(5, 4*n)
+	if o.BatchRows(10, r) != 2 || o.BatchRows(1, r) != 1 {
+		t.Fatal("row or bind limit")
+	}
+	set(20, 3*n-1)
+	if o.BatchRows(10, r) != 2 {
+		t.Fatal("statement bytes")
+	}
+	set(20, n)
+	if o.BatchRows(10, r) != 1 {
+		t.Fatal("exact fit")
+	}
+	o.Direct = &plan.Direct{}
+	if o.BatchRows(10, r) != 0 {
+		t.Fatal("private stage name ignored")
+	}
+	o.Direct = nil
+	delete(r.Evidence.Observations, "max_bind_parameters")
+	if o.BatchRows(10, r) != 0 {
+		t.Fatal("missing capability evidence")
+	}
+}
+
+func TestUnboundedLOBRejectedBeforeRead(t *testing.T) {
+	for _, typ := range []string{"nvarchar", "varchar", "varbinary", "image", "text", "ntext", "xml"} {
+		o := basicTable("unbounded")
+		o.Columns = append(o.Columns, catalog.Column{Ordinal: 2, Name: "payload", Type: typ, MaxBytes: -1})
+		p := build(t, []catalog.Object{o}, nil)
+		if p.Executable || !slices.Contains(p.Objects[0].Reasons, "column_2_lob_whole_value_unbounded") {
+			t.Error(typ, p.Objects[0].Reasons)
+		}
 	}
 }

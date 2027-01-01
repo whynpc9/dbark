@@ -72,7 +72,7 @@ func Export(ctx context.Context, c config.Config, p plan.Plan, proof, dir, out s
 		}
 		mode = tablesOnly
 	}
-	if dir != "" && (p.FormatVersion != plan.FormatVersion || !SeparatePaths(dir, c.Security.SpoolDir, out)) {
+	if dir != "" && (p.FormatVersion < plan.PackageVersion || !SeparatePaths(dir, c.Security.SpoolDir, out)) {
 		return Manifest{}, artifact.ErrInvalid
 	}
 	if dir == "" {
@@ -121,7 +121,7 @@ func Export(ctx context.Context, c config.Config, p plan.Plan, proof, dir, out s
 			return Manifest{}, err
 		}
 	}
-	s, err := spool.Open(dir, c.Security.EncryptionKeyEnv, true, c.Limits)
+	s, err := spool.Open(dir, c.Security.EncryptionKeyEnv, true, spoolLimits(c.Limits))
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -151,7 +151,9 @@ func Export(ctx context.Context, c config.Config, p plan.Plan, proof, dir, out s
 			return Manifest{}, err
 		}
 		begin = startFile{Version: spool.Version, ID: s.ID, Mode: mode, Folder: folder}
-		begin.Base, err = r.initial(ctx)
+		initial := *r
+		initial.Limits.TempDiskBudgetBytes -= s.Used()
+		begin.Base, err = initial.initial(ctx)
 		if err != nil {
 			return Manifest{}, err
 		}
@@ -281,7 +283,11 @@ func (r *Reader) exportTable(ctx context.Context, s *spool.Store, first spool.Re
 // suspends it to finish one file, never to persist a source position.
 func (r *Reader) heapRows(ctx context.Context, o plan.Entry, t Table) iter.Seq2[Row, error] {
 	return func(yield func(Row, error) bool) {
+		meter := r.transactions(o, true)
 		err := r.scanHeap(ctx, transferRows, o, t, domains(o), func(d decoded) error {
+			if err := meter.add(d); err != nil {
+				return err
+			}
 			if !yield(d.original, nil) {
 				return context.Canceled
 			}
@@ -295,7 +301,7 @@ func (r *Reader) heapRows(ctx context.Context, o plan.Entry, t Table) iter.Seq2[
 
 func (r *Reader) exportBlocks(ctx context.Context, s *spool.Store, o plan.Entry, t *tableIndex) error {
 	count := blockCount(t.Table.Rows, r.Plan.Chunking.TargetRows)
-	if count > maxFile/256 || count > r.Limits.MemoryBudgetBytes/512 {
+	if count > maxFile/256 || count > metadataBytes(r.Limits)/512 {
 		return ErrLimit
 	}
 	heap := o.Spool || o.Direct != nil

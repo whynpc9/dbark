@@ -85,7 +85,7 @@ func Run(ctx context.Context, dsn, caFile string, n int) (*profile.Report, bool,
 	f := &fixture{sessions: &sessions{db: db, endpoint: e, base: base, control: c}}
 	f.run(ctx, r, n)
 	if n := target.PeakRSS(); n > 0 {
-		r.Record("process_peak_rss", profile.Supported, "process high-water mark before publication, not a memory bound", "Linux getrusage RUSAGE_SELF")
+		r.Record("process_peak_rss", profile.Supported, "process high-water mark before publication, not a memory bound", "Linux /proc/self/status VmHWM")
 		r.VerifiedBytes("process_peak_rss", n)
 	} else {
 		r.Record("process_peak_rss", profile.Unverified, "requires Linux process resource accounting", "not measured")

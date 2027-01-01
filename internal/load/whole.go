@@ -143,7 +143,7 @@ func verifyWhole(ctx context.Context, src *capture.Reader, dst Loader, o, stage 
 		return err
 	}
 	right, err := multiset.Measure(ctx, root, src.Limits, src.Plan.Verification.BucketBits, enc, count, func(visit func([]any) error) error {
-		return dst.Scan(ctx, stage, visit)
+		return dst.Scan(ctx, stage, src.TargetRows(stage, visit))
 	})
 	if err != nil {
 		return err

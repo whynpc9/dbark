@@ -68,6 +68,7 @@ func transfer(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 			fmt.Fprintln(stderr, err)
 			return Usage
 		}
+		defer measureResources(c.Limits, stderr)()
 		fmt.Fprintln(stderr, "verifying sealed package, source proof and approved contract")
 		src, m, err := capture.OpenPackage(ctx, c, archive, *approved, captureHash)
 		if err != nil {
@@ -94,6 +95,7 @@ func transfer(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stderr, err)
 		return Usage
 	}
+	defer measureResources(c.Limits, stderr)()
 	existing := false
 	if !apply && captureFile != "" {
 		_, err := os.Lstat(captureFile)
@@ -140,6 +142,7 @@ func transfer(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	var m capture.Manifest
 	if recovering {
+		defer measureResources(c.Limits, stderr)()
 		fmt.Fprintln(stderr, "verifying sealed package to recover the original capture approval")
 		m, err = capture.RecoverPackage(ctx, c, p, archive, proof)
 		if err != nil {
@@ -237,6 +240,10 @@ func transferError(log io.Writer, err error, fallback int) int {
 		code, msg = Blocked, "direct transfer stopped"
 	case errors.As(err, &preflight):
 		code, msg = Blocked, preflight.Error()
+	case errors.Is(err, capture.ErrMemory):
+		code, msg = Blocked, capture.ErrMemory.Error()
+	case errors.Is(err, capture.ErrChunkLimit):
+		code, msg = Blocked, capture.ErrChunkLimit.Error()
 	case errors.Is(err, spool.ErrLimit):
 		code, msg = Blocked, spool.ErrLimit.Error()
 	case errors.Is(err, multiset.ErrBudget):

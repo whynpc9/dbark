@@ -34,7 +34,8 @@ func TestDefaultsAndReferences(t *testing.T) {
 		p.Consistency != "frozen_writes" || p.NoStableKey != "table_spool" ||
 		c.Verification.Level != "full" || c.Verification.SourceProof != "independent_scan" ||
 		!s.TLSVerify || s.LogRowValues || s.SensitiveArtifactsEncryption != "required" ||
-		c.Limits.TempDiskBudgetBytes != 50<<30 {
+		c.Limits.TempDiskBudgetBytes != 50<<30 || c.Limits.ChunkMaxBytes != 256<<20 ||
+		c.Limits.MaxRowBytes != 16<<20 || c.Limits.SortMemoryBytes != 32<<20 {
 		t.Fatal("unsafe or unexpected defaults")
 	}
 	t.Setenv("DBARK_TEST_SOURCE", "")
@@ -61,6 +62,8 @@ func TestInvalidConfig(t *testing.T) {
 		minimal + "verification: {bucket_bits: 0}", minimal + "verification: {level: null}",
 		minimal + "policy: {consistency: live_snapshot}",
 		minimal + "limits: {retry_max_attempts: 0}", minimal + "limits: {retry_budget_seconds: 0}",
+		minimal + "limits: {max_row_bytes: 0}", minimal + "limits: {chunk_max_bytes: -1}",
+		minimal + "limits: {sort_memory_bytes: 0}",
 		minimal + "limits: {retry_budget_seconds: 9223372037}",
 		minimal + "limits: {workers: -1}", minimal + "limits: {batch_rows: 1.5}",
 		minimal + "limits: {workers: 184467440737095516161}", minimal + "limits: {workers: .NaN}",
@@ -75,6 +78,18 @@ func TestInvalidConfig(t *testing.T) {
 		if err == nil || strings.Contains(err.Error(), "DO_NOT_ECHO") {
 			t.Errorf("expected sanitized rejection of %.160q, got %v", input, err)
 		}
+	}
+}
+
+func TestIndependentResourceLimits(t *testing.T) {
+	c, err := config.Load(write(t, filepath.Join(t.TempDir(), "config.yaml"), minimal+
+		"limits: {batch_rows: 2, batch_bytes: 4096, chunk_target_rows: 7, chunk_max_bytes: 16384, max_row_bytes: 1024, sort_memory_bytes: 1048576}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Limits.BatchBytes != 4096 || c.Limits.BatchRows != 2 || c.Limits.ChunkTargetRows != 7 ||
+		c.Limits.ChunkMaxBytes != 16384 || c.Limits.MaxRowBytes != 1024 || c.Limits.SortMemoryBytes != 1048576 {
+		t.Fatal("independent limits changed the batch or chunk row counts")
 	}
 }
 

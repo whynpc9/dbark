@@ -1,6 +1,6 @@
 # 加密包和单表 spool
 
-覆盖 [#18](https://github.com/whynpc9/dbark/issues/18)，适用于 SQL Server 2022 → DM8 的 v8 计划、v4 capture、v1 包和 v6 校验报告。操作示例见[主文档](../../README.md#导出完整包与离线导入)。
+覆盖 [#18](https://github.com/whynpc9/dbark/issues/18)，适用于 SQL Server 2022 → DM8 的 v8 计划配 v4 capture、v9 计划配 v5 capture。两者均使用 v1 包和 v6 校验报告。操作示例见[主文档](../../README.md#导出完整包与离线导入)。
 
 ## 选择数据来源
 
@@ -12,6 +12,8 @@
 两种方式均需审批方保存 `plan_hash` 和 `capture_hash`。后者覆盖包 ID、索引摘要、列契约、数据文件引用和源证明。`package_hash` 便于核对文件索引，不能代替审批。完整包可额外用 `--out` 保存加密 capture 副本，副本放在包目录外。恢复和校验仍使用 `--package`。
 
 完整包由独立的冻结期保护。必须先停止写入、排空事务、冻结结构和取号，再导出。导出端需要独立的源库读取权限和计划使用的目标档案。封存后源端可能发生变化，离线报告以 `sealed_independent_scan` 标明证明时间范围，并将后续源变更列为切换前待确认项。`ready_for_cutover` 不等于已切换业务。
+
+v9 还要求导入时的 `limits.chunk_max_bytes` 与所批计划一致。v5 capture 将每张表的最大单值和行字节数封在加密清单中，详见[资源预算](../resources/README.md)。
 
 导入配置保留 `source.kind`、源 schema 及预期清单、目标种类和命名空间、映射、目标档案、审批、分块目标和校验规则。可以去掉 `source.dsn_env`、`source.dsn_file` 和源 CA。目标 DSN、目标 CA、工作目录和并发参数按导入环境配置。同包导入另一台空 DM8 须使用相同的已批准目标契约和新的 `--run-dir`。恢复原运行时继续使用原目录、原目标和完整包。
 

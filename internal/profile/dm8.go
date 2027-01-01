@@ -6,3 +6,6 @@ var DM8Driver = Driver{
 	SHA256: "2e394c2500561c1525bff6b0d7bfb23666cab08db831a82535d9589bd069c526",
 	Sum:    "h1:IadSVTP3l1qv41yzTaHffpsAdNtyR3Bl2FwR9Xpgpb8=",
 }
+
+// One session is held by the controller throughout a migration.
+const DM8Connections = 8

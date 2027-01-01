@@ -3,6 +3,7 @@ package source
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 )
 
@@ -87,7 +88,10 @@ func (v RowView) Own() ([]any, error) {
 	}
 	owned := make([]any, len(s.values))
 	for i, value := range s.values {
-		if b, ok := value.([]byte); ok {
+		switch b := value.(type) {
+		case []byte:
+			value = bytes.Clone(b)
+		case sql.RawBytes:
 			value = bytes.Clone(b)
 		}
 		owned[i] = value

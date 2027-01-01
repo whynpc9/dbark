@@ -29,6 +29,11 @@ func dm8Target(namespace string, r profile.Report, objects []catalog.Object, ver
 		e.Settings["case_sensitive"] != "1" || e.Settings["page_bytes"] != "16384" {
 		t.Missing = append(t.Missing, "target_environment")
 	}
+	if version >= BudgetVersion {
+		// The pinned reader and binder only handle whole values. Neither
+		// a streaming claim on one end nor a spool proves safe LOB reads.
+		t.Required = append(t.Required, "lob_read_mode", "lob_write_mode")
+	}
 	if rules == TransformRules {
 		t.Required = append(t.Required, "checked_projection")
 	}
@@ -117,6 +122,9 @@ func tableDDL(namespace string, o catalog.Object, layout *Layout, counter *Count
 		}
 		if typ == "" {
 			reasons = append(reasons, fmt.Sprintf("column_%d_type", c.Ordinal))
+			if version >= BudgetVersion && unbounded(c) {
+				reasons = append(reasons, fmt.Sprintf("column_%d_lob_whole_value_unbounded", c.Ordinal))
+			}
 		}
 		var supported bool
 		identity := counter != nil && counter.Column == c.Ordinal
@@ -147,7 +155,7 @@ func tableDDL(namespace string, o catalog.Object, layout *Layout, counter *Count
 		// generation must not occupy any of their approved names.
 		members = nil
 	} else if spool {
-		if version < FormatVersion || len(o.PrimaryKey) != 0 || o.PrimaryIndex != nil {
+		if version < PackageVersion || len(o.PrimaryKey) != 0 || o.PrimaryIndex != nil {
 			reasons = append(reasons, "invalid_table_spool")
 		}
 	} else if version >= DirectVersion && len(o.PrimaryKey) == 0 {
@@ -163,4 +171,69 @@ func tableDDL(namespace string, o catalog.Object, layout *Layout, counter *Count
 	}
 	columns = append(columns, members...)
 	return "CREATE TABLE " + quote(namespace) + "." + quote(o.Name) + " (\n" + strings.Join(columns, ",\n") + "\n);\n", nil
+}
+
+// InsertSQL is the single-row statement the writer actually prepares.
+// Admission must count the same casts, escaped identifiers and placeholders.
+func (o Entry) InsertSQL() string {
+	q, _ := o.preparedInsert()
+	return q
+}
+
+func (o Entry) preparedInsert() (string, int) {
+	var fields, params []string
+	for _, c := range o.Physical().Columns {
+		if !o.Writable(c.Ordinal) {
+			continue
+		}
+		fields = append(fields, quote(c.Name))
+		bind := "?"
+		switch c.Type {
+		case "decimal", "numeric", "money", "smallmoney":
+			bind = fmt.Sprintf("CAST(? AS DECIMAL(%d,%d))", c.Precision, c.Scale)
+		case "date":
+			bind = "CAST(? AS DATE)"
+		case "time":
+			bind = fmt.Sprintf("CAST(? AS TIME(%d))", min(c.Scale, 6))
+		case "datetime", "smalldatetime", "datetime2":
+			bind = "TO_TIMESTAMP(?,'YYYY-MM-DD HH24:MI:SS.FF7')"
+		case "datetimeoffset":
+			bind = "TO_TIMESTAMP_TZ(?,'YYYY-MM-DD HH24:MI:SS.FF7 TZH:TZM')"
+		}
+		params = append(params, bind)
+	}
+	return "INSERT INTO " + o.TargetName + " (" + strings.Join(fields, ",") + ") VALUES (" + strings.Join(params, ",") + ")", len(params)
+}
+
+func (o Entry) writeShape() (binds, bytes int64) {
+	q, n := o.preparedInsert()
+	size := len(q)
+	if o.Direct != nil {
+		// The writer binds to the private DBK_G_<32 hex> stage.
+		size += len(quote("DBK_G_")) + 32 - len(quote(o.PhysicalName()))
+	}
+	return int64(n), int64(size)
+}
+
+// BatchRows caps even a group of repeated single-row executions by the
+// tested parameter and SQL budgets. A zero result forbids the write.
+func (o Entry) BatchRows(rows int, r profile.Report) int {
+	binds, size := o.writeShape()
+	if rows <= 0 || binds <= 0 || size <= 0 || !r.Tested("max_bind_parameters") || !r.Tested("max_statement_bytes") {
+		return 0
+	}
+	caps := r.Profile.Capabilities
+	return int(max(0, min(int64(rows), caps["max_bind_parameters"].VerifiedCount/binds, caps["max_statement_bytes"].VerifiedBytes/size)))
+}
+
+// SQL Server reports pointer sizes for legacy text and image columns.
+// MAX, XML and these pointers do not bound what the driver allocates.
+func unbounded(c catalog.Column) bool {
+	switch c.Type {
+	case "image", "text", "ntext", "xml":
+		return true
+	case "varchar", "nvarchar", "varbinary":
+		return c.MaxBytes <= 0
+	}
+	return false
 }

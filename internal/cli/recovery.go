@@ -150,6 +150,7 @@ func recovery(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		}
 		return OK
 	}
+	defer measureResources(c.Limits, stderr)()
 	src, sealed, code := paths.inputs(ctx, stderr, c, b.Identity)
 	if code != OK {
 		return code
