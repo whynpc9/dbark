@@ -17,7 +17,23 @@ import (
 )
 
 type faultStore struct{ *chunkStore }
-type faultTx struct{ *chunkTx }
+type faultTx struct {
+	*chunkTx
+	paused bool
+}
+
+// Route only the controller through the single-use relay. Receipt reads
+// and worker sessions must still connect to the real fixture directly.
+func (e endpoint) controller() endpoint {
+	if os.Getenv("DBARK_TEST_POINT") == "kb_before_table_commit" {
+		addr, err := netip.ParseAddrPort(os.Getenv("DBARK_TEST_PROXY"))
+		if err != nil || !addr.Addr().IsLoopback() || addr.Port() == 0 {
+			os.Exit(98)
+		}
+		e.address = addr.String()
+	}
+	return e
+}
 
 func (m *migration) Store(w load.Work) target.Store[capture.Row] {
 	s := &chunkStore{m, w}
@@ -42,7 +58,7 @@ func (s *faultStore) Begin(ctx context.Context) (target.Tx[capture.Row], error) 
 	if err != nil {
 		return nil, err
 	}
-	return &faultTx{t}, nil
+	return &faultTx{chunkTx: t}, nil
 }
 
 func pause(point string) {
@@ -66,7 +82,14 @@ func (t *faultTx) Claim(ctx context.Context, k target.Key) error {
 }
 
 func (t *faultTx) Append(ctx context.Context, rows []capture.Row) (target.WriteStats, error) {
+	if !t.paused {
+		t.paused = true
+		pause("slow_append")
+	}
 	stats, err := t.chunkTx.Append(ctx, rows)
+	if err == nil && os.Getenv("DBARK_TEST_POINT") == "slow_append" {
+		fmt.Fprintln(os.Stderr, "DBARK_BATCH", stats.Affected)
+	}
 	if err == nil && stats.Affected == 1 && os.Getenv("DBARK_TEST_POINT") == "first_row" {
 		pause("first_row")
 		<-ctx.Done()
@@ -88,3 +111,6 @@ func (t *faultTx) Commit() error {
 func preparationCheckpoint() { pause("after_ddl") }
 
 func sequenceCheckpoint() { pause("after_setval") }
+
+func beforeTableReceipt() { pause("kb_before_table_receipt") }
+func beforeTableCommit()  { pause("kb_before_table_commit") }

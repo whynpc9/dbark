@@ -30,6 +30,39 @@ func TestCompleteMatrix(t *testing.T) {
 	}
 }
 
+func TestIndependentPostgresKingbaseSuite(t *testing.T) {
+	r, ok := suite("postgresql-kingbasees")
+	if !ok || r.validate() != nil || len(r.Cases) != 46 || r.Pilot != "cmd/dbark.TestPilotPostgresKingbase" ||
+		r.Tags != "kingbasees" || !slices.Equal(r.Env, []string{"DBARK_INTEGRATION=1", "DBARK_KINGBASEES_INTEGRATION=1"}) {
+		t.Fatal("missing independent KingbaseES acceptance suite")
+	}
+	for _, tc := range r.Cases {
+		if len(tc.Tests) == 0 {
+			t.Fatal("missing PostgreSQL exercise", tc.ID)
+		}
+		for _, name := range tc.Tests {
+			if strings.Contains(name, "SQLServer") || strings.Contains(name, "DM8") {
+				t.Fatal("cross-route test", name)
+			}
+		}
+	}
+	tests := r.tests()
+	if !slices.Contains(tests, r.Pilot) || !slices.Contains(tests, "cmd/dbark.TestPostgresKingbaseRecovery") ||
+		!slices.Contains(tests, "cmd/dbark.TestPostgresKingbaseRecovery/R-T06") || len(slices.Compact(tests)) != len(tests) {
+		t.Fatal("missing or duplicate test selectors")
+	}
+	if got := testCommand(r, []string{"test", "-json"}).Args; !slices.Equal(got, []string{"python3", "scripts/with-gokb.py", "go", "test", "-json"}) {
+		t.Fatal("missing licensed driver wrapper", got)
+	}
+	dm, ok := suite("sqlserver-dm8")
+	if !ok || !slices.Equal(testCommand(dm, []string{"test"}).Args, []string{"go", "test"}) {
+		t.Fatal("unexpected dependency on the KingbaseES driver")
+	}
+	if _, ok := suite("postgresql-dm8"); ok {
+		t.Fatal("unregistered route fell back to another suite")
+	}
+}
+
 func TestRequireObservedPass(t *testing.T) {
 	const key = "cmd/dbark.TestResumeSQLServerDM8"
 	const sub = key + "/R-T06"

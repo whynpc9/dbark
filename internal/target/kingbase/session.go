@@ -174,7 +174,7 @@ func open(ctx context.Context, c config.Target, r profile.Report, guarded bool) 
 	if err != nil {
 		return nil, err
 	}
-	s, err := e.pin(ctx, env.ProductVersion)
+	s, err := e.controller().pin(ctx, env.ProductVersion)
 	if err != nil {
 		return nil, err
 	}

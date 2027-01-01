@@ -5,7 +5,7 @@
 | 源端 | DM8 原生模式 | KingbaseES pg 模式 | OceanBase MySQL 租户 |
 | --- | --- | --- | --- |
 | SQL Server | [受限试点](pilot/sqlserver-dm8/README.md) | 未验收 | 未验收 |
-| PostgreSQL | 未验收 | [表与类型实测](postgresql-kingbasees/README.md) | 未验收 |
+| PostgreSQL | 未验收 | [受限试点](pilot/postgresql-kingbasees/README.md) | 未验收 |
 
 ## SQL Server → DM8
 
@@ -17,7 +17,9 @@
 
 ## PostgreSQL → KingbaseES
 
-[表与类型实测](postgresql-kingbasees/README.md)覆盖 PostgreSQL 17.6 → KingbaseES V009R002C012 pg 模式的单列整数主键表、空表、无键表、分区与继承展平、直传与离线包、全量校验、F01 至 F03、F07 和 R-T01 至 R-T07、R-T12。仅覆盖 Linux amd64 隔离环境及 1 MiB 行帧内的值。序列、视图及更广泛的类型语义仍需单独验收。
+- [独立验收与黄金值](pilot/postgresql-kingbasees/README.md)记录 PostgreSQL 17.6 → KingbaseES V009R002C012 pg 模式的 46 项实测，覆盖 PRD 第 14 章的规划、恢复、验证与安全检查。平台限 Linux amd64 隔离环境。
+- [表、结构与视图实测](postgresql-kingbasees/README.md)说明类型、分区和继承展平、整数主外键、约束、正步长序列和普通视图的支持边界。无键表和复合主键使用加密暂存。PG 行帧限 1 MiB。
+- 只接受 v1 停写声明和全量校验。缺少独立审计时无法保证源端始终未改动。上线前按[操作手册](../docs/postgresql-kingbasees-pilot.md)完成容量、业务语义和人工交接复核。
 
 ## 端点证据
 
