@@ -1,0 +1,538 @@
+{
+  "route": "sqlserver-dm8",
+  "scope": "restricted_pilot",
+  "started_at": "2027-01-01T07:10:24.727091078Z",
+  "finished_at": "2027-01-01T07:34:43.852015862Z",
+  "pilot": {
+    "source": {
+      "adapter": "sqlserver",
+      "product_version": "16.0.4295.3",
+      "mode": "compatibility_level=160",
+      "driver": {
+        "module": "github.com/microsoft/go-mssqldb",
+        "version": "v1.12.0",
+        "zip_sha256": "26985297e82b779034c333c55fd76deb4a80addc9d3432f9cfc32bc166536468",
+        "go_sum": "h1:Jwg/8jz2MKlFOYf4Oj7wMOQuTpCLrP4PIx0aINasMfw="
+      },
+      "profile_id": "67bdd1100e6cee428d3bd7b4712051fd1e44bfc6b1499ec96c70b7fb164b3254"
+    },
+    "target": {
+      "adapter": "dm8",
+      "product_version": "1-4-6-2024.10.09-244896-20119-ENT",
+      "mode": "NORMAL, COMPATIBLE_MODE=0",
+      "driver": {
+        "module": "gitee.com/chunanyong/dm",
+        "version": "v1.8.23",
+        "zip_sha256": "2e394c2500561c1525bff6b0d7bfb23666cab08db831a82535d9589bd069c526",
+        "go_sum": "h1:IadSVTP3l1qv41yzTaHffpsAdNtyR3Bl2FwR9Xpgpb8="
+      },
+      "profile_id": "fb41fcc704434ab3a433f9d07a280613b823bb41805438d1dc63308b73f06ec4"
+    },
+    "client": {
+      "go_version": "go1.27.4",
+      "os": "linux",
+      "arch": "amd64",
+      "cgo_enabled": "0",
+      "executable_sha256": "c1b66a2df7db9d925f6cd771dc0868f685af938e70698db5deeba1b842ae05b9",
+      "fault_injection_executable_sha256": "660366187758c45666ffa16df06dbfd365cbdbeca303c7f702d84146ba00612a"
+    },
+    "protocols": {
+      "canonical": 2,
+      "capture": 6,
+      "cli": 1,
+      "config": 1,
+      "inventory": 5,
+      "package": 1,
+      "plan": 10,
+      "recovery": 3,
+      "run": 1,
+      "verify": 8
+    },
+    "encoding": "dbark-canonical-v2",
+    "mapping": "sqlserver_dm8_core_v2",
+    "seed": 2401,
+    "fixture_sha256": {
+      "dm8-golden.sql": "215b554442097b8a3539341c567bdb909624ae507fd3f7509c9f605fcb9efd33",
+      "sqlserver-golden.sql": "40bb5de512768526254671568e2affeab27a74190880b2e96b3c2b943cbb1566",
+      "sqlserver-objects.json": "acb23b3f999dbc19ab87c7391e4468f8e8feecde0657f54bad4b0ed5a2addeee",
+      "sqlserver.sql": "0f3b78b89cb4e901d368630d818819e9fbc14819f105134a58f305b0d6be8804"
+    },
+    "inventory_hash": "30dc458b86bdc3edc03e6e6b613247c53c4126737ea83958c97705993f04430d",
+    "plan_hash": "43b6630bf8ae8ff03713bf25f313e09f0eb96be4184f98d30530cf630e0dfefb",
+    "capture_hash": "02ff6dcac3d98736b264ea83dfd8ebfc0815fbcd6d2712ea8d794520acc0cbb4",
+    "verification_report_sha256": "79b7b1c5d3fd1eff87a5640593a6a6b4d1d2f320b0c3ce8a38e541f01e5a2653",
+    "source_evidence": "immutable_source",
+    "source_proof": "independent_scan",
+    "content_mode": "sorted_row_digest_multiset",
+    "checklist_matched": 21,
+    "approved_objects": 12,
+    "outside_selected_schemas": 9,
+    "matched_table_rows": {
+      "bill24": 3,
+      "client24": 2,
+      "empty24": 0,
+      "heap24": 5
+    },
+    "result_validated_view_rows": {
+      "echo24": 5,
+      "lines24": 3,
+      "totals24": 2
+    },
+    "constraints": "validated",
+    "identity": "validated",
+    "sequence": "validated",
+    "approved_changes": [
+      "reseed_identity",
+      "calendar_gap_1582_10_05_to_14",
+      "utf16_units_to_characters"
+    ],
+    "unknown_chunks": 0,
+    "full_verification": "passed_with_approved_changes",
+    "ready_for_cutover": true,
+    "post_handoff_status": "WRITES_OPEN",
+    "environment_unverified": [
+      "control_table_permission",
+      "dedicated_namespace_permission",
+      "freeze_owner",
+      "freeze_window",
+      "largest_row_bytes",
+      "largest_table_bytes",
+      "largest_value_bytes",
+      "network_baseline",
+      "source_tls_details",
+      "staging_table_permission",
+      "target_collation",
+      "target_driver_redistribution",
+      "target_free_disk",
+      "target_log_capacity",
+      "temporary_free_disk"
+    ],
+    "application_cutover_pending": [
+      "permissions",
+      "functions_and_triggers",
+      "application_sql_and_transactions",
+      "manual_cutover_decision"
+    ]
+  },
+  "cases": [
+    {
+      "id": "F01",
+      "exercise": "decimal extrema, negative scale and precision refusal",
+      "tests": [
+        "cmd/dbark.TestTypesSQLServerDM8",
+        "cmd/dbark.TestVerifySQLServerDM8",
+        "internal/plan.TestOutOfScopeDeclarations",
+        "internal/plan.TestMeasuredPrecisionAndRowBudget"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F02",
+      "exercise": "calendar, fractional seconds, offset, UUID, rowversion",
+      "tests": [
+        "cmd/dbark.TestTypesSQLServerDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F03",
+      "exercise": "NULL, empty, padding, Unicode and binary",
+      "tests": [
+        "cmd/dbark.TestTypesSQLServerDM8",
+        "cmd/dbark.TestPilotSQLServerDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F04",
+      "exercise": "nullable unique key needs approval",
+      "tests": [
+        "cmd/dbark.TestStructureSQLServerDM8",
+        "internal/plan.TestStructureNullRuleApproval"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F05",
+      "exercise": "filtered, composite and collated keys",
+      "tests": [
+        "cmd/dbark.TestPilotSQLServerRefusals",
+        "cmd/dbark.TestStructureSQLServerDM8",
+        "internal/catalog.TestSQLServerStructure",
+        "internal/plan.TestStructureSpecialIndexes"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F06",
+      "exercise": "visibility, RLS, independent checklist",
+      "tests": [
+        "internal/catalog.TestSQLServerVisibilityAndDependencies",
+        "cmd/dbark.TestInspectPlanSQLServer",
+        "cmd/dbark.TestScopeSQLServerDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F07",
+      "exercise": "PostgreSQL partitions and inheritance only",
+      "outcome": "not_applicable"
+    },
+    {
+      "id": "F08",
+      "exercise": "schema collision, folding and shortening",
+      "tests": [
+        "cmd/dbark.TestPilotSQLServerRefusals",
+        "internal/plan.TestNameRulesAndCollisionBoundaries",
+        "cmd/dbark.TestScopeSQLServerDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F09",
+      "exercise": "function dependencies in view, default and check",
+      "tests": [
+        "cmd/dbark.TestPilotSQLServerRefusals",
+        "internal/catalog.TestSQLServerStructure",
+        "internal/plan.TestStructureExcludedFunction",
+        "internal/plan.TestViewSQLServerRefusals",
+        "internal/plan.TestReviewedViewBindsDefinitionDependenciesAndOutput"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F10",
+      "exercise": "generated values, untrusted and disabled constraints",
+      "tests": [
+        "cmd/dbark.TestStructureSQLServerDM8",
+        "cmd/dbark.TestPilotSQLServerDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F11",
+      "exercise": "empty tables, identity, sequence continuation and refusals",
+      "tests": [
+        "cmd/dbark.TestGeneratorsSQLServerDM8",
+        "cmd/dbark.TestGeneratorsSQLServerDM8SequenceOnly",
+        "internal/catalog.TestSQLServerGenerators",
+        "internal/plan.TestGeneratorGates",
+        "cmd/dbark.TestPilotSQLServerDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "F12",
+      "exercise": "override bytes, grammar, mapping and plan edits",
+      "tests": [
+        "cmd/dbark.TestViewsSQLServerDM8ReviewedPackage",
+        "internal/plan.TestReviewedViewBindsDefinitionDependenciesAndOutput",
+        "cmd/dbark.TestScopeSQLServerDM8",
+        "cmd/dbark.TestResumeSQLServerDM8/identity_and_ledger/plan_approval",
+        "cmd/dbark.TestResumeSQLServerDM8/identity_and_ledger/external_ddl"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T01",
+      "exercise": "kill before_claim",
+      "tests": [
+        "cmd/dbark.TestResumeSQLServerDM8/R-T01"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T02",
+      "exercise": "kill after_claim",
+      "tests": [
+        "cmd/dbark.TestResumeSQLServerDM8/R-T02"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T03",
+      "exercise": "cancel first_row",
+      "tests": [
+        "cmd/dbark.TestResumeSQLServerDM8/R-T03"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T04",
+      "exercise": "disconnect before_receipt",
+      "tests": [
+        "cmd/dbark.TestResumeSQLServerDM8/R-T04"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T05",
+      "exercise": "disconnect before_commit",
+      "tests": [
+        "cmd/dbark.TestResumeSQLServerDM8/R-T05"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T06",
+      "exercise": "forward COMMIT, discard server reply",
+      "tests": [
+        "cmd/dbark.TestResumeSQLServerDM8/R-T06"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T07",
+      "exercise": "hold COMMIT, observe lock wait, release and lose reply",
+      "tests": [
+        "cmd/dbark.TestResumeSQLServerDM8/R-T07"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T08",
+      "exercise": "reject readable STANDBY before reconciliation",
+      "tests": [
+        "cmd/dbark.TestOwnershipSQLServerDM8/R-T08_standby"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T09",
+      "exercise": "competing controllers",
+      "tests": [
+        "cmd/dbark.TestOwnershipSQLServerDM8/R-T09_concurrent_controllers",
+        "cmd/dbark.TestApplySQLServerDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T10",
+      "exercise": "different run, same namespace",
+      "tests": [
+        "cmd/dbark.TestOwnershipSQLServerDM8/R-T10_durable_owner"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T11",
+      "exercise": "control_loss and delayed orphan_writer",
+      "tests": [
+        "cmd/dbark.TestOwnershipSQLServerDM8/R-T11_cancel_active_writer",
+        "cmd/dbark.TestOwnershipSQLServerDM8/R-T11_unclaimed_transaction"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T12",
+      "exercise": "missing, corrupt or forged cache",
+      "tests": [
+        "cmd/dbark.TestResumeSQLServerDM8/R-T12/missing",
+        "cmd/dbark.TestResumeSQLServerDM8/R-T12/corrupt",
+        "cmd/dbark.TestResumeSQLServerDM8/R-T12/ahead"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T13",
+      "exercise": "DDL before receipt, object substitution",
+      "tests": [
+        "cmd/dbark.TestOwnershipSQLServerDM8/R-T13_initial_DDL",
+        "cmd/dbark.TestOwnershipSQLServerDM8/R-T13_replaced",
+        "cmd/dbark.TestStructureSQLServerDM8",
+        "cmd/dbark.TestViewsSQLServerDM8Interrupted"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T14",
+      "exercise": "same name and shape, new table ID",
+      "tests": [
+        "cmd/dbark.TestOwnershipSQLServerDM8/R-T14_recreated_table"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T15",
+      "exercise": "interrupted generation and delayed COMMIT",
+      "tests": [
+        "cmd/dbark.TestKeylessSQLServerDM8",
+        "cmd/dbark.TestKeylessSQLServerDM8DelayedCommit"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T16",
+      "exercise": "EOF before whole-table receipt",
+      "tests": [
+        "cmd/dbark.TestKeylessSQLServerDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T17",
+      "exercise": "discard rename response",
+      "tests": [
+        "cmd/dbark.TestKeylessSQLServerDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T18",
+      "exercise": "revoke audit or change source identity",
+      "tests": [
+        "cmd/dbark.TestEvidenceSQLServerDM8/R-T18",
+        "cmd/dbark.TestEvidenceSQLServerDM8/identity"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "R-T19",
+      "exercise": "source edit with unchanged count and maximum key",
+      "tests": [
+        "cmd/dbark.TestEvidenceSQLServerDM8/R-T19",
+        "cmd/dbark.TestVerifySQLServerDM8/matching_edits_still_violate_source_epoch"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V01",
+      "exercise": "early EOF and omitted tail",
+      "tests": [
+        "cmd/dbark.TestVerifySQLServerDM8SourceEOF"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V02",
+      "exercise": "opposite native text sort order under different collations",
+      "tests": [
+        "cmd/dbark.TestVerifySQLServerDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V03",
+      "exercise": "extra row beyond source range",
+      "tests": [
+        "cmd/dbark.TestVerifySQLServerDM8/extra_outside_source_range"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V04",
+      "exercise": "changed heap multiplicity",
+      "tests": [
+        "cmd/dbark.TestKeylessSQLServerDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V05",
+      "exercise": "same count, changed values",
+      "tests": [
+        "cmd/dbark.TestVerifySQLServerDM8/same_count_changed_case",
+        "cmd/dbark.TestVerifySQLServerDM8/same_count_trimmed_spaces"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V06",
+      "exercise": "independent golden vectors and native SQL",
+      "tests": [
+        "internal/value.TestCoreGolden",
+        "cmd/dbark.TestTypesSQLServerDM8",
+        "cmd/dbark.TestPilotSQLServerDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V07",
+      "exercise": "reused driver buffers",
+      "tests": [
+        "internal/source.TestQueuedRowsOwnReusedBytes"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V08",
+      "exercise": "large value, limits and slow writer",
+      "tests": [
+        "cmd/dbark.TestCaptureSQLServerResources",
+        "cmd/dbark.TestResourcesSQLServerDM8Backpressure",
+        "cmd/dbark.TestPilotSQLServerRefusals"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V09",
+      "exercise": "short write, disk quota, interrupted seal and partial manifest",
+      "tests": [
+        "internal/spool.TestPublicationFailureLeavesNoSealedManifest",
+        "cmd/dbark.TestCaptureSQLServerResourcesFileBudget",
+        "cmd/dbark.TestPackageSQLServerDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V10",
+      "exercise": "missing, swapped, corrupt and duplicate blocks",
+      "tests": [
+        "cmd/dbark.TestPackageSQLServerDM8",
+        "cmd/dbark.TestPackageSQLServerDM8TableSpool",
+        "internal/spool.TestCompleteInventoryAndNonceDomain"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V11",
+      "exercise": "paths, links, lengths and excess decompression",
+      "tests": [
+        "internal/spool.TestPublicationFailureLeavesNoSealedManifest",
+        "internal/spool.TestCompleteInventoryAndNonceDomain",
+        "internal/spool.TestBlockTypedRoundTrip"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V12",
+      "exercise": "sensitive markers in CLI, public reports and encrypted files",
+      "tests": [
+        "cmd/dbark.TestInspectPlanSQLServer",
+        "cmd/dbark.TestDM8ReleaseExcludesFaults",
+        "cmd/dbark.TestPackageSQLServerDM8",
+        "cmd/dbark.TestPilotSQLServerDM8"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V13",
+      "exercise": "wrong key, replacement and authenticated nonce reuse",
+      "tests": [
+        "cmd/dbark.TestPackageSQLServerDM8",
+        "internal/spool.TestSealRejectsRepeatedAuthenticatedNonces",
+        "internal/spool.TestSealAuditsPendingManifestInLaterWindow"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V14",
+      "exercise": "sampled is never ready",
+      "tests": [
+        "cmd/dbark.TestVerifySQLServerDM8Sampled"
+      ],
+      "outcome": "passed"
+    },
+    {
+      "id": "V15",
+      "exercise": "WRITES_OPEN rejects migration writes between two application inserts",
+      "tests": [
+        "cmd/dbark.TestMigrateSQLServerDM8",
+        "cmd/dbark.TestCleanupSQLServerDM8",
+        "cmd/dbark.TestGeneratorsSQLServerDM8",
+        "cmd/dbark.TestPilotSQLServerDM8"
+      ],
+      "outcome": "passed"
+    }
+  ]
+}

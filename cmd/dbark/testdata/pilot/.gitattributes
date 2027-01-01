@@ -1,0 +1,3 @@
+# The pilot evidence binds these files by their byte digests.
+*.sql text eol=lf
+*.json text eol=lf

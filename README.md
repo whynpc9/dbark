@@ -1,6 +1,8 @@
 # dbark
 
-dbark 是用 Go 编写的离线全量迁移 CLI。当前可以检查 SQL Server 目录，为迁往 DM8 的普通表和子集内视图生成计划，在业务停写后封存源数据版本，向空目标装载数据，中断后按目标目录和块回执恢复，并独立校验表内容和视图结果。此流程仍在验证中，尚未达到生产切换条件。独立的 `adapter-probe` 可测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
+dbark 是用 Go 编写的离线全量迁移 CLI。当前可以检查 SQL Server 目录，为迁往 DM8 的普通表和子集内视图生成计划，在业务停写后封存源数据版本，向空目标装载数据，中断后按目标目录和块回执恢复，并独立校验表内容和视图结果。SQL Server 2022 CU27 → DM8 244896 单机网关已在 Linux amd64 的合成小库上完成受限试点。生产切换仍需现场验收。独立的 `adapter-probe` 可测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
+
+[六条线路的能力报告](evidence/README.md) · [SQL Server → DM8 验收记录与黄金值](evidence/pilot/sqlserver-dm8/README.md) · [试点操作手册](docs/sqlserver-dm8-pilot.md)
 
 ## 构建与运行
 
@@ -252,6 +254,7 @@ make integration  # 同时运行真实源库与目录定义回读测试
 make cross        # Linux、Windows、macOS 各 amd64 和 arm64
 make test TAGS=dm8     # 包含 DM8 驱动和档案门禁测试
 make integration-dm8   # 单独运行真实 DM8 测试，要求已有获授权的本地镜像
+make acceptance ROUTE=sqlserver-dm8  # 一次性隔离库，运行 PRD 第 14 章验收，成功后向 stdout 输出 JSON
 make integration-transfer    # SQL Server → DM8 封存、装载、回滚与原生回读
 make integration-recovery    # 同一线路的进程中断、断网、提交歧义与缓存重建
 make integration-resources   # 单值、单行、整块和并发预算，Linux 实测慢目标下的内存峰值
