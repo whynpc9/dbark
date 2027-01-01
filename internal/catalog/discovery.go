@@ -39,6 +39,10 @@ func NormalizeKeys(keys []Key) error {
 	return nil
 }
 
+// AmbiguousFunction names a local candidate reported by SQL Server. Its ID
+// is diagnostic only and must never authorize a binding.
+const AmbiguousFunction = "ambiguous_function"
+
 // Dependencies are catalog bindings, never fragments of a SQL definition.
 // Zero ordinals identify whole objects. Unbound or cross-database names
 // cannot be guessed from text or from the current default schema.

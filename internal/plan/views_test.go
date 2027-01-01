@@ -148,4 +148,27 @@ func TestReviewedViewBindsDefinitionDependenciesAndOutput(t *testing.T) {
 			t.Fatal("unsafe override", i)
 		}
 	}
+
+	// A valid rewrite over the table cannot replace the source catalog's
+	// unresolved call, even if the DBA separately excludes the function.
+	fn := catalog.Object{Schema: "dbo", Name: "fee", Kind: "sql_scalar_function"}
+	v = viewObject("v", "WITH c AS (SELECT dbo.fee(i) AS i FROM orders) SELECT i FROM c", a)
+	o.Approval.SourceDigest = v.DefinitionDigest
+	v.Dependencies = append(v.Dependencies, catalog.Dependency{Kind: catalog.AmbiguousFunction, ObjectID: viewID(fn)})
+	exclude := config.Exclusion{ObjectID: viewID(fn), Reason: "manual", Approval: config.Approval{Ref: "DB-71"}}
+	withFunction := func() plan.Plan {
+		return build(t, []catalog.Object{a, v, fn}, func(c *config.Config, r *profile.Report) {
+			measuredViews(c, r)
+			c.Policy.ViewOverrides = []config.ViewOverride{o}
+			c.Policy.Exclusions = []config.Exclusion{exclude}
+		})
+	}
+	exclude.Hash = find(t, withFunction(), "fee").Exclusion.Hash
+	blocked := withFunction()
+	view := find(t, blocked, "v")
+	if blocked.Executable || find(t, blocked, "fee").Decision != plan.Excluded || len(blocked.Views()) != 0 ||
+		view.Decision != plan.Blocked || !slices.Contains(view.Reasons, "unresolved_dependency") ||
+		!slices.Contains(view.Reasons, "view_unsafe_dependency") || view.Conversion.OverrideSHA256 != "" {
+		t.Fatal("view override bypassed ambiguous function", view.Reasons)
+	}
 }

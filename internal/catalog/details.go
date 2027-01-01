@@ -27,7 +27,7 @@ LEFT JOIN sys.tables t ON t.object_id=o.object_id
 LEFT JOIN sys.default_constraints d ON d.object_id=o.object_id
 WHERE o.is_ms_shipped=0 AND o.type NOT IN ('PK','TT')`
 
-func (s *Snapshot) details(ctx context.Context, conn *sql.Conn, byID map[int]Key, inScope map[int]int) error {
+func (s *Snapshot) details(ctx context.Context, conn *sql.Conn, byID map[int]Key, inScope map[int]int, version int) error {
 	e := &s.Discovery.Environment
 	var expressions int
 	err := conn.QueryRowContext(ctx, `SELECT CONVERT(nvarchar(128),SERVERPROPERTY('Edition')),
@@ -101,15 +101,24 @@ func (s *Snapshot) details(ctx context.Context, conn *sql.Conn, byID map[int]Key
 	}
 	return each(ctx, conn, `SELECT referencing_id, referencing_minor_id,
 		CASE WHEN referenced_class=1 AND referenced_database_name IS NULL AND referenced_server_name IS NULL
-			AND is_ambiguous=0 AND is_caller_dependent=0 THEN COALESCE(referenced_id,0) ELSE 0 END,
-		referenced_minor_id FROM sys.sql_expression_dependencies WHERE referencing_class=1`, func(r *sql.Rows) error {
+			AND is_caller_dependent=0 THEN COALESCE(referenced_id,0) ELSE 0 END,
+		referenced_minor_id, is_ambiguous FROM sys.sql_expression_dependencies WHERE referencing_class=1`, func(r *sql.Rows) error {
 		var id, from, target, to int
-		if err := r.Scan(&id, &from, &target, &to); err != nil {
+		var ambiguous bool
+		if err := r.Scan(&id, &from, &target, &to, &ambiguous); err != nil {
 			return err
 		}
 		if index, ok := inScope[id]; ok {
 			kind := "expression"
-			if byID[target].Kind == "sequence" {
+			// A scalar call in a non-schema-bound view can carry both a
+			// referenced_id and is_ambiguous=1. Keep the catalog identity
+			// without resolving the call. Older inventories stored no ID.
+			switch {
+			case ambiguous && version >= ViewVersion && s.Objects[index].Kind == "view" && byID[target].Kind == "sql_scalar_function":
+				kind = AmbiguousFunction
+			case ambiguous:
+				target = 0
+			case byID[target].Kind == "sequence":
 				kind = "sequence"
 			}
 			add(&s.Objects[index], kind, target, from, to, 0)

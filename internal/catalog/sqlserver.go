@@ -202,13 +202,13 @@ func (s *Snapshot) readSQLServer(ctx context.Context, conn *sql.Conn, version in
 	if discovery == nil {
 		return nil
 	}
-	if err := s.details(ctx, conn, byID, inScope); err != nil || version < StructureVersion {
+	if err := s.details(ctx, conn, byID, inScope, version); err != nil || version < StructureVersion {
 		return err
 	}
 	if err := s.structures(ctx, conn, inScope, version); err != nil || version < GeneratorVersion {
 		return err
 	}
-	if err := s.generators(ctx, conn, byID, inScope); err != nil || version < FormatVersion {
+	if err := s.generators(ctx, conn, byID, inScope); err != nil || version < ViewVersion {
 		return err
 	}
 	return s.views(ctx, conn, inScope)
