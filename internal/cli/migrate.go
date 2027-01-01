@@ -18,7 +18,6 @@ import (
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/profile"
-	"github.com/whynpc9/dbark/internal/source"
 )
 
 type migrationResult struct {
@@ -68,8 +67,8 @@ func migrate(ctx context.Context, args []string, stdout, stderr io.Writer) (code
 		fmt.Fprintln(stderr, err)
 		return Usage
 	}
-	if c.Source.Kind != source.SQLServer || c.Target.Kind != "dm8" {
-		fmt.Fprintln(stderr, "this route requires SQL Server and DM8")
+	if !plan.Supports(c.Source.Kind, c.Target.Kind) {
+		fmt.Fprintln(stderr, "unsupported source and target combination")
 		return Blocked
 	}
 	dir := filepath.Join(*work, "run")

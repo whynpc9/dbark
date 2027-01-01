@@ -169,7 +169,11 @@ func driverRow(o plan.Entry) (int64, error) {
 // their own batch, an in-flight row, driver queues and encrypted buffers.
 func (r *Reader) admit() error {
 	l := &r.Limits
-	l.Workers = min(l.Workers, profile.DM8Connections-1)
+	connections := profile.DM8Connections
+	if r.Plan.Rules == plan.KingbaseRules {
+		connections = profile.KingbaseConnections
+	}
+	l.Workers = min(l.Workers, connections-1)
 	if l.Workers <= 0 || l.BatchBytes <= 0 || l.MemoryBudgetBytes < 32<<20 {
 		return ErrMemory
 	}
@@ -195,6 +199,11 @@ func (r *Reader) admit() error {
 	// DM8 v1.8.23 uses rowPrefetch=8 and fetch buffers up to 64 KiB.
 	// Charge two copies for driver growth and transport buffers.
 	prefetch := 2 * (7*widest + max(64<<10, 8*widest))
+	if r.Plan.Rules == plan.KingbaseRules {
+		// Both PostgreSQL-protocol readers stream rows. Reserve framing,
+		// decoded row and driver scratch on both sides, including large rows.
+		prefetch = 4 * max(256<<10, 4*widest)
+	}
 	// Connection, gzip and encrypted frame buffers, plus transient decoded,
 	// transformed, bound and JSON-escaped values while the batch is full.
 	scratch := int64(4<<20) + 16*widest

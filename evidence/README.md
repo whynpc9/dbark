@@ -5,7 +5,7 @@
 | 源端 | DM8 原生模式 | KingbaseES pg 模式 | OceanBase MySQL 租户 |
 | --- | --- | --- | --- |
 | SQL Server | [受限试点](pilot/sqlserver-dm8/README.md) | 未验收 | 未验收 |
-| PostgreSQL | 未验收 | 未验收 | 未验收 |
+| PostgreSQL | 未验收 | [基础表实测](postgresql-kingbasees/README.md) | 未验收 |
 
 ## SQL Server → DM8
 
@@ -14,6 +14,10 @@
 - 已演练固定只读源、专用空目标、单列整数主键表、加密暂存的无键表、复合唯一键和外键、精确值、生成列、自增列、序列及子集视图的全量结果验证。另测整表换代、离线包、事务和 DDL 中断恢复。详见[类型](types/README.md)、[结构](structure/README.md)、[视图](views/README.md)和[故障实验](recovery/README.md)。
 - 复合主键、无界大值、函数及其未解决依赖、名称冲突等仍会阻断。未获批的语义变化不能继续。业务账号、授权、触发器、函数替代、应用行为和切换决定须单独验收。
 - 该结论仅覆盖隔离小库和记录中的故障边界。现场容量、代表性大表、生产语料、异机或高可用拓扑、其他版本及平台仍需各自证明。驱动再分发许可仍待核实。不得据此授权生产切换或宣称六条线路已交付。
+
+## PostgreSQL → KingbaseES
+
+[基础表实测](postgresql-kingbasees/README.md)覆盖 PostgreSQL 17.6 → KingbaseES V009R002C012 pg 模式的单列整数主键表、空表、直传与离线包、全量校验和 R-T01 至 R-T07、R-T12。仅覆盖 Linux amd64 隔离环境。分区与继承、无键表、无界大值、序列、视图及更广泛的类型语义仍需单独验收。
 
 ## 端点证据
 

@@ -3,16 +3,12 @@
 package main_test
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -61,18 +57,6 @@ GRANT SELECT ON V$SESSIONS TO `+name+`;`)
 	return recoveryCase{}
 }
 
-func (c recoveryCase) status(t *testing.T) load.Status {
-	t.Helper()
-	// Live status needs neither the source nor the capture encryption key.
-	out := c.bin.RunIn(t, c.dir, []string{c.env[1], "SRC8=", "KEY8="}, "status", "--run-dir", "run", "--format", "json")
-	c.safe(t, out.Stdout+out.Stderr)
-	var s load.Status
-	if out.Code != 0 || artifact.Decode([]byte(out.Stdout), &s) != nil || s.ReadyForCutover {
-		t.Fatalf("unexpected status result %+v", out)
-	}
-	return s
-}
-
 func (c recoveryCase) sql(predicate string) string {
 	return strings.ReplaceAll(predicate, "SCHEMA10", c.user)
 }
@@ -88,220 +72,23 @@ func (c recoveryCase) visible(t *testing.T, committed bool) {
 		AND NOT EXISTS (SELECT 1 FROM SCHEMA10.CHUNK_RECEIPTS WHERE COMPLETED<>1)`, rows, c.chunk, want)))
 }
 
-type pausedChunk struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	scan   *bufio.Scanner
-	out    *bytes.Buffer
-	before load.Run
-}
-
-func (c recoveryCase) pauseChunk(t *testing.T, ctx context.Context, instrumented testkit.Binary, point string, proxy *faultproxy.Proxy) pausedChunk {
-	t.Helper()
-	cmd := exec.CommandContext(ctx, string(instrumented), c.applyArgs("run")...)
-	cmd.Dir = c.dir
-	cmd.Env = append(append(os.Environ(), c.env...), "DBARK_TEST_POINT="+point,
-		"DBARK_TEST_CHUNK="+c.chunk, "DBARK_TEST_PROXY="+proxy.Address())
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	logs, err := cmd.StderrPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if cmd.ProcessState == nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-		}
-	})
-	scan := bufio.NewScanner(logs)
-	hit := false
-	for scan.Scan() {
-		c.safe(t, scan.Text())
-		if scan.Text() == "DBARK_PAUSED "+point {
-			hit = true
-			break
-		}
-	}
-	if !hit {
-		t.Fatal("fault point not reached", point)
-	}
-	before, err := load.Read(c.file("run"))
-	if err != nil || before.Status != "LOADING" {
-		t.Fatal("no resumable run before interruption")
-	}
-	return pausedChunk{cmd, stdin, scan, &out, before}
-}
-
-// The child pauses only at the requested point of the second, two-row
-// chunk. The parent kills the process, cancels it, or disrupts the actual
-// worker socket. No fake DB or driver outcome is used.
-func (c recoveryCase) disrupt(t *testing.T, instrumented testkit.Binary, point, action string, proxy *faultproxy.Proxy) load.Run {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-	defer cancel()
-	p := c.pauseChunk(t, ctx, instrumented, point, proxy)
-	cmd, stdin, scan, out, before := p.cmd, p.stdin, p.scan, p.out, p.before
-	var err error
-	direct := c.chunk == "direct_second"
-	if direct {
-		if len(before.Tables) != 1 {
-			t.Fatal("expected one direct table")
-		}
-		c.chunk = before.Tables[0].BatchID(1)
-	}
-	if s := c.status(t); s.RunID != before.RunID || s.Target.LoadedRows != 2 || s.Status != "LOADING" {
-		t.Fatal("status must see only committed work during an active load")
-	}
-	var held <-chan struct{}
-	switch action {
-	case "compete":
-		c.cli(t, 3, "resume", "--run-dir", "run", "--plan", "approved/plan.json")
-		c.cli(t, 3, c.applyArgs("other")...)
-		if current, err := load.Read(c.file("run")); err != nil || current.AttemptID != before.AttemptID {
-			t.Fatal("competing controller replaced the cache")
-		}
-		action = "kill"
-		err = cmd.Process.Kill()
-	case "control_loss":
-		// The child closes just the control connection, then waits for
-		// cancellation of the in-flight source/target transfer.
-	case "kill":
-		err = cmd.Process.Kill()
-	case "cancel":
-		err = cmd.Process.Signal(os.Interrupt)
-	case "disconnect":
-		proxy.Close()
-	case "drop":
-		err = proxy.Arm()
-	case "delay":
-		held, err = proxy.Delay()
-	default:
-		t.Fatal("unknown action")
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	if action != "kill" {
-		if _, err := stdin.Write([]byte("g")); err != nil {
-			t.Fatal(err)
-		}
-	}
-	stdin.Close()
-	for scan.Scan() {
-		c.safe(t, scan.Text())
-	}
-	err = cmd.Wait()
-	c.safe(t, out.String())
-	if ctx.Err() != nil || err == nil {
-		t.Fatal("interrupted migration unexpectedly succeeded or timed out")
-	}
-	code := cmd.ProcessState.ExitCode()
-	switch {
-	case action == "kill":
-		if cmd.ProcessState.Exited() {
-			t.Fatal("process did not die by signal")
-		}
-	case action == "cancel":
-		if code != 130 {
-			t.Fatalf("cancellation exit %d", code)
-		}
-	case point == "before_receipt":
-		if code != 5 && code != 4 {
-			t.Fatalf("disconnect before receipt exit %d", code)
-		}
-	case code != 5:
-		t.Fatalf("ambiguous COMMIT exit %d, want 5", code)
-	}
-	if code == 5 {
-		var result struct {
-			Status  string
-			Outcome string   `json:"chunk_outcome"`
-			Chunks  []string `json:"unknown_chunks"`
-		}
-		if json.Unmarshal(out.Bytes(), &result) != nil || result.Status != "RECOVERY_REQUIRED" ||
-			action != "control_loss" && (result.Outcome != "UNKNOWN" || !slices.Equal(result.Chunks, []string{c.chunk})) {
-			t.Fatal("missing UNKNOWN outcome", out.String())
-		}
-	}
-	if held != nil {
-		select {
-		case <-held:
-		case <-ctx.Done():
-			t.Fatal("COMMIT request never reached the proxy")
-		}
-	}
-	if action == "drop" && !proxy.Dropped() {
-		t.Fatal("did not drop a real server reply")
-	}
-	if !direct {
-		c.visible(t, action == "drop")
-	}
-	return before
-}
-
-func (c recoveryCase) resume(t *testing.T, proxy *faultproxy.Proxy, interrupt bool) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, string(c.bin), "resume", "--run-dir", "run")
-	cmd.Dir, cmd.Env = c.dir, append(os.Environ(), c.env...)
-	var out, log bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &log
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if cmd.ProcessState == nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-		}
-	}()
-	if proxy != nil {
-		// Both transactions must still be alive, the second blocked on
-		// the first, with neither a receipt nor its data visible.
+func (c recoveryCase) process() interruptedChunk {
+	return interruptedChunk{c.migration, c.chunk, c.visible, func(t *testing.T) {
 		c.db8.WaitSQL(t, c.sql(`EXISTS (SELECT 1 FROM V$TRXWAIT W
 			JOIN V$SESSIONS H ON W.WAIT_FOR_ID=H.TRX_ID JOIN V$SESSIONS S ON W.ID=S.TRX_ID
 			WHERE H.USER_NAME='SCHEMA10' AND S.USER_NAME='SCHEMA10' AND S.SESS_ID<>H.SESS_ID)
 			AND NOT EXISTS (SELECT 1 FROM SCHEMA10.CHUNK_RECEIPTS WHERE CHUNK_ID='`+c.chunk+`')
 			AND (SELECT COUNT(*) FROM SCHEMA10."order""line]s")=2`), 8*time.Second)
-		if s := c.status(t); s.Cache == nil || !slices.Equal(s.Cache.UnknownChunks, []string{c.chunk}) {
-			t.Fatal("unresolved commit disappeared during reconciliation")
-		}
-		if interrupt {
-			if err := cmd.Process.Signal(os.Interrupt); err != nil {
-				t.Fatal(err)
-			}
-			if err := cmd.Wait(); err == nil || cmd.ProcessState.ExitCode() != 130 {
-				t.Fatal("cancelled claim decided the old outcome")
-			}
-			c.safe(t, out.String()+log.String())
-			if s := c.status(t); s.Cache == nil || s.Cache.Status != "RECOVERY_REQUIRED" ||
-				!slices.Equal(s.Cache.UnknownChunks, []string{c.chunk}) {
-				t.Fatal("cancelled reconciliation lost UNKNOWN")
-			}
-			c.visible(t, false)
-			return
-		}
-		if err := proxy.Release(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	err := cmd.Wait()
-	c.safe(t, out.String()+log.String())
-	if err != nil || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), "DATA_LOADED") {
-		t.Fatalf("resume failed %v %s %s", err, log.String(), out.String())
-	}
-	if proxy != nil && !proxy.Dropped() {
-		t.Fatal("no server reply to the old COMMIT")
-	}
+	}}
+}
+func (c recoveryCase) pauseChunk(t *testing.T, ctx context.Context, instrumented testkit.Binary, point string, proxy *faultproxy.Proxy) pausedChunk {
+	return c.process().pauseChunk(t, ctx, instrumented, point, proxy)
+}
+func (c recoveryCase) disrupt(t *testing.T, instrumented testkit.Binary, point, action string, proxy *faultproxy.Proxy) load.Run {
+	return c.process().disrupt(t, instrumented, point, action, proxy)
+}
+func (c recoveryCase) resume(t *testing.T, proxy *faultproxy.Proxy, interrupt bool) {
+	c.process().resume(t, proxy, interrupt)
 }
 
 func (c recoveryCase) check(t *testing.T, before load.Run) {
@@ -414,44 +201,6 @@ func TestResumeSQLServerDM8(t *testing.T) {
 				c.db8.AssertSQL(t, c.sql(`EXISTS (SELECT 1 FROM SCHEMA10.MIGRATION_JOBS WHERE JOB_STATE='READY_FOR_CUTOVER')`))
 			}
 		})
-	}
-}
-
-func (c recoveryCase) damageCache(t *testing.T, kind string, before load.Run) {
-	t.Helper()
-	path := c.file("run/run.json")
-	switch kind {
-	case "missing":
-		if err := os.Remove(path); err != nil {
-			t.Fatal(err)
-		}
-	case "corrupt":
-		writeFile(t, path, []byte(`{"status":"READY_FOR_CUTOVER",`))
-	case "ahead":
-		before.Status, before.ReadyForCutover = "READY_FOR_CUTOVER", true
-		before.CompletedChunks, before.LoadedRows = 4, 5
-		if err := artifact.ReplaceJSON(path, before); err != nil {
-			t.Fatal(err)
-		}
-	}
-	s := c.status(t)
-	if s.Status != "LOADING" || s.Target.LoadedRows >= 5 || s.Target.CompletedChunks >= 4 {
-		t.Fatal("local cache overrode target progress")
-	}
-	if kind == "ahead" {
-		if s.Cache == nil || s.Cache.Status != "READY_FOR_CUTOVER" ||
-			!slices.Equal(s.Differences, []string{"status", "completed_chunks", "loaded_rows"}) {
-			t.Fatal("missing cache differences", s)
-		}
-	} else if s.CacheState != kind || s.Cache != nil || !slices.Equal(s.Differences, []string{"cache_" + kind}) {
-		t.Fatal("wrong cache diagnosis", s)
-	}
-	if kind == "missing" {
-		if _, err := os.Lstat(path); !os.IsNotExist(err) {
-			t.Fatal("status wrote a local checkpoint")
-		}
-	} else if kind == "corrupt" && readFile(t, path) != `{"status":"READY_FOR_CUTOVER",` {
-		t.Fatal("status changed corrupted cache")
 	}
 }
 

@@ -19,11 +19,6 @@ import (
 	"github.com/whynpc9/dbark/internal/testkit"
 )
 
-func (m migration) applyArgs(dir string) []string {
-	return []string{"apply", "--plan", "approved/plan.json", "--expected-plan-hash", m.plan.PlanHash,
-		"--capture", "capture.json", "--expected-capture-hash", m.hash, "--run-dir", dir, "--yes"}
-}
-
 // Start two controllers with separate local directories. Both see the
 // same approved inputs. Exactly one may enter the empty destination.
 func (m migration) compete(t *testing.T) (string, string) {

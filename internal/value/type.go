@@ -32,7 +32,7 @@ func Describe(c catalog.Column) (Type, error) {
 		t.Kind, t.Width = "int", 32
 	case "bigint":
 		t.Kind, t.Width = "int", 64
-	case "bit":
+	case "bit", "boolean":
 		t.Kind, t.Width = "bool", 1
 	case "numeric", "decimal", "money", "smallmoney":
 		if c.Precision < 1 || c.Precision > 38 || c.Scale < 0 || c.Scale > c.Precision ||
@@ -48,6 +48,11 @@ func Describe(c catalog.Column) (Type, error) {
 		t.Kind, t.Width = "float32", 32
 	case "float":
 		t.Kind, t.Width = "float64", 64
+	case "character varying":
+		if c.MaxBytes <= 0 || c.MaxBytes%4 != 0 {
+			return Type{}, ErrValue
+		}
+		t.Kind, t.Width, t.Unit = "text", c.MaxBytes/4, "characters"
 	case "char", "nchar", "varchar", "nvarchar":
 		t.Kind, t.Width, t.Unit = "text", c.MaxBytes, "source_bytes"
 		if c.Type == "char" || c.Type == "nchar" {

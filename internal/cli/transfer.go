@@ -16,14 +16,10 @@ import (
 	"github.com/whynpc9/dbark/internal/multiset"
 	"github.com/whynpc9/dbark/internal/operation"
 	"github.com/whynpc9/dbark/internal/plan"
-	"github.com/whynpc9/dbark/internal/profile"
 	"github.com/whynpc9/dbark/internal/source"
 	"github.com/whynpc9/dbark/internal/spool"
 	"github.com/whynpc9/dbark/internal/target"
 )
-
-// The untagged CLI can capture without linking any target database driver.
-var openDestination func(context.Context, config.Target, profile.Report, plan.Plan) (load.Destination, error)
 
 func transfer(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	apply := args[0] == "apply"
@@ -59,14 +55,18 @@ func transfer(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 			fmt.Fprintln(stderr, "run directory must be outside the package")
 			return Usage
 		}
-		if openDestination == nil {
-			fmt.Fprintln(stderr, "apply requires a dm8 build")
+		if len(adapters) == 0 {
+			fmt.Fprintln(stderr, "requires a dm8 or kingbasees build")
 			return Blocked
 		}
 		c, err := config.LoadOffline(*configFile)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return Usage
+		}
+		if adapters[c.Target.Kind].destination == nil {
+			fmt.Fprintln(stderr, "apply requires the configured target adapter")
+			return Blocked
 		}
 		defer measureResources(c.Limits, stderr)()
 		fmt.Fprintln(stderr, "verifying sealed package, source proof and approved contract")
@@ -123,8 +123,8 @@ func transfer(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 			fmt.Fprintln(stderr, "invalid standalone capture, key or approval")
 			return Unsafe
 		}
-		if openDestination == nil {
-			fmt.Fprintln(stderr, "apply requires a dm8 build")
+		if adapters[c.Target.Kind].destination == nil {
+			fmt.Fprintln(stderr, "apply requires the configured target adapter")
 			return Blocked
 		}
 		src, err := capture.Open(ctx, c, p, proof)
@@ -177,7 +177,7 @@ func transfer(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 
 func applyCapture(ctx context.Context, stdout, stderr io.Writer, c config.Config, src *capture.Reader, m capture.Manifest, dir string) int {
 	fmt.Fprintln(stderr, "checking target identity, controller locks and empty namespace")
-	dst, err := openDestination(ctx, c.Target, src.Profile, src.Plan)
+	dst, err := adapters[c.Target.Kind].destination(ctx, c.Target, src.Profile, src.Plan)
 	if err != nil {
 		return transferError(stderr, err, Blocked)
 	}

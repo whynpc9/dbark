@@ -36,8 +36,8 @@ func planning(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return Usage
 	}
-	if c.Source.Kind != source.SQLServer || c.Target.Kind != "dm8" {
-		fmt.Fprintln(stderr, "this route requires SQL Server and DM8")
+	if !plan.Supports(c.Source.Kind, c.Target.Kind) {
+		fmt.Fprintln(stderr, "unsupported source and target combination")
 		return Blocked
 	}
 	if args[0] == "inspect" {
@@ -135,8 +135,8 @@ func writeInventory(ctx context.Context, c config.Config, out string, stderr io.
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	fmt.Fprintln(stderr, "reading SQL Server catalog and effective permissions")
-	inv, err := catalog.InspectSQLServer(ctx, db, c.Source.Schemas, c.Source.ExpectedObjects)
+	fmt.Fprintln(stderr, "reading source catalog and effective permissions")
+	inv, err := catalog.Inspect(ctx, db, c.Source.Kind, c.Source.Schemas, c.Source.ExpectedObjects)
 	if ctx.Err() == context.Canceled {
 		return catalog.Inventory{}, Interrupted
 	}
@@ -145,7 +145,7 @@ func writeInventory(ctx context.Context, c config.Config, out string, stderr io.
 			fmt.Fprintln(stderr, "source TLS verification failed")
 			return catalog.Inventory{}, Unsafe
 		}
-		fmt.Fprintln(stderr, "cannot read SQL Server catalog (requires SQL Server 2022 or later)")
+		fmt.Fprintln(stderr, "cannot read source catalog or verify source session")
 		return catalog.Inventory{}, Blocked
 	}
 	data, err := json.MarshalIndent(inv, "", "  ")

@@ -118,6 +118,10 @@ type Plan struct {
 	Contract
 }
 
+func Supports(source, target string) bool {
+	return source == "sqlserver" && target == "dm8" || source == "postgresql" && target == "kingbasees"
+}
+
 func Build(inv catalog.Inventory, c config.Config, r profile.Report) (Plan, error) {
 	return build(inv, c, r, FormatVersion)
 }
@@ -132,6 +136,9 @@ func (p Plan) Rebuild(inv catalog.Inventory, c config.Config, r profile.Report) 
 }
 
 func (p Plan) knownVersion() bool {
+	if p.Rules == KingbaseRules || p.Source.Kind == "postgresql" || p.Target.Kind == "kingbasees" {
+		return p.Rules == KingbaseRules && p.FormatVersion == ViewVersion && p.Source.Kind == "postgresql" && p.Target.Kind == "kingbasees"
+	}
 	return (p.FormatVersion >= ScopeVersion && p.FormatVersion <= FormatVersion) && (p.Rules == Rules || p.Rules == TransformRules) ||
 		p.FormatVersion == TransformVersion && p.Rules == TransformRules ||
 		p.FormatVersion == CoreVersion && p.Rules == Rules || p.FormatVersion == 1 && p.Rules == LegacyRules
@@ -139,7 +146,12 @@ func (p Plan) knownVersion() bool {
 
 func build(inv catalog.Inventory, c config.Config, r profile.Report, version int) (Plan, error) {
 	rules := Rules
-	if version == 1 {
+	if c.Source.Kind == "postgresql" {
+		if version != ViewVersion {
+			return Plan{}, artifact.ErrInvalid
+		}
+		rules = KingbaseRules
+	} else if version == 1 {
 		rules = LegacyRules
 	} else if version == TransformVersion || version >= ScopeVersion && len(c.Policy.Transformations) > 0 {
 		rules = TransformRules
@@ -165,7 +177,7 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 	slices.Sort(c.Policy.TypeApprovals)
 	schemas := slices.Clone(c.Source.Schemas)
 	slices.Sort(schemas)
-	if c.Source.Kind != "sqlserver" || c.Target.Kind != "dm8" || c.Source.Kind != inv.Source.Kind ||
+	if !Supports(c.Source.Kind, c.Target.Kind) || c.Source.Kind != inv.Source.Kind ||
 		!slices.Equal(inv.Source.Schemas, schemas) {
 		return Plan{}, artifact.ErrInvalid
 	}
@@ -238,6 +250,13 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 	}
 	if len(p.Blockers) > 0 || !inv.Complete {
 		p.Executable = false
+	}
+	if rules == KingbaseRules {
+		if c.Source.AuditFile != "" {
+			p.Blockers = append(p.Blockers, "unsupported_source_audit")
+			p.Executable = false
+		}
+		return p.buildKingbase(entries, r)
 	}
 	target := dm8Target(c.Target.Namespace, r, included, version, rules)
 	p.Target = target
@@ -387,6 +406,10 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 		p.Executable = false
 		p.Blockers = append(p.Blockers, "unmatched_transformation")
 	}
+	return p.finish()
+}
+
+func (p Plan) finish() (Plan, error) {
 	if !p.Executable {
 		p.Status = "blocked"
 	}
@@ -438,6 +461,13 @@ func (c Contract) table(o Entry, seed *int64) (string, error) {
 	if o.TargetName != quote(c.Target.Namespace)+"."+quote(o.PhysicalName()) || (o.Decision != Auto && o.Decision != Unverified) ||
 		o.Names != nil && len(o.Names.Columns) != len(o.Columns) {
 		return "", artifact.ErrInvalid
+	}
+	if c.Rules == KingbaseRules {
+		ddl, _, reasons := kingbaseTable(o)
+		if seed != nil || len(reasons) > 0 {
+			return "", artifact.ErrInvalid
+		}
+		return ddl, nil
 	}
 	sql, reasons := tableDDL(c.Target.Namespace, o.Physical(), o.Layout, o.Counter, seed, c.FormatVersion, o.Direct != nil, o.Spool)
 	if len(reasons) > 0 {

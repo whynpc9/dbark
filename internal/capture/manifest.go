@@ -139,6 +139,8 @@ func domains(o plan.Entry) []Domain {
 
 func EncodingFor(rules string) string {
 	switch rules {
+	case plan.KingbaseRules:
+		return "postgresql_basic_v1"
 	case plan.LegacyRules:
 		return LegacyEncoding
 	case plan.Rules:

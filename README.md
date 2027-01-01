@@ -1,6 +1,6 @@
 # dbark
 
-dbark 是用 Go 编写的离线全量迁移 CLI。当前可以检查 SQL Server 目录，为迁往 DM8 的普通表和子集内视图生成计划，在业务停写后封存源数据版本，向空目标装载数据，中断后按目标目录和块回执恢复，并独立校验表内容和视图结果。SQL Server 2022 CU27 → DM8 244896 单机网关已在 Linux amd64 的合成小库上完成受限试点。生产切换仍需现场验收。独立的 `adapter-probe` 可测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
+dbark 是用 Go 编写的离线全量迁移 CLI。当前可以检查 SQL Server 目录，为迁往 DM8 的普通表和子集内视图生成计划，在业务停写后封存源数据版本，向空目标装载数据，中断后按目标目录和块回执恢复，并独立校验表内容和视图结果。SQL Server 2022 CU27 → DM8 244896 单机网关已在 Linux amd64 的合成小库上完成受限试点。PostgreSQL 17.6 → KingbaseES pg 模式已在独立实库上跑通单列整数主键表的迁移、恢复与全量校验。生产切换仍需现场验收。独立的 `adapter-probe` 可测试 SQL Server 和 PostgreSQL 源端。按需构建后还可探测 DM8、KingbaseES 和 OceanBase MySQL 目标端。数据库迁移线路的发布条件见 [PRD](PRD.md)。
 
 [六条线路的能力报告](evidence/README.md) · [SQL Server → DM8 验收记录与黄金值](evidence/pilot/sqlserver-dm8/README.md) · [试点操作手册](docs/sqlserver-dm8-pilot.md)
 
@@ -18,6 +18,18 @@ bin/dbark check-config --config examples/migration.yaml
 `version --verbose` 列出当前二进制的版本、构建平台、Go 版本、可用的 VCS 信息、已编译适配器和协议版本。默认构建提供检查、规划和封存。DM8 装载、状态查询、恢复、校验和清理需要 `dm8` 构建标签。
 
 机器结果是 stdout 上的单个 JSON 文档。`version` 和 `check-config` 可用 `--out FILE` 改写至新文件。进度和错误只写 stderr。阶段成功与是否允许切换分别见 `status` 和 `ready_for_cutover`。
+
+## PostgreSQL → KingbaseES
+
+按[配置样例](examples/postgresql-kingbasees.yaml)指定 PostgreSQL 17 源 schema、同名账号拥有的空目标 schema 和 KingbaseES 实测档案。使用经授权的 Gokb 原包构建目标适配器。
+
+```sh
+export GOKB_ZIP=/path/to/KingbaseES_V009R004C019B0004_GOLANG.zip
+make build TAGS=kingbasees
+bin/dbark check-config --config examples/postgresql-kingbasees.yaml
+```
+
+本阶段覆盖有单列整数主键的普通表，列限于整数、布尔、有界变长字符和有限的定点小数。保持源库停写和目标独占。每条目标连接都检查空串与 NULL 的处理。见[操作步骤、实库结果和故障恢复记录](evidence/postgresql-kingbasees/README.md)。该线路仅支持全量校验，未开放清理和自动接管。
 
 ## SQL Server → DM8 检查与规划
 

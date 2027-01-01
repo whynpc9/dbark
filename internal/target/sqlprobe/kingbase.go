@@ -4,24 +4,20 @@ package sqlprobe
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"database/sql/driver"
 	"encoding/hex"
-	"net"
-	"os"
 	"regexp"
 	"strings"
 	"sync/atomic"
 
 	"github.com/whynpc9/dbark/internal/profile"
 	"github.com/whynpc9/dbark/internal/target"
+	"github.com/whynpc9/dbark/internal/target/kbdriver"
 )
 
-var KingbaseDriver = profile.Driver{
-	Module: "kingbase.com/gokb", Version: "v0.0.0-kes.9.4.19.4",
-	SHA256: "4dc11d4a114737e83554acb8efba3cf71067d93aab0cd601693cb77e1a06eee6",
-	Sum:    "h1:dnk5Blc98QxHRBz47PRbqeSTRnWja67Mk3Jddw/IJOg=",
-}
+var KingbaseDriver = profile.KingbaseDriver
 
 type kingbase struct{ endpoint }
 
@@ -30,32 +26,14 @@ func Kingbase(ctx context.Context, dsn, caFile string, n int) (*profile.Report, 
 	if err != nil {
 		return nil, false, err
 	}
-	// Gokb also reads process options and panics for some unsupported
-	// environment settings. Never inherit alternate routing or TLS policy.
-	for _, pair := range os.Environ() {
-		k, _, _ := strings.Cut(pair, "=")
-		if strings.HasPrefix(k, "KINGBASE_") && k != "KINGBASE_DSN" || k == "KCITZ" || k == "KCIGEQO" {
-			return nil, false, target.ErrDSN
-		}
+	if err := kbdriver.Environment(); err != nil {
+		return nil, false, err
 	}
 	return run(ctx, "kingbasees", KingbaseDriver, kingbase{e}, e.address, n)
 }
 
-func kbQuote(s string) string {
-	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'"
-}
-
 func (k kingbase) connect(address string) (driver.Connector, error) {
-	host, port, err := net.SplitHostPort(address)
-	if err != nil {
-		return nil, err
-	}
-	dsn := "host=" + host + " port=" + port + " user=dbark_probe dbname=dbark_probe password=" + kbQuote(k.password) +
-		" sslmode=verify-full connect_timeout=5 application_name=dbark_probe"
-	if k.caFile != "" {
-		dsn += " sslrootcert=" + kbQuote(k.caFile)
-	}
-	return connector(dsn)
+	return kbdriver.Connect(address, sandbox, sandbox, k.password, k.caFile, "dbark_probe")
 }
 
 var kbVersion = regexp.MustCompile(`^KingbaseES V[0-9]+R[0-9]+C[0-9]+(B[0-9]+)?$`)
@@ -133,12 +111,12 @@ func (kingbase) guard(ctx context.Context, s *session, id int, op lockOp) (bool,
 	return ok, err
 }
 
-func (kingbase) unique(err error) bool   { return sqlState(err) == "23505" }
-func (kingbase) deadlock(err error) bool { return sqlState(err) == "40P01" }
+func (kingbase) unique(err error) bool   { return kbdriver.SQLState(err) == "23505" }
+func (kingbase) deadlock(err error) bool { return kbdriver.SQLState(err) == "40P01" }
 
 func (kingbase) warnings(c *sql.Conn) (func(context.Context, *sql.Tx) error, error) {
 	var warned atomic.Bool
-	err := c.Raw(func(raw any) error { watchWarnings(raw, &warned); return nil })
+	err := c.Raw(func(raw any) error { kbdriver.WatchWarnings(raw, &warned); return nil })
 	return func(context.Context, *sql.Tx) error {
 		if warned.Load() {
 			return target.ErrIncomplete
@@ -168,4 +146,59 @@ func (kingbase) queries() queries {
 		waitView:   "pg_blocking_pids on the competing backend",
 		route:      "writable primary, pg_is_in_recovery=false, transaction_read_only=off",
 	}
+}
+
+// This transactional probe also exercises the quoted identifier boundary.
+// A server that truncates the suffix or changes the empty-string behavior
+// cannot provide the evidence required for a basic migration.
+func (kingbase) basic(ctx context.Context, s *session, r *profile.Report) error {
+	tx, err := s.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	name := "dbk_" + strings.ToLower(rand.Text()[:26]) + strings.Repeat("x", 33)
+	if len(name) != 63 {
+		return errValue
+	}
+	var ok bool
+	if err := tx.QueryRowContext(ctx, `SELECT current_setting('max_identifier_length')::int=63 AND system_identifier IS NOT NULL FROM pg_catalog.pg_control_system()`).Scan(&ok); err != nil || !ok {
+		return errSession
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE "`+name+`" (id bigint PRIMARY KEY, n numeric(38,8), a smallint,b integer,active boolean,txt varchar(32))`); err != nil {
+		return err
+	}
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO "`+name+`" VALUES($1,$2::numeric(38,8),$3,$4,$5,$6)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, v := range []struct {
+		id, a, b int64
+		n, txt   string
+		flag     bool
+	}{
+		{-1 << 63, -1 << 15, -1 << 31, "-123456789012345678901234567890.12345678", "", true},
+		{1<<63 - 1, 1<<15 - 1, 1<<31 - 1, "999999999999999999999999999999.99999999", "中文🧪  ", false},
+	} {
+		if _, err := stmt.ExecContext(ctx, v.id, v.n, v.a, v.b, v.flag, v.txt); err != nil {
+			return err
+		}
+		var id, a, b int64
+		var n, txt string
+		var flag bool
+		if err := tx.QueryRowContext(ctx, `SELECT id,n::text,a,b,active,txt FROM "`+name+`" WHERE id=$1 AND tableoid IN (SELECT oid FROM pg_class WHERE relname::text=$2)`, v.id, name).Scan(&id, &n, &a, &b, &flag, &txt); err != nil || id != v.id || n != v.n || a != v.a || b != v.b || flag != v.flag || txt != v.txt {
+			return errValue
+		}
+	}
+	if err := tx.Rollback(); err != nil {
+		return err
+	}
+	r.Record("max_identifier_bytes", profile.Supported, "quoted identifiers only", "SHOW max_identifier_length and exact pg_class readback for a 63-byte name")
+	r.VerifiedBytes("max_identifier_bytes", 63)
+	r.Record("max_decimal_precision", profile.Supported, "tested bound, not the server maximum", "38-digit numeric parameter and exact text readback")
+	cap := r.Profile.Capabilities["max_decimal_precision"]
+	cap.VerifiedCount = 38
+	r.Profile.Capabilities["max_decimal_precision"] = cap
+	return nil
 }

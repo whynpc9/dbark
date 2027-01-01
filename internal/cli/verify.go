@@ -9,14 +9,10 @@ import (
 	"io"
 
 	"github.com/whynpc9/dbark/internal/capture"
-	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/load"
-	"github.com/whynpc9/dbark/internal/profile"
 	"github.com/whynpc9/dbark/internal/value"
 	"github.com/whynpc9/dbark/internal/verify"
 )
-
-var openVerifier func(context.Context, config.Target, profile.Report) (verify.Target, error)
 
 func verifyRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	f := flag.NewFlagSet("verify", flag.ContinueOnError)
@@ -36,14 +32,19 @@ func verifyRun(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		fmt.Fprintln(stderr, "usage: dbark verify --run-dir DIR [--level full|sampled] [--diagnostic-values] [--config FILE] [--package DIR | --plan FILE --capture FILE --freeze-evidence FILE]")
 		return Usage
 	}
-	if openVerifier == nil {
-		fmt.Fprintln(stderr, "verify requires a dm8 build")
+	if len(adapters) == 0 {
+		fmt.Fprintln(stderr, "requires a dm8 or kingbasees build")
 		return Blocked
 	}
 	c, err := paths.loadConfig(false)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return Usage
+	}
+	openVerifier := adapters[c.Target.Kind].verifier
+	if openVerifier == nil {
+		fmt.Fprintln(stderr, "verify requires a build with the configured target adapter")
+		return Blocked
 	}
 	if level != "" && level != c.Verification.Level {
 		fmt.Fprintln(stderr, "verification level must match the approved configuration")

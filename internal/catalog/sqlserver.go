@@ -222,7 +222,9 @@ func selected(schemas []string, name string) bool {
 	return len(schemas) == 0 || slices.Contains(schemas, name)
 }
 
-func each(ctx context.Context, c *sql.Conn, query string, read func(*sql.Rows) error) error {
+func each(ctx context.Context, c interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, query string, read func(*sql.Rows) error) error {
 	rows, err := c.QueryContext(ctx, query)
 	if err != nil {
 		return err

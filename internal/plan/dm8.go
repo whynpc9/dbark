@@ -191,6 +191,14 @@ func (o Entry) preparedInsert() (string, int) {
 			continue
 		}
 		fields = append(fields, quote(c.Name))
+		if len(o.Mappings) > 0 && o.Mappings[0].Rules == KingbaseRules {
+			bind := fmt.Sprintf("$%d", len(fields))
+			if c.Type == "numeric" {
+				bind += fmt.Sprintf("::numeric(%d,%d)", c.Precision, c.Scale)
+			}
+			params = append(params, bind)
+			continue
+		}
 		bind := "?"
 		switch c.Type {
 		case "decimal", "numeric", "money", "smallmoney":
