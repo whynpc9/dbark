@@ -10,6 +10,7 @@ import (
 	"github.com/whynpc9/dbark/internal/multiset"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/profile"
+	"github.com/whynpc9/dbark/internal/spool"
 	"github.com/whynpc9/dbark/internal/target"
 	"github.com/whynpc9/dbark/internal/value"
 )
@@ -122,11 +123,15 @@ type Resources struct {
 // audit and JSON. Never let a store size itself from the entire process cap.
 func metadataBytes(l config.Limits) int64 { return min(256<<20, l.MemoryBudgetBytes/4) }
 
-func spoolLimits(l config.Limits) config.Limits {
-	// The store's inventory and nonce audit can coexist with the
-	// decoded capture and table indexes held by the reader.
-	l.MemoryBudgetBytes = metadataBytes(l) / 2
-	return l
+func spoolLimits(l config.Limits) spool.Limits {
+	// Keep the original per-document limit. Only the inventory and nonce
+	// audit use the smaller share that coexists with decoded indexes.
+	metadata := metadataBytes(l)
+	return spool.Limits{
+		MaxJSONBytes:        min(maxFile, metadata),
+		InventoryBytes:      metadata / 2,
+		TempDiskBudgetBytes: l.TempDiskBudgetBytes,
+	}
 }
 
 // The driver may have already materialized a complete row before Scan.

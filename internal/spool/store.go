@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/whynpc9/dbark/internal/artifact"
-	"github.com/whynpc9/dbark/internal/config"
 )
 
 const (
@@ -37,6 +36,14 @@ type Ref struct {
 	SHA256 string `json:"sha256"`
 }
 
+// Limits separates the size of one plaintext JSON document from the
+// memory for file names and record nonces and the disk quota for the store.
+type Limits struct {
+	MaxJSONBytes        int64
+	InventoryBytes      int64
+	TempDiskBudgetBytes int64
+}
+
 // Store is write-exclusive during export. A reader never creates, repairs
 // or removes a file, even when the original source happens to be online.
 type Store struct {
@@ -46,7 +53,7 @@ type Store struct {
 	key    cipher.AEAD
 	files  map[string]int64
 	used   int64
-	limits config.Limits
+	limits Limits
 }
 
 func randomID() string {
@@ -55,7 +62,7 @@ func randomID() string {
 	return hex.EncodeToString(id[:])
 }
 
-func Open(path, env string, export bool, limits config.Limits) (*Store, error) {
+func Open(path, env string, export bool, limits Limits) (*Store, error) {
 	root, err := artifact.PrivateRoot(path, export)
 	if err != nil {
 		return nil, err
@@ -173,7 +180,7 @@ func (s *Store) inventory() (map[string]int64, int64, []string, error) {
 			if !temp && !fileName.MatchString(name) {
 				return nil, 0, nil, artifact.ErrInvalid
 			}
-			if int64(len(files)+len(temps)) >= s.limits.MemoryBudgetBytes/512 {
+			if int64(len(files)+len(temps)) >= s.limits.InventoryBytes/512 {
 				return nil, 0, nil, ErrLimit
 			}
 			f, err := s.open(name)
@@ -240,7 +247,7 @@ func (s *Store) Read(name string, consume func(io.Reader) error) (Ref, error) {
 
 func (s *Store) ReadJSON(name string, out any) (Ref, error) {
 	return s.Read(name, func(src io.Reader) error {
-		limit := s.jsonLimit()
+		limit := s.limits.MaxJSONBytes
 		data, err := io.ReadAll(io.LimitReader(src, limit+1))
 		if err != nil {
 			return err
@@ -251,8 +258,6 @@ func (s *Store) ReadJSON(name string, out any) (Ref, error) {
 		return artifact.Decode(data, out)
 	})
 }
-
-func (s *Store) jsonLimit() int64 { return min(64<<20, s.limits.MemoryBudgetBytes/4) }
 
 type quota struct {
 	dst  io.Writer
@@ -284,7 +289,7 @@ func (s *Store) json(v any) func(io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if int64(len(b)) > s.jsonLimit() {
+		if int64(len(b)) > s.limits.MaxJSONBytes {
 			return ErrLimit
 		}
 		return writeAll(dst, b)
@@ -300,7 +305,7 @@ func (s *Store) write(name string, replace bool, emit func(io.Writer) error, a *
 		s.Has(name) && !replace || replace && !strings.HasSuffix(name, ".data") || !s.Has(Start) && name != Start {
 		return Ref{}, artifact.ErrInvalid
 	}
-	if !s.Has(name) && int64(len(s.files)) >= s.limits.MemoryBudgetBytes/512 {
+	if !s.Has(name) && int64(len(s.files)) >= s.limits.InventoryBytes/512 {
 		return Ref{}, ErrLimit
 	}
 	temp := ".dbark-" + randomID() + ".tmp"
@@ -367,7 +372,7 @@ func (s *Store) check(ctx context.Context, refs []Ref) (*audit, error) {
 	if len(temps) > 0 || len(refs) != len(files) {
 		return nil, artifact.ErrInvalid
 	}
-	a := &audit{seen: make(map[[nonceBytes]byte]struct{}), max: min(1<<32-1, s.limits.MemoryBudgetBytes/64)}
+	a := &audit{seen: make(map[[nonceBytes]byte]struct{}), max: min(1<<32-1, s.limits.InventoryBytes/64)}
 	for _, ref := range refs {
 		if err := ctx.Err(); err != nil {
 			return nil, err

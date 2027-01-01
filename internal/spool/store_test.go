@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/whynpc9/dbark/internal/artifact"
-	"github.com/whynpc9/dbark/internal/config"
 )
 
 const testKey = "DBARK_PACKAGE_TEST_KEY"
@@ -23,7 +22,7 @@ func startStore(t *testing.T) (string, *Store, Ref) {
 	t.Helper()
 	t.Setenv(testKey, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{101}, 32)))
 	dir := filepath.Join(t.TempDir(), "private", "pkg")
-	s, err := Open(dir, testKey, true, config.Limits{MemoryBudgetBytes: 8 << 20, TempDiskBudgetBytes: 2 << 20})
+	s, err := Open(dir, testKey, true, Limits{MaxJSONBytes: 2 << 20, InventoryBytes: 8 << 20, TempDiskBudgetBytes: 2 << 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,6 +37,21 @@ func startStore(t *testing.T) (string, *Store, Ref) {
 type shortWriter struct{}
 
 func (shortWriter) Write(p []byte) (int, error) { return len(p) - 1, nil }
+
+func TestInventoryBudgetIsIndependentOfDocumentSize(t *testing.T) {
+	_, s, start := startStore(t)
+	s.limits.InventoryBytes = 512 // room for just the start file
+	if _, err := s.Seal(t.Context(), []Ref{start}, "small", nil); !errors.Is(err, ErrLimit) {
+		t.Fatal("ignored file count", err)
+	}
+	s.limits.InventoryBytes = 1024 // two files, at most 16 authenticated records
+	if _, err := s.Seal(t.Context(), []Ref{start}, strings.Repeat("x", 16*pageBytes), nil); !errors.Is(err, ErrLimit) {
+		t.Fatal("ignored nonce count", err)
+	}
+	if _, err := s.Seal(t.Context(), []Ref{start}, "small", nil); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestPublicationFailureLeavesNoSealedManifest(t *testing.T) {
 	dir, s, start := startStore(t)

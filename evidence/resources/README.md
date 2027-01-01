@@ -42,6 +42,8 @@
 
 全局另留 32 MiB 给运行时和控制器，四分之一预算给元数据，最多 256 MiB。[排序器](../../internal/multiset/digest.go)按桶数、合并页和 `sort_memory_bytes` 取实际预留。源、目标依次排序。预算相加超过上限会在业务 SELECT 前拒绝。打开包或单表 spool 时会先扣除已用磁盘字节，剩余部分供加密排序使用。
 
+封存和重读时，`start.dbk`、每张表的索引和 `manifest.dbk` 各自的明文 JSON 上限是进程预算的四分之一，最多 64 MiB。默认 512 MiB 预算下，单份文档上限为 64 MiB。文件清单和随机数去重检查另按元数据预留量的一半计算。解码后的对象和其他运行开销仍受进程预算约束。
+
 CLI 将 Go 软内存上限收紧至预算的 75%，保留更小的 `GOMEMLIMIT`。Linux 从 `/proc/self/status` 的 `VmHWM` 读取本次执行的 RSS 高水位，防止把启动器在 `exec` 前的开销计入预算。系统不提供该计数时检查 Go 堆，输出 `peak_rss_bytes=0`。stderr 中的 `sampled_heap_peak_bytes` 为 10 毫秒采样的堆对象字节峰值。预留、采样和 GC 调节都不能保证操作系统级硬上限，也不能外推到别的驱动版本或环境。
 
 ## 复核
@@ -60,17 +62,18 @@ DBARK_PRE_BUDGET_ROOT=/path/to/pre-budget-build make integration-resources
 - [V08 源端](../../cmd/dbark/resources_test.go) 包含 32 MiB 的 MAX 值、80 个可空宽列、单值和整行超限。两行各计 4,104 字节，分两个批次时 8,207 字节的事务上限会失败，8,208 字节通过。用无效连接串验证过量预取在连接前就被拒绝。
 - [V08 背压](../../cmd/dbark/resources_linux_test.go) 在 Linux amd64、Go 1.27.4、SQL Server 2022 CU27 和 DM8 244896 的隔离环境运行。两个 worker 传输 16,384 个 7,168 字节的二进制值，共 112 MiB。暂停一个真实事务的首次 Append，等另一个工作线程提交完整块后再放行。每块 4,096 行，32 KiB 批次实际每次写 4 行。检查 1,024 次 Append 仅产生一条对应的已提交回执，原生 `LENGTHB` 和全量摘要均须通过。
 - [分段摘要](../../internal/value/stream_test.go) 用超过 8 MiB 的二进制值验证不同分段产生相同的规范摘要，并拒绝短读、额外尾字节和带数据返回的终止错误。已有 v1、v2 黄金向量保持不变。排除输入缓冲本身，64 KiB 和 8 MiB 两组各测 20 次，均为每次 4 次分配、32,976 字节。
+- [包元数据边界](../../internal/capture/package_budget_test.go) 验证 128、512 和 2,048 MiB 进程预算对应的文档上限，并缩小预算测试恰好等于上限和超过 1 字节的读写。另用 `d7388fc` 的写入器合成 v8 包，含 1,600 张空表，每张 20 个整数列。清单明文为 20,041,483 字节，默认预算下 `OpenPackage` 完成全部表的预检。
 
 ### 本次 Linux 背压测试
 
-2027-01-01 使用 [DM8 网关档案](../dm8/gateway/profile.json) `584683ea088e` 复核。可在 `make integration-resources` 的 `TestResourcesSQLServerDM8Backpressure` 输出中核对同名字段。不同运行的进程峰值会有差异。
+2027-01-01 使用 [DM8 网关档案](../dm8/gateway/profile.json) `2c15dc3921e9` 复核。可在 `make integration-resources` 的 `TestResourcesSQLServerDM8Backpressure` 输出中核对同名字段。不同运行的进程峰值会有差异。
 
 | 指标 | 字节 |
 | --- | ---: |
 | 配置的进程预算 | 100,663,296 |
 | 读取前的静态预留 | 76,430,592 |
-| 采样的 Go 堆对象峰值 | 13,208,288 |
-| CLI 返回前读到的 RSS 高水位 | 35,995,648 |
-| 父进程在写入暂停时独立读取的 RSS 高水位 | 35,995,648 |
+| 采样的 Go 堆对象峰值 | 13,063,008 |
+| CLI 返回前读到的 RSS 高水位 | 34,119,680 |
+| 父进程在写入暂停时独立读取的 RSS 高水位 | 34,119,680 |
 
 测试用带 `dbarkfaults` 标签的构建暂停真实写入。生产构建不含暂停入口。测试同时要求原生回读值长度正确、整块回执数量正确、全量校验通过，并在将 `batch_bytes` 降至 7,271 字节后验证同一份 capture 会在创建运行目录前被拒绝。
