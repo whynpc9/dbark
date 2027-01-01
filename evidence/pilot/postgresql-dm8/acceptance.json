@@ -1,8 +1,8 @@
 {
   "route": "postgresql-dm8",
   "scope": "restricted_pilot",
-  "started_at": "2027-01-01T11:52:58.637033248Z",
-  "finished_at": "2027-01-01T12:00:39.364295877Z",
+  "started_at": "2027-01-01T14:12:01.645292974Z",
+  "finished_at": "2027-01-01T14:24:07.253024502Z",
   "pilot": {
     "source": {
       "adapter": "postgresql",
@@ -33,8 +33,8 @@
       "os": "linux",
       "arch": "amd64",
       "cgo_enabled": "0",
-      "executable_sha256": "76f7be630e914c78b35b840edf4161645c86f7cb063d8c2e50438ceb2b18c428",
-      "fault_injection_executable_sha256": "fe6b24a69fc63354a7b382d17e9f0198747b184dc6dc371701ef14610b1bbb11"
+      "executable_sha256": "1ef7b4115bf237d089e6e6576bade03054a94b40e572f2c28297fab92ab2097b",
+      "fault_injection_executable_sha256": "789ee164d59ba8f97b5742bfae612bc993a7c6a461f5b3eb19e153075adddbb0"
     },
     "protocols": {
       "canonical": 3,
@@ -57,10 +57,10 @@
       "postgresql-dm8-target.sql": "dfcdea74d32018c6c51bd2a916f17d5b70caa3925404c4175c5a662470abec65",
       "postgresql-dm8.sql": "1838cbe3f0520e578861fcdfd2fee12aeaf10aad670d8a0c60a72aefbf813795"
     },
-    "inventory_hash": "b2df3cc012414c118c53ae42a8795c63465e9fa890b9b1ca4a41d81a5dfa611c",
-    "plan_hash": "d2b25cc5c4c57976d403566371b8f87dff775be5bc5dc8a8a9a99c0880363d2d",
-    "capture_hash": "85c0ef3daa8234e51d84a1a5a6b4eac22b9b28509773ae38ff573aadb53839ff",
-    "verification_report_sha256": "935477bcd6881e1479f19cc1e14acea34c2b8ed1f3d45d52536d60ca564aa75c",
+    "inventory_hash": "f3915142680aca700ddf2dbb5cfa3154794e29b20b0a0f102f6800c3ea2b2cfa",
+    "plan_hash": "2ea8731c3db87716eef5a351099bf6ed64812d5157fd8bcd9fc02e00fdbed693",
+    "capture_hash": "03279ddf6cd862400d6ecc7973e46b7ed168418040c40548077e85385a773e6e",
+    "verification_report_sha256": "f3196dfa8327c0510fa720605eb002777c67104fe12e4f942ed6501f7ae4eea8",
     "source_evidence": "frozen_writes",
     "source_proof": "independent_scan",
     "content_mode": "sorted_row_digest_multiset",

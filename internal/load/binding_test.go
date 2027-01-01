@@ -49,6 +49,13 @@ func TestBindingChecksProtocolsAndPhysicalTables(t *testing.T) {
 		func(b *Binding) { b.RunVersion++ },
 		func(b *Binding) { b.Encoding = "unknown" },
 		func(b *Binding) { b.Strategy = "unsafe" },
+		// A successful disposable probe cannot authorize a different
+		// migration strategy, even with internally consistent hashes.
+		func(b *Binding) { b.Strategy = "parameter_array" },
+		func(b *Binding) { b.Strategy = "prepared_multirow" },
+		func(b *Binding) { b.Strategy = "copy" },
+		func(b *Binding) { b.Strategy = "load_data" },
+		func(b *Binding) { b.Strategy = "external_loader" },
 		func(b *Binding) { b.Tables[0].Number++ },
 		func(b *Binding) { b.Tables[0].PhysicalID = 0 },
 		func(b *Binding) { b.ControlHash = "" },

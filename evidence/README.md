@@ -2,6 +2,8 @@
 
 每个单元格都要求独立的[验收记录](../PRD.md#14-验收清单与故障注入)。本页区分端点探测、线路实测和现场切换。交叉构建只证明客户端可以编译。
 
+[#31](https://github.com/whynpc9/dbark/issues/31) 以 Linux amd64 的 `v1.0.0-rc.1` 客户端分别重跑六条线路。以 SQL Server 为源的三条线路各通过 45 项，F07 不适用。以 PostgreSQL 为源的三条线路各通过 46 项。每份 `acceptance.json` 记录正常程序和故障注入程序各自的 SHA-256。对照[基础包](release/base.json)、[DM8 扩展包](release/dm8.json)、[金仓扩展包](release/kingbasees.json)检查实际打包程序和探针实测结果。表中的受限试点没有放宽客户端平台、真实数据或生产切换的条件。[候选包与窗口估算](../docs/release.md) · [性能基线与快速写入限制](performance/README.md)
+
 | 源端 | DM8 原生模式 | KingbaseES pg 模式 | OceanBase MySQL 租户 |
 | --- | --- | --- | --- |
 | SQL Server | [受限试点](pilot/sqlserver-dm8/README.md) | [受限试点](pilot/sqlserver-kingbasees/README.md) | [受限试点](pilot/sqlserver-oceanbase_mysql/README.md) |

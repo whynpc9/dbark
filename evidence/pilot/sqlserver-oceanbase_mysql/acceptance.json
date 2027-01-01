@@ -1,8 +1,8 @@
 {
   "route": "sqlserver-oceanbase_mysql",
   "scope": "restricted_pilot",
-  "started_at": "2027-01-01T13:19:16.065373897Z",
-  "finished_at": "2027-01-01T13:30:29.63481849Z",
+  "started_at": "2027-01-01T14:08:50.185917396Z",
+  "finished_at": "2027-01-01T14:20:43.85869154Z",
   "pilot": {
     "source": {
       "adapter": "sqlserver",
@@ -33,8 +33,8 @@
       "os": "linux",
       "arch": "amd64",
       "cgo_enabled": "0",
-      "executable_sha256": "03d56acf0651f2b97108af1901d3ca0d6daece516ad54a8c1b50081251423c60",
-      "fault_injection_executable_sha256": "28dc549ac127d8e35bcf07663bc010c0ca675b61c32b10e9bd9aa89e479a0ba7"
+      "executable_sha256": "97aab8aaec8656acdcae5df853b0010c5e2a05cbbd4a3ee25e81737a6f66d7bc",
+      "fault_injection_executable_sha256": "1f92f77ce23afc7c70b2c5c80f69378708a66c833a01dff8eb8ac4f23445f159"
     },
     "protocols": {
       "canonical": 2,
@@ -58,9 +58,9 @@
       "sqlserver-oceanbase_mysql.sql": "2c53fb8b99af46806b98f814d718b8284fd132aff5f7ecd08cac19295747975e"
     },
     "inventory_hash": "3ef3590b00d2fbf77f7564fc7954101eb3fdd06fc27cd932982a996d80411c3b",
-    "plan_hash": "4575f8d804ae8114ba1a0fb9d1933b6ebb15d3b8c9e09694673dc55e4c3e6cc0",
-    "capture_hash": "7dd376042f65488475c680f54e8a043a8a1bf17d42f14010f0cd0dd6c08731dc",
-    "verification_report_sha256": "9269a4da558115b008771fe0422e9f110741fa08ad2b98cfb785a74e6ec78062",
+    "plan_hash": "3b4b4bf9ef236698d8a670b1a63e23646a189f569959614a13782c7ee0c5ec02",
+    "capture_hash": "c7a1d3c184f4bf4fe72f6ca5d8b0882787f5aa33d4284f1e597bba591fe9d531",
+    "verification_report_sha256": "d005ccf20d340159f11da407ec35c0d0bc3eceda08894c4181722d9c5a0ceecb",
     "source_evidence": "frozen_writes",
     "source_proof": "independent_scan",
     "content_mode": "sorted_row_digest_multiset",

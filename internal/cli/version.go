@@ -14,6 +14,9 @@ import (
 	"github.com/whynpc9/dbark/internal/verify"
 )
 
+// Set by the release build. Ordinary builds retain the Go module version.
+var releaseVersion string
+
 type build struct {
 	GoVersion string `json:"go_version"`
 	OS        string `json:"os"`
@@ -48,6 +51,9 @@ func versionInfo(verbose bool) versionResult {
 				b.Modified = s.Value == "true"
 			}
 		}
+	}
+	if releaseVersion != "" {
+		v.Version = releaseVersion
 	}
 	if verbose {
 		v.Build = b

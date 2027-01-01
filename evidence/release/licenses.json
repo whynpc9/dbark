@@ -1,0 +1,156 @@
+{
+  "filippo.io/edwards25519": {
+    "license": "BSD-3-Clause",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v1.2.0",
+    "zip_sha256": "98f2d3ca9b88daa031b0fb2fb521b7ea386af1fed61b6f445a20bef7fa381c17"
+  },
+  "gitee.com/chunanyong/dm": {
+    "license": "NOASSERTION",
+    "notices": [],
+    "version": "v1.8.23",
+    "zip_sha256": "2e394c2500561c1525bff6b0d7bfb23666cab08db831a82535d9589bd069c526"
+  },
+  "github.com/go-sql-driver/mysql": {
+    "license": "MPL-2.0",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v1.11.0",
+    "zip_sha256": "8dec3a0e7bf03757224eefc6131683193ee0c5547be60118ea43d1382caf7a41"
+  },
+  "github.com/golang-sql/civil": {
+    "license": "Apache-2.0",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v0.0.0-20220223132316-b832511892a9",
+    "zip_sha256": "996885e1a4ab63cba0eb3f8663ec48d693507da71d5632840932d7a630fbc84d"
+  },
+  "github.com/golang-sql/sqlexp": {
+    "license": "BSD-3-Clause",
+    "notices": [
+      "LICENSE",
+      "PATENTS"
+    ],
+    "version": "v0.1.0",
+    "zip_sha256": "80215592aa894583e72096d7b585ee0635eb39c36667caeeb4a3c79da6c4f7af"
+  },
+  "github.com/golang/snappy": {
+    "license": "BSD-3-Clause",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v1.0.0",
+    "zip_sha256": "d712fef567e361d17e879f80ea53ebfdf529185a6bc74a2aa1996133ddd0a930"
+  },
+  "github.com/google/uuid": {
+    "license": "BSD-3-Clause",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v1.6.0",
+    "zip_sha256": "d0f02f377217f42702e259684e06441edbf5140dddcc34ba9bea56038b38a6ed"
+  },
+  "github.com/jackc/pgpassfile": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v1.0.0",
+    "zip_sha256": "1cc79fb0b80f54b568afd3f4648dd1c349f746ad7c379df8d7f9e0eb1cac938b"
+  },
+  "github.com/jackc/pgservicefile": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v0.0.0-20240606120523-5a60cdf6a761",
+    "zip_sha256": "c9e31c91aebf96eb246bd410d1849cc7666d955a1e20ca2eba1c30b4eb89335f"
+  },
+  "github.com/jackc/pgx/v5": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v5.14.1",
+    "zip_sha256": "29c05af28e1a75e7d02e892c66dff34d48b37727e873096412cd0a3af5326f1e"
+  },
+  "github.com/jackc/puddle/v2": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v2.2.4",
+    "zip_sha256": "89c0b07384d633a78873e2549b47ffa7713ee7e4a7e7632b3fc8ae9b4b39d80a"
+  },
+  "github.com/microsoft/go-mssqldb": {
+    "license": "BSD-3-Clause",
+    "notices": [
+      "LICENSE.txt"
+    ],
+    "version": "v1.12.0",
+    "zip_sha256": "26985297e82b779034c333c55fd76deb4a80addc9d3432f9cfc32bc166536468"
+  },
+  "github.com/shopspring/decimal": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v1.4.0",
+    "zip_sha256": "751d4cd3460984afc72973d2a0df56ed9b10499c5cd0508d7f2207245d9e3315"
+  },
+  "go.yaml.in/yaml/v3": {
+    "license": "MIT AND Apache-2.0",
+    "notices": [
+      "LICENSE",
+      "NOTICE"
+    ],
+    "version": "v3.0.6",
+    "zip_sha256": "5ec6b154ced05b5fe8b15aef1287d647a70c9a53f43aa14e42d2bb5aee6cffac"
+  },
+  "golang.org/x/crypto": {
+    "license": "BSD-3-Clause",
+    "notices": [
+      "LICENSE",
+      "PATENTS"
+    ],
+    "version": "v0.55.0",
+    "zip_sha256": "0660bba47b3643fe1beb1b97af93b6a4d2bf2ed069d9e52a2b1bdf6f17cf3e79"
+  },
+  "golang.org/x/sync": {
+    "license": "BSD-3-Clause",
+    "notices": [
+      "LICENSE",
+      "PATENTS"
+    ],
+    "version": "v0.22.0",
+    "zip_sha256": "4bc67d258ce7867cfc1a43765c43d98b4c49b90c46dd0b86f896a5a4909fade0"
+  },
+  "golang.org/x/sys": {
+    "license": "BSD-3-Clause",
+    "notices": [
+      "LICENSE",
+      "PATENTS"
+    ],
+    "version": "v0.50.0",
+    "zip_sha256": "b115e8a144a7c9d1df3ffb8af20b283e162844b5b624a97ee342955cca69b9e6"
+  },
+  "golang.org/x/text": {
+    "license": "BSD-3-Clause",
+    "notices": [
+      "LICENSE",
+      "PATENTS"
+    ],
+    "version": "v0.41.0",
+    "zip_sha256": "e63f35daaae749d0ffff97a295ad8f4837a662938a46b7a87f18a88e85a5cbf9"
+  },
+  "kingbase.com/gokb": {
+    "license": "NOASSERTION",
+    "notices": [],
+    "version": "v0.0.0-kes.9.4.19.4",
+    "zip_sha256": "4dc11d4a114737e83554acb8efba3cf71067d93aab0cd601693cb77e1a06eee6"
+  }
+}

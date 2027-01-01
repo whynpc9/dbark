@@ -7,10 +7,12 @@ import (
 	"debug/macho"
 	"debug/pe"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -29,26 +31,42 @@ type build struct {
 }
 
 func main() {
+	native := flag.String("native-dir", "", "check both staged release executables on this platform")
+	flag.Parse()
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	if *native != "" {
+		programs := map[string]build{}
+		for _, name := range []string{"dbark", "adapter-probe"} {
+			b, err := inspect(*native, name, runtime.GOOS, runtime.GOARCH)
+			if err != nil {
+				log.Fatal(err)
+			}
+			programs[name] = b
+		}
+		if err := enc.Encode(programs); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	var builds []build
 	for _, platform := range []string{"linux", "windows", "darwin"} {
 		for _, arch := range []string{"amd64", "arm64"} {
-			b, err := inspect(platform, arch)
+			b, err := inspect(filepath.Join("bin", platform+"-"+arch), "adapter-probe", platform, arch)
 			if err != nil {
 				log.Fatal(err)
 			}
 			builds = append(builds, b)
 		}
 	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
 	if err := enc.Encode(builds); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func inspect(platform, arch string) (build, error) {
+func inspect(dir, name, platform, arch string) (build, error) {
 	var b build
-	path := filepath.Join("bin", platform+"-"+arch, "adapter-probe")
+	path := filepath.Join(dir, name)
 	if platform == "windows" {
 		path += ".exe"
 	}

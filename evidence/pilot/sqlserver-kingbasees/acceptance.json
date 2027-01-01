@@ -1,8 +1,8 @@
 {
   "route": "sqlserver-kingbasees",
   "scope": "restricted_pilot",
-  "started_at": "2027-01-01T11:52:58.363575272Z",
-  "finished_at": "2027-01-01T11:58:08.877166533Z",
+  "started_at": "2027-01-01T13:57:39.501448582Z",
+  "finished_at": "2027-01-01T14:06:49.075496408Z",
   "pilot": {
     "source": {
       "adapter": "sqlserver",
@@ -33,8 +33,8 @@
       "os": "linux",
       "arch": "amd64",
       "cgo_enabled": "0",
-      "executable_sha256": "a7e20b517ee288e5f38d5819de891acbe5ee6e274fb9ea8b48a55f6a944f069d",
-      "fault_injection_executable_sha256": "06fe4d4bba1d9793eb9f5597e32b6f4a845d7eafb1b4bc3c27c495f380fc3c00"
+      "executable_sha256": "2252a39c0c38ebf6d515e5b810343603058a34a031d3d33fe01fda3e6c03736e",
+      "fault_injection_executable_sha256": "e332cd2d1333fecf35d9c0c767a70dd4de190aa321cde9f7df57afdd882c5843"
     },
     "protocols": {
       "canonical": 2,
@@ -59,8 +59,8 @@
     },
     "inventory_hash": "290848662f265610221159079c2917821ee71bc6a0fc53364e00b163aacf6661",
     "plan_hash": "814161f9d6050bddf2c1c779cc50a84ecdd92063c28d223054c72acf82774833",
-    "capture_hash": "1465ea604efbc003ace5eaa4c756148179fb0fd6d9eb4fed66b1fffb1b0b38ce",
-    "verification_report_sha256": "339cb46a01f85507604f46012db8a6bc7d0be7f1afc956e36c7d9f40f1cf2687",
+    "capture_hash": "6f729c371524a2f18524916c461039f6aecd2fad2f4b4cca799af794602cbb26",
+    "verification_report_sha256": "a7165934734fd6ace4e55776622fd1ad7abdd92e0c81e53d03075ab42db5dfb3",
     "source_evidence": "frozen_writes",
     "source_proof": "independent_scan",
     "content_mode": "sorted_row_digest_multiset",

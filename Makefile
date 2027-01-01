@@ -1,5 +1,6 @@
 export CGO_ENABLED := 0
 TAGS ?=
+EDITION ?= base
 GO := go
 ifneq ($(findstring kingbasees,$(TAGS)),)
 GO := python3 scripts/with-gokb.py go
@@ -15,6 +16,23 @@ test:
 # Only the completed acceptance record goes to stdout.
 acceptance:
 	@$(GO) run -mod=readonly ./internal/cmd/acceptance -route "$(ROUTE)"
+
+.PHONY: baseline qualify release
+baseline:
+	@set -eu; umask 077; mkdir -p bin; \
+		work=$$(mktemp -d "$(CURDIR)/bin/baseline.XXXXXXXX"); \
+		trap 'rm -rf "$$work"' EXIT; \
+		DBARK_INTEGRATION=1 DBARK_OCEANBASE_INTEGRATION=1 DBARK_BASELINE_OUT="$$work/report.json" \
+		go test -mod=readonly -tags=oceanbase -count=1 -timeout=20m -run '^TestMeasureBaseline$$' -v ./internal/testkit/baseline; \
+		mv "$$work/report.json" bin/baseline.json
+
+# Qualification runs the real disposable fixtures. Packaging is offline once
+# the locked modules are cached and only accepts the measured binary hashes.
+qualify:
+	python3 scripts/release.py qualify --edition "$(EDITION)"
+
+release:
+	python3 scripts/release.py package --edition "$(EDITION)"
 
 integration:
 	DBARK_INTEGRATION=1 go test -mod=readonly -count=1 -timeout=15m -v ./...

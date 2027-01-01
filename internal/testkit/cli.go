@@ -23,11 +23,19 @@ func Build(t testing.TB, name string) Binary {
 
 func BuildTagged(t testing.TB, name, tags string) Binary {
 	t.Helper()
+	// Qualification runs the staged executables, including for the two
+	// source probes. Fault injection always needs a separate test build.
+	if dir := os.Getenv("DBARK_RELEASE_BIN"); dir != "" && (tags == "" || tags == filepath.Base(dir)) {
+		if !filepath.IsAbs(dir) {
+			t.Fatal("release test binaries require an absolute path")
+		}
+		return Binary(filepath.Join(dir, name))
+	}
 	path := filepath.Join(t.TempDir(), name)
 	if runtime.GOOS == "windows" {
 		path += ".exe"
 	}
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-mod=readonly", "-tags="+tags, "-o", path, "github.com/whynpc9/dbark/cmd/"+name)
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-buildvcs=false", "-mod=readonly", "-tags="+tags, "-o", path, "github.com/whynpc9/dbark/cmd/"+name)
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build %s: %v\n%s", name, err, out)

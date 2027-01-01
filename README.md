@@ -2,7 +2,7 @@
 
 dbark 是用 Go 编写的离线全量迁移 CLI。它检查 SQL Server 和 PostgreSQL 目录，按目标档案生成计划，在业务停写后封存源数据版本，向空目标装载数据，并独立校验表内容和视图结果。中断后按目标目录和块回执恢复。下表列出 Linux amd64 隔离环境的合成小库试点，生产切换仍需现场验收。独立的 `adapter-probe` 可探测两个源端和按需编译的 DM8、KingbaseES、OceanBase MySQL 目标端。发布条件见 [PRD](PRD.md)。
 
-[六条线路的能力报告](evidence/README.md)
+**使用候选包**　先读[发行和窗口估算手册](docs/release.md)。`v1.0.0-rc.1` 限 Linux amd64 内部演练。基础包仅含 OceanBase MySQL 目标，DM8 与 KingbaseES 分别构建。驱动再分发许可需人工确认，未公开发布。参阅[六条线路的能力报告](evidence/README.md)和[分阶段性能实测](evidence/performance/README.md)。
 
 | 受限试点 | 独立验收 | 操作步骤 |
 | --- | --- | --- |
@@ -278,6 +278,8 @@ target:
 | 130 | 操作被中断 |
 
 ## 开发与测试
+
+在有相应测试环境和授权的 Linux amd64 构建机上，`make baseline` 比较两种参数写入，`make qualify EDITION=base` 用待打包程序实测连接、取消和两条线路的完整验收。`make release` 对照仓库内已审阅的证据生成本地基础包。扩展包、工具链与操作步骤见[复现说明](docs/release.md#复现候选包)。
 
 ```sh
 make test         # 含 CLI、配置、SQL 语料和各包单元测试，无需容器
