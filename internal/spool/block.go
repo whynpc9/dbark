@@ -30,8 +30,9 @@ type Block struct {
 
 const (
 	blockMagic = "DBARKD01"
-	// This version carries only the verified inline SQL Server profile.
-	maxFrame   = 1 << 20
+	// MaxFrame bounds a length-prefixed original row in the v1 spool.
+	MaxFrame   = 1 << 20
+	maxFrame   = MaxFrame
 	maxBlock   = 1 << 30
 	maxColumns = 4096
 )

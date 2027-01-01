@@ -142,6 +142,34 @@ func driverRow(o plan.Entry) (int64, error) {
 	if len(o.Columns) == 0 || len(o.Columns) > 1024 {
 		return 0, ErrMemory
 	}
+	if o.Columns[0].Postgres != nil {
+		// The shared source/target projection bounds the entire row
+		// before client delivery. Hex may expand the payload twofold.
+		var projected int64
+		for _, c := range o.Columns {
+			switch c.Type {
+			case "bytea":
+				projected += 2 * spool.MaxFrame
+			case "text", "json", "jsonb":
+				projected += spool.MaxFrame
+			case "character varying":
+				if c.MaxBytes < 0 {
+					projected += spool.MaxFrame
+				} else {
+					projected += int64(c.MaxBytes)
+				}
+			case "numeric":
+				if precision, _ := plan.KingbaseNumeric(c); precision > 0 {
+					projected += int64(precision + 3)
+				} else {
+					projected += 131072 + 16383 + 2
+				}
+			default:
+				projected += 64
+			}
+		}
+		return min(projected, 2*spool.MaxFrame) + int64(64*len(o.Columns)), nil
+	}
 	var width int64
 	for _, c := range o.Columns {
 		t, err := value.Describe(c)
@@ -170,7 +198,7 @@ func driverRow(o plan.Entry) (int64, error) {
 func (r *Reader) admit() error {
 	l := &r.Limits
 	connections := profile.DM8Connections
-	if r.Plan.Rules == plan.KingbaseRules {
+	if plan.IsKingbase(r.Plan.Rules) {
 		connections = profile.KingbaseConnections
 	}
 	l.Workers = min(l.Workers, connections-1)
@@ -199,7 +227,7 @@ func (r *Reader) admit() error {
 	// DM8 v1.8.23 uses rowPrefetch=8 and fetch buffers up to 64 KiB.
 	// Charge two copies for driver growth and transport buffers.
 	prefetch := 2 * (7*widest + max(64<<10, 8*widest))
-	if r.Plan.Rules == plan.KingbaseRules {
+	if plan.IsKingbase(r.Plan.Rules) {
 		// Both PostgreSQL-protocol readers stream rows. Reserve framing,
 		// decoded row and driver scratch on both sides, including large rows.
 		prefetch = 4 * max(256<<10, 4*widest)

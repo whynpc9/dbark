@@ -13,6 +13,7 @@ import (
 	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/value"
 	"github.com/whynpc9/dbark/internal/verify"
 )
 
@@ -136,26 +137,20 @@ func (m *migration) scan(ctx context.Context, o plan.Entry, ordered bool, visit 
 	// an empty Go string, including the ::text projection of a numeric.
 	// Use independent native null indicators in the same row. An empty
 	// string alone is never evidence of NULL.
-	fields := plan.PostgresColumns(obj.Columns)
-	var nullable []int
-	for i, c := range obj.Columns {
-		if c.Nullable && (c.Type == "character varying" || c.Type == "numeric") {
-			nullable = append(nullable, i)
-			fields += "," + catalog.QuotePostgres(c.Name) + " IS NULL"
-		}
-	}
-	stmt := "SELECT " + fields + " FROM ONLY " + o.TargetName
+	stmt := plan.PostgresSelect(o.TargetName, obj.Columns, true)
 	if ordered {
 		if _, ok := o.OrderedIntegerKey(); !ok {
 			return artifact.ErrInvalid
 		}
-		stmt += " ORDER BY " + catalog.QuotePostgres(obj.PrimaryKey[0])
+		stmt += " ORDER BY d." + catalog.QuotePostgres(obj.PrimaryKey[0])
 	}
-	args := make([]any, len(obj.Columns)+len(nullable))
-	nulls := make([]bool, len(nullable))
-	for i := range nulls {
-		args[len(obj.Columns)+i] = &nulls[i]
+	var nulls string
+	fits := true
+	args := make([]any, len(obj.Columns))
+	if obj.Columns[0].Postgres != nil {
+		args = append(args, &fits)
 	}
+	args = append(args, &nulls)
 	err = each(ctx, s, stmt, func(rows *sql.Rows) error {
 		row := make([]any, len(obj.Columns))
 		for i := range row {
@@ -164,9 +159,26 @@ func (m *migration) scan(ctx context.Context, o plan.Entry, ordered bool, visit 
 		if err := rows.Scan(args...); err != nil {
 			return err
 		}
-		for i, column := range nullable {
-			if nulls[i] {
-				row[column] = nil
+		if !fits || len(nulls) != len(row) {
+			return value.ErrValue
+		}
+		for i, c := range obj.Columns {
+			switch nulls[i] {
+			case '1':
+				row[i] = nil
+			case '0':
+				if row[i] == nil {
+					return value.ErrValue
+				}
+				if c.Postgres != nil {
+					v, err := value.PostgresWire(c, row[i])
+					if err != nil {
+						return err
+					}
+					row[i] = v
+				}
+			default:
+				return value.ErrValue
 			}
 		}
 		return visit(row)

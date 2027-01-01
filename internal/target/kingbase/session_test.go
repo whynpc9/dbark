@@ -5,6 +5,7 @@ package kingbase
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -60,5 +61,55 @@ func TestEndpointBindsSingleServerAndNamespace(t *testing.T) {
 	}
 	if _, err := parse(good, namespace, t.TempDir()+"/missing.pem"); !errors.Is(err, target.ErrDSN) {
 		t.Fatal("accepted a missing CA")
+	}
+}
+
+// The independent lock watcher and all chunk workers may check the same
+// controller at once. Exercise a pinned Gokb connection, not a pool.
+func TestPostgresKingbaseConcurrentChecks(t *testing.T) {
+	d := testkit.StartSQLTarget(t, "kingbasees")
+	e, err := parse(d.URL(), "dbark_probe", d.CAFile)
+	if err != nil {
+		t.Fatal("invalid fixture endpoint")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	s, err := e.pin(ctx, "KingbaseES V009R002C012")
+	if err != nil {
+		t.Fatal("could not pin controller")
+	}
+	defer s.Close()
+	for _, key := range []int{1, 2} {
+		var ok bool
+		if err := s.QueryRowContext(ctx, "SELECT pg_try_advisory_lock($1::int,$2::int)", s.scope, key).Scan(&ok); err != nil || !ok {
+			t.Fatal("cannot claim fixture control locks")
+		}
+	}
+	m := &migration{control: s}
+	if err := m.Check(ctx); err != nil {
+		t.Fatal("initial controller check failed")
+	}
+	var workers sync.WaitGroup
+	for range 4 {
+		workers.Go(func() {
+			for range 200 {
+				if err := m.Check(ctx); err != nil {
+					t.Error("concurrent check lost the controller")
+					return
+				}
+			}
+		})
+	}
+	workers.Wait()
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	if !errors.Is(m.Check(stopped), context.Canceled) || m.Check(ctx) != nil {
+		t.Fatal("cancelled caller invalidated a healthy controller")
+	}
+	if _, err := s.ExecContext(ctx, "SELECT pg_advisory_unlock($1::int,1)", s.scope); err != nil {
+		t.Fatal("unlock failed")
+	}
+	if m.Check(ctx) == nil {
+		t.Fatal("missed a real controller lock loss")
 	}
 }

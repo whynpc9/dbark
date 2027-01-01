@@ -40,7 +40,7 @@ func PostgresIdentity(ctx context.Context, c interface {
 		current_setting('server_version'), current_setting('server_version_num')::integer,
 		d.datcollate,current_setting('TimeZone'),
 		current_setting('server_encoding')='UTF8' AND current_setting('client_encoding')='UTF8'
-		AND current_setting('search_path')='pg_catalog' AND current_setting('TimeZone')='UTC'
+		AND current_setting('DateStyle')='ISO, YMD' AND current_setting('search_path')='pg_catalog' AND current_setting('TimeZone')='UTC'
 		AND current_setting('transaction_read_only')='on' AND current_setting('row_security')='off'
 		AND NOT pg_is_in_recovery()
 		FROM pg_catalog.pg_database d WHERE datname=current_database()`).
@@ -71,6 +71,15 @@ func PostgresIdentity(ctx context.Context, c interface {
 // One metadata snapshot covers the complete visible catalog and the selected
 // schemas. No table data is read by inspect. Capture has its own freeze check.
 func InspectPostgres(ctx context.Context, db *sql.DB, schemas []string, expected []Key) (Inventory, error) {
+	return inspectPostgres(ctx, db, schemas, expected, true)
+}
+
+// InspectBasicPostgres reproduces the v5 catalog for an existing v1 plan.
+func InspectBasicPostgres(ctx context.Context, db *sql.DB, schemas []string, expected []Key) (Inventory, error) {
+	return inspectPostgres(ctx, db, schemas, expected, false)
+}
+
+func inspectPostgres(ctx context.Context, db *sql.DB, schemas []string, expected []Key, typed bool) (Inventory, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return Inventory{}, err
@@ -106,26 +115,39 @@ func InspectPostgres(ctx context.Context, db *sql.DB, schemas []string, expected
 			s.gap(name, "schema_not_visible")
 		}
 	}
-	if err := s.postgresObjects(ctx, tx); err != nil {
+	if err := s.postgresObjects(ctx, tx, typed); err != nil {
 		return Inventory{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Inventory{}, err
 	}
+	if typed {
+		return SealPostgres(s)
+	}
 	return Seal(s)
+}
+
+// SealPostgres binds the extended type descriptors and physical hierarchy.
+// The generic v5 sealer is retained for existing basic migration approvals.
+func SealPostgres(s Snapshot) (Inventory, error) {
+	return sealScope(s, PostgresVersion)
 }
 
 const pgUserSchema = `n.nspname <> 'information_schema' AND left(n.nspname,3) <> 'pg_'`
 
-func (s *Snapshot) postgresObjects(ctx context.Context, tx *sql.Tx) error {
+func (s *Snapshot) postgresObjects(ctx context.Context, tx *sql.Tx, typed bool) error {
 	tables := map[int64]int{}
 	err := each(ctx, tx, pgRelations, func(r *sql.Rows) error {
 		var o Object
 		var oid, file int64
 		var read, rls bool
-		var features string
-		if err := r.Scan(&oid, &file, &o.Schema, &o.Name, &o.Kind, &read, &rls, &features); err != nil {
+		var features, partitionKey string
+		if err := r.Scan(&oid, &file, &o.Schema, &o.Name, &o.Kind, &read, &rls, &features, &partitionKey); err != nil {
 			return err
+		}
+		if typed && o.Kind == "partitioned_table" {
+			o.Kind = "table"
+			features += "partition_root,"
 		}
 		s.Discovery.Database = append(s.Discovery.Database, o.Key())
 		if !selected(s.Source.Schemas, o.Schema) {
@@ -139,7 +161,11 @@ func (s *Snapshot) postgresObjects(ctx context.Context, tx *sql.Tx) error {
 		}
 		o.Features = flags(features)
 		// Detect physical replacement even when the logical shape is identical.
-		o.DefinitionDigest = artifact.SHA256([]byte(strconv.FormatInt(oid, 10) + ":" + strconv.FormatInt(file, 10)))
+		physical := strconv.FormatInt(oid, 10) + ":" + strconv.FormatInt(file, 10)
+		if typed && partitionKey != "" {
+			physical += ":" + partitionKey
+		}
+		o.DefinitionDigest = artifact.SHA256([]byte(physical))
 		if o.Kind == "table" {
 			tables[oid] = len(s.Objects)
 		}
@@ -154,7 +180,8 @@ func (s *Snapshot) postgresObjects(ctx context.Context, tx *sql.Tx) error {
 		var oid int64
 		var typ, features string
 		var mod, key int
-		if err := r.Scan(&oid, &col.Ordinal, &col.Name, &typ, &mod, &col.Nullable, &col.Collation, &features, &key); err != nil {
+		var detail PostgresType
+		if err := r.Scan(&oid, &col.Ordinal, &col.Name, &typ, &mod, &col.Nullable, &col.Collation, &features, &key, &detail.Family, &detail.Extension, &detail.OIDCandidate, &detail.Element, &detail.Dimensions); err != nil {
 			return err
 		}
 		i, ok := tables[oid]
@@ -164,6 +191,22 @@ func (s *Snapshot) postgresObjects(ctx context.Context, tx *sql.Tx) error {
 		o := &s.Objects[i]
 		col.Features = flags(features)
 		col.Type = typ
+		if typed {
+			col.Postgres = &detail
+			detail.Modifier = mod
+			detail.Semantics = pgSemantics[detail.Family]
+			switch typ {
+			case "time", "timestamp", "timestamptz":
+				col.Scale = mod
+				if mod == -1 {
+					col.Scale = 6
+				}
+			case "text", "bytea", "json", "jsonb":
+				col.MaxBytes = -1
+			case "uuid":
+				col.MaxBytes = 16
+			}
+		}
 		switch typ {
 		case "int2":
 			col.Type, col.MaxBytes = "smallint", 2
@@ -195,6 +238,14 @@ func (s *Snapshot) postgresObjects(ctx context.Context, tx *sql.Tx) error {
 	})
 	if err != nil {
 		return err
+	}
+	if typed {
+		if err := s.postgresHierarchy(ctx, tx, tables); err != nil {
+			return err
+		}
+		if err := s.postgresLargeObjects(ctx, tx); err != nil {
+			return err
+		}
 	}
 	// Inventory unsupported objects too. A dependent constraint, index or
 	// trigger also marks its parent, so excluding the child cannot silently
@@ -231,7 +282,7 @@ const pgRelations = `SELECT c.oid::bigint,c.relfilenode::bigint,n.nspname,c.reln
  CASE WHEN c.reloftype<>0 THEN 'typed_table,' END,
  CASE WHEN EXISTS(SELECT 1 FROM pg_index i WHERE i.indrelid=c.oid AND i.indisprimary
       AND (NOT i.indisvalid OR NOT i.indisready OR NOT i.indimmediate OR i.indnkeyatts<>i.indnatts
-      OR i.indoption[0]<>0 OR i.indpred IS NOT NULL OR i.indexprs IS NOT NULL)) THEN 'special_primary_key,' END)
+      OR i.indoption[0]<>0 OR i.indpred IS NOT NULL OR i.indexprs IS NOT NULL)) THEN 'special_primary_key,' END), COALESCE(pg_get_partkeydef(c.oid),'')
  FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
  WHERE c.relkind IN ('r','p','v','m','f','S') AND ` + pgUserSchema
 
@@ -242,14 +293,26 @@ const pgColumns = `SELECT c.oid::bigint,a.attnum,a.attname,
  CASE WHEN a.attgenerated<>'' THEN 'generated,' END,
  CASE WHEN a.atthasdef THEN 'default,' END,
  CASE WHEN a.attcollation<>t.typcollation THEN 'explicit_collation,' END),
- COALESCE(k.ord,0)
+ COALESCE(k.ord,0),
+ CASE WHEN t.typtype='d' THEN 'domain' WHEN t.typtype='c' THEN 'composite'
+ WHEN t.typtype='e' THEN 'enum' WHEN t.typtype='r' THEN 'range' WHEN t.typtype='m' THEN 'multirange'
+ WHEN t.typcategory='A' AND t.typelem<>0 THEN 'array' WHEN ext.oid IS NOT NULL THEN 'extension'
+ WHEN t.oid='oid'::regtype THEN 'oid' WHEN ns.nspname='pg_catalog' THEN 'builtin' ELSE 'user_defined' END,
+ COALESCE(ext.extname::text||'@'||ext.extversion,''),
+ t.oid='oid'::regtype OR t.typbasetype='oid'::regtype OR t.typelem='oid'::regtype,
+ CASE WHEN t.typtype='d' THEN format_type(t.typbasetype,t.typtypmod)
+ WHEN t.typelem<>0 THEN format_type(t.typelem,NULL)
+ WHEN t.typtype IN ('r','m') THEN (SELECT format_type(r.rngsubtype,NULL) FROM pg_range r WHERE r.rngtypid=t.oid OR r.rngmultitypid=t.oid)
+ ELSE '' END, a.attndims
  FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
  JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
  JOIN pg_type t ON t.oid=a.atttypid JOIN pg_namespace ns ON ns.oid=t.typnamespace
+ LEFT JOIN pg_depend dep ON dep.classid='pg_type'::regclass AND dep.objid=t.oid AND dep.deptype='e' AND dep.refclassid='pg_extension'::regclass
+ LEFT JOIN pg_extension ext ON ext.oid=dep.refobjid
  LEFT JOIN pg_collation coll ON coll.oid=a.attcollation
  LEFT JOIN pg_constraint pk ON pk.conrelid=c.oid AND pk.contype='p'
  LEFT JOIN LATERAL unnest(pk.conkey) WITH ORDINALITY k(num,ord) ON k.num=a.attnum
- WHERE c.relkind='r' AND ` + pgUserSchema + ` ORDER BY c.oid,a.attnum`
+ WHERE c.relkind IN ('r','p') AND ` + pgUserSchema + ` ORDER BY c.oid,a.attnum`
 
 const pgOtherObjects = `SELECT n.nspname,x.kind,x.parent,x.name,x.parent_id::bigint FROM (
  SELECT c.relnamespace AS ns, 'index' AS kind, c.relname::text AS parent, i.relname::text AS name,c.oid AS parent_id

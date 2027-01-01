@@ -36,11 +36,17 @@ func New(table, mapping string, columns []catalog.Column) (Encoder, error) {
 // NewVersion retains v1 only for its original logical types. A resumed
 // migration must use the encoding that belongs to its approved rules.
 func NewVersion(version, table, mapping string, columns []catalog.Column) (Encoder, error) {
-	if table == "" || mapping == "" || len(columns) == 0 || version != Version && version != LegacyVersion {
+	if table == "" || mapping == "" || len(columns) == 0 || version != Version && version != LegacyVersion && version != PostgresVersion {
 		return Encoder{}, ErrValue
 	}
 	e := Encoder{domain: "dbark-row-v2"}
+	if version == PostgresVersion {
+		e.domain = "dbark-row-v3"
+	}
 	for _, c := range columns {
+		if (c.Postgres != nil) != (version == PostgresVersion) {
+			return Encoder{}, ErrValue
+		}
 		col, err := Describe(c)
 		if err != nil {
 			return Encoder{}, err
@@ -104,6 +110,7 @@ var tags = map[string]byte{
 	"uint": 1, "int": 2, "decimal": 3, "money": 3, "smallmoney": 3, "text": 4, "fixed_text": 4,
 	"bool": 5, "float32": 6, "float64": 7, "binary": 8, "varbinary": 8, "uuid": 9, "rowversion": 10,
 	"date": 11, "time": 12, "local_datetime": 13, "instant": 14, "datetimeoffset": 15,
+	"pg_numeric": 16, "pg_timestamp": 17, "pg_timestamptz": 18, "pg_time": 19, "json": 20, "jsonb": 21,
 }
 
 // Check applies the same domain checks during preflight and comparison.
@@ -153,6 +160,21 @@ func (t Type) appendScalar(out []byte, v any) ([]byte, error) {
 			bits = 0x7ff8000000000000
 		}
 		return binary.BigEndian.AppendUint64(out, bits), nil
+	case "pg_numeric", "pg_time", "pg_timestamp", "pg_timestamptz":
+		s, ok := v.(string)
+		if !ok {
+			return nil, ErrValue
+		}
+		var err error
+		if t.Kind == "pg_numeric" {
+			s, err = t.pgNumeric(s)
+		} else {
+			s, err = t.pgTemporal(s)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return append(out, s...), nil
 	case "decimal", "money", "smallmoney":
 		s, ok := v.(string)
 		if !ok {

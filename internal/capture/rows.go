@@ -158,6 +158,24 @@ func decodeField(c catalog.Column, raw any, canonical bool) (any, int64, int64, 
 	if err != nil {
 		return nil, 0, 0, ErrValue
 	}
+	if c.Postgres != nil {
+		if !canonical {
+			raw, err = value.PostgresWire(c, raw)
+		}
+		if err != nil || t.Check(raw) != nil {
+			return nil, 0, 0, ErrValue
+		}
+		n := int64(8)
+		switch x := raw.(type) {
+		case string:
+			n = int64(len(x))
+		case []byte:
+			n = int64(len(x))
+		case bool:
+			n = 1
+		}
+		return raw, n, n, nil
+	}
 	v := raw
 	var size int64
 	storage := plan.FixedInline(c)
@@ -368,7 +386,7 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, evidence 
 	var q string
 	var args []any
 	var pk int
-	if r.Plan.Rules == plan.KingbaseRules {
+	if plan.IsKingbase(r.Plan.Rules) {
 		q, args, pk = postgresRead(o, bounds)
 	} else {
 		q, args, pk = readSQL(o, bounds)
@@ -387,7 +405,11 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, evidence 
 	if err != nil {
 		return r.sourceError(ctx, err)
 	}
-	stream := source.NewStream(scanCheckpoint(rows, evidence.purpose, bounds), len(o.Columns))
+	n := len(o.Columns)
+	if r.Plan.Rules == plan.KingbaseTypesRules {
+		n++
+	}
+	stream := source.NewStream(scanCheckpoint(rows, evidence.purpose, bounds), n)
 	defer stream.Close()
 	var previous int64
 	seen, drift := false, false
@@ -402,6 +424,12 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, evidence 
 		values, err := stream.Row().Own()
 		if err != nil {
 			return err
+		}
+		if r.Plan.Rules == plan.KingbaseTypesRules {
+			if values[n-1] != true {
+				return r.rowFailure(evidence, &PreflightError{o.StableID, 0, "postgresql_frame_bytes", errTargetLimit})
+			}
+			values = values[:n-1]
 		}
 		var id int64
 		if pk >= 0 {
@@ -441,11 +469,11 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, evidence 
 
 func postgresRead(o plan.Entry, bounds Chunk) (string, []any, int) {
 	pk := primaryIndex(o)
-	q := "SELECT " + plan.PostgresColumns(o.Columns) + " FROM ONLY " + o.PostgresName()
+	q := plan.PostgresSelect(o.PostgresName(), o.Columns, false)
 	if pk < 0 {
 		return q, nil, -1
 	}
-	key := catalog.QuotePostgres(o.PrimaryKey[0])
+	key := "d." + catalog.QuotePostgres(o.PrimaryKey[0])
 	var conditions []string
 	var args []any
 	if bounds.After != nil {

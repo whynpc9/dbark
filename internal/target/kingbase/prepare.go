@@ -27,7 +27,7 @@ func one(result sql.Result, err error) error {
 }
 
 func (m *migration) accepts(id load.Identity) bool {
-	return id.DestinationID == m.ID() && id.Rules == plan.KingbaseRules && id.ProfileID == m.profileID && id.Strategy == "prepared_row"
+	return id.DestinationID == m.ID() && (id.Rules == plan.KingbaseRules || m.typed && id.Rules == plan.KingbaseTypesRules) && id.ProfileID == m.profileID && id.Strategy == "prepared_row"
 }
 
 func (m *migration) job(ctx context.Context, q reader, id load.Identity, hash string) (string, error) {

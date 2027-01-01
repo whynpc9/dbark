@@ -22,6 +22,9 @@ type Type struct {
 }
 
 func Describe(c catalog.Column) (Type, error) {
+	if c.Postgres != nil {
+		return postgresType(c)
+	}
 	t := Type{Name: c.Name, Nullable: c.Nullable}
 	switch c.Type {
 	case "tinyint":
@@ -100,6 +103,9 @@ func Describe(c catalog.Column) (Type, error) {
 func (t Type) text(s string) bool {
 	if !utf8.ValidString(s) {
 		return false
+	}
+	if t.Unit == "utf8_bytes" {
+		return len(s) <= t.Width && !strings.ContainsRune(s, 0)
 	}
 	n := utf8.RuneCountInString(s)
 	if n > t.Width || t.Kind == "fixed_text" && n != t.Width {

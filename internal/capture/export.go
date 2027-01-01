@@ -293,7 +293,7 @@ func (r *Reader) exportTable(ctx context.Context, s *spool.Store, first spool.Re
 	// Reserve the durable bytes while external sorting can spill to disk.
 	reader := *r
 	reader.Limits.TempDiskBudgetBytes -= s.Used()
-	enc, err := value.New(o.StableID, r.Plan.Rules, o.Columns)
+	enc, err := value.NewVersion(r.Plan.CanonicalVersion(), o.StableID, r.Plan.Rules, o.Columns)
 	if err != nil {
 		return t, ref, err
 	}

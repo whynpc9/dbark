@@ -127,7 +127,7 @@ func verifyWhole(ctx context.Context, src *capture.Reader, dst Loader, o, stage 
 		return err
 	}
 	defer root.Close()
-	enc, err := value.New(o.StableID, src.Plan.Rules, o.Columns)
+	enc, err := value.NewVersion(src.Plan.CanonicalVersion(), o.StableID, src.Plan.Rules, o.Columns)
 	if err != nil {
 		return err
 	}

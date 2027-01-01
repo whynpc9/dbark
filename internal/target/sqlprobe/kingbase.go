@@ -69,7 +69,7 @@ func (k kingbase) initialize(ctx context.Context, s *session) error {
 	if mode != "pg" || empty != "off" {
 		return errSession
 	}
-	for _, stmt := range []string{"SET search_path=dbark_probe", "SET TIME ZONE 'UTC'", "SET default_transaction_isolation='read committed'", "SET statement_timeout=12000"} {
+	for _, stmt := range []string{"SET search_path=dbark_probe", "SET TIME ZONE 'UTC'", "SET DateStyle='ISO, YMD'", "SET default_transaction_isolation='read committed'", "SET statement_timeout=12000"} {
 		if _, err := s.ExecContext(ctx, stmt); err != nil {
 			return err
 		}
@@ -81,7 +81,7 @@ func (k kingbase) initialize(ctx context.Context, s *session) error {
 		AND NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='off'
 		AND current_setting('transaction_isolation')='read committed'
 		AND current_setting('server_encoding')='UTF8' AND current_setting('client_encoding')='UTF8'
-		AND current_setting('TimeZone')='UTC' AND current_setting('statement_timeout')='12s'
+		AND current_setting('DateStyle')='ISO, YMD' AND current_setting('TimeZone')='UTC' AND current_setting('statement_timeout')='12s'
 		AND current_setting('database_mode')='pg' AND current_setting('ora_input_emptystr_isnull')='off'
 		AND '' IS NOT NULL AND length('')=0 AND EXISTS(SELECT 1 FROM pg_stat_ssl WHERE pid=pg_backend_pid() AND ssl AND version IN ('TLSv1.2','TLSv1.3'))
 		FROM pg_namespace n JOIN pg_roles r ON r.rolname=current_user WHERE n.nspname=current_schema`).Scan(&s.sid, &s.scope, &ok)
@@ -92,6 +92,7 @@ func (k kingbase) initialize(ctx context.Context, s *session) error {
 		return errSession
 	}
 	s.settings["encoding"] = "UTF8"
+	s.settings["date_style"] = "ISO, YMD"
 	s.settings["session_timezone"] = "UTC"
 	s.settings["isolation"] = "read committed"
 	s.settings["copy"] = "disabled"
@@ -191,14 +192,49 @@ func (kingbase) basic(ctx context.Context, s *session, r *profile.Report) error 
 			return errValue
 		}
 	}
+	if err := kingbaseTypes(ctx, tx); err != nil {
+		return err
+	}
 	if err := tx.Rollback(); err != nil {
 		return err
 	}
 	r.Record("max_identifier_bytes", profile.Supported, "quoted identifiers only", "SHOW max_identifier_length and exact pg_class readback for a 63-byte name")
 	r.VerifiedBytes("max_identifier_bytes", 63)
-	r.Record("max_decimal_precision", profile.Supported, "tested bound, not the server maximum", "38-digit numeric parameter and exact text readback")
+	r.Record("max_decimal_precision", profile.Supported, "tested bound, not the server maximum", "1000-digit numeric parameter and exact text readback")
 	cap := r.Profile.Capabilities["max_decimal_precision"]
-	cap.VerifiedCount = 38
+	cap.VerifiedCount = 1000
 	r.Profile.Capabilities["max_decimal_precision"] = cap
+	r.Record("kingbase_types_v2", profile.Supported, "pg mode, ISO UTC, finite numeric and NaN, native JSONB formatting", "transactional typed bind and readback of 1000 digits, NaN, microseconds, 24:00, UUID, empty bytea, Unicode, JSON and JSONB with large numbers")
+	return nil
+}
+
+func kingbaseTypes(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE dbk_typed_probe (amount numeric(1000,0),n numeric,local_ts timestamp(6),instant timestamptz(6),
+		clock_time time(6),guid uuid,bin bytea,txt text,j json,jb jsonb)`); err != nil {
+		return err
+	}
+	const raw = ` {"d":0,"d":9007199254740993.000,"b":1e3} `
+	const normalized = `{"b": 1000, "d": 9007199254740993.000}`
+	amount := strings.Repeat("9", 1000)
+	const guid = "00112233445566778899aabbccddeeff"
+	const txt = "中文🙂e\u0301  "
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO dbk_typed_probe VALUES($1::numeric(1000,0),$2::numeric,$3::timestamp(6),
+		$4::timestamptz(6),$5::time(6),$6::uuid,decode($7,'hex'),$8,$9::json,$10::jsonb)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	if _, err = stmt.ExecContext(ctx, amount, "NaN", "2000-02-29 23:59:59.123456", "2000-03-01 00:01:02.000001+08", "24:00:00", guid, "", txt, raw, raw); err != nil {
+		return err
+	}
+	var a, n, local, instant, clock, u, text, j, jb string
+	var empty bool
+	if err = tx.QueryRowContext(ctx, `SELECT amount::text,n::text,local_ts::text,instant::text,clock_time::text,encode(uuid_send(guid),'hex'),
+		bin IS NOT NULL AND octet_length(bin)=0,txt,j::text,jb::text FROM dbk_typed_probe`).Scan(&a, &n, &local, &instant, &clock, &u, &empty, &text, &j, &jb); err != nil {
+		return err
+	}
+	if a != amount || n != "NaN" || local != "2000-02-29 23:59:59.123456" || instant != "2000-02-29 16:01:02.000001+00" || clock != "24:00:00" || u != guid || !empty || text != txt || j != raw || jb != normalized {
+		return errValue
+	}
 	return nil
 }

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/whynpc9/dbark/internal/artifact"
@@ -103,7 +104,7 @@ func (s *session) initialize(ctx context.Context, e endpoint, version string) er
 	}
 	// Full scans and receipt claims can outlive the disposable probe's
 	// statement timeout. Keep the DBA's limits and the caller's context.
-	for _, q := range []string{"SET search_path=pg_catalog", "SET TIME ZONE 'UTC'", "SET default_transaction_isolation='read committed'", "SET row_security=off"} {
+	for _, q := range []string{"SET search_path=pg_catalog", "SET TIME ZONE 'UTC'", "SET DateStyle='ISO, YMD'", "SET default_transaction_isolation='read committed'", "SET row_security=off"} {
 		if _, err := s.ExecContext(ctx, q); err != nil {
 			return err
 		}
@@ -119,7 +120,7 @@ func (s *session) initialize(ctx context.Context, e endpoint, version string) er
  AND NOT EXISTS (SELECT 1 FROM pg_db_role_setting opt CROSS JOIN LATERAL unnest(opt.setconfig) AS opts(v)
    WHERE opt.setrole IN (0,r.oid) AND opt.setdatabase IN (0,d.oid)
    AND lower(split_part(v,'=',1))='ora_input_emptystr_isnull' AND lower(split_part(v,'=',2)) NOT IN ('off','false','0'))
- AND current_setting('search_path')='pg_catalog' AND current_setting('TimeZone')='UTC'
+ AND current_setting('search_path')='pg_catalog' AND current_setting('DateStyle')='ISO, YMD' AND current_setting('TimeZone')='UTC'
  AND current_setting('server_encoding')='UTF8' AND current_setting('client_encoding')='UTF8'
  AND current_setting('row_security')='off'
  AND NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='off'
@@ -151,6 +152,8 @@ type migration struct {
 	endpoint
 	control            *session
 	version, profileID string
+	typed              bool
+	guardMu            sync.Mutex
 	lost               atomic.Bool
 	binding            load.Binding
 }
@@ -175,7 +178,7 @@ func open(ctx context.Context, c config.Target, r profile.Report, guarded bool) 
 	if err != nil {
 		return nil, err
 	}
-	m := &migration{endpoint: e, control: s, version: env.ProductVersion, profileID: r.Profile.ID}
+	m := &migration{typed: plan.KingbaseTypesVerified(r), endpoint: e, control: s, version: env.ProductVersion, profileID: r.Profile.ID}
 	if guarded {
 		for _, key := range []int{1, 2} {
 			var locked bool
@@ -193,7 +196,7 @@ func open(ctx context.Context, c config.Target, r profile.Report, guarded bool) 
 }
 
 func OpenDestination(ctx context.Context, c config.Target, r profile.Report, p plan.Plan) (load.Destination, error) {
-	if p.Rules != plan.KingbaseRules || p.Target.ProfileID != r.Profile.ID || p.Target.Namespace != c.Namespace || !p.Executable {
+	if !plan.IsKingbase(p.Rules) || p.Rules == plan.KingbaseTypesRules && !plan.KingbaseTypesVerified(r) || p.Target.ProfileID != r.Profile.ID || p.Target.Namespace != c.Namespace || !p.Executable {
 		return nil, artifact.ErrInvalid
 	}
 	m, err := open(ctx, c, r, true)
@@ -262,6 +265,14 @@ func (m *migration) owns(ctx context.Context, q reader) error {
 }
 
 func (m *migration) Check(ctx context.Context) error {
+	// Workers and the lock watcher share one pinned controller. Hold
+	// the guard through Scan and Close so another query cannot consume
+	// Gokb's pending response. Each writer still has its own connection.
+	m.guardMu.Lock()
+	defer m.guardMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := errors.Join(m.owns(ctx, m.control), m.control.clean()); err != nil {
 		m.lost.Store(true)
 		return errors.Join(load.ErrGuard, err)

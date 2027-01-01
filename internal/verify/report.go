@@ -200,7 +200,7 @@ func (r Report) compatibleWith(p plan.Plan) bool {
 
 func newReport(r load.Run, p plan.Plan, m capture.Manifest) Report {
 	entries := p.Tables()
-	encoding := value.Version
+	encoding := p.CanonicalVersion()
 	if p.Rules == plan.LegacyRules {
 		encoding = value.LegacyVersion
 	}

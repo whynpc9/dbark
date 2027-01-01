@@ -5,7 +5,7 @@
 | 源端 | DM8 原生模式 | KingbaseES pg 模式 | OceanBase MySQL 租户 |
 | --- | --- | --- | --- |
 | SQL Server | [受限试点](pilot/sqlserver-dm8/README.md) | 未验收 | 未验收 |
-| PostgreSQL | 未验收 | [基础表实测](postgresql-kingbasees/README.md) | 未验收 |
+| PostgreSQL | 未验收 | [表与类型实测](postgresql-kingbasees/README.md) | 未验收 |
 
 ## SQL Server → DM8
 
@@ -17,7 +17,7 @@
 
 ## PostgreSQL → KingbaseES
 
-[基础表实测](postgresql-kingbasees/README.md)覆盖 PostgreSQL 17.6 → KingbaseES V009R002C012 pg 模式的单列整数主键表、空表、直传与离线包、全量校验和 R-T01 至 R-T07、R-T12。仅覆盖 Linux amd64 隔离环境。分区与继承、无键表、无界大值、序列、视图及更广泛的类型语义仍需单独验收。
+[表与类型实测](postgresql-kingbasees/README.md)覆盖 PostgreSQL 17.6 → KingbaseES V009R002C012 pg 模式的单列整数主键表、空表、无键表、分区与继承展平、直传与离线包、全量校验、F01 至 F03、F07 和 R-T01 至 R-T07、R-T12。仅覆盖 Linux amd64 隔离环境及 1 MiB 行帧内的值。序列、视图及更广泛的类型语义仍需单独验收。
 
 ## 端点证据
 

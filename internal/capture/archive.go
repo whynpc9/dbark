@@ -256,7 +256,7 @@ func (a *archiveReader) validateTable(ctx context.Context, src *Reader, o plan.E
 	r := *src
 	r.db = nil
 	r.archive = a
-	enc, err := value.New(o.StableID, r.Plan.Rules, o.Columns)
+	enc, err := value.NewVersion(r.Plan.CanonicalVersion(), o.StableID, r.Plan.Rules, o.Columns)
 	if err != nil {
 		return err
 	}

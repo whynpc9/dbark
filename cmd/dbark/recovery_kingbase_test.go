@@ -20,6 +20,13 @@ import (
 
 func kbIsolated(t *testing.T, db testkit.Database, d testkit.SQLTarget, bin testkit.Binary, ns string) *migration {
 	t.Helper()
+	m := kbFresh(t, db, d, bin, ns)
+	m.pgApprove(t)
+	return m
+}
+
+func kbFresh(t *testing.T, db testkit.Database, d testkit.SQLTarget, bin testkit.Binary, ns string) *migration {
+	t.Helper()
 	password := "Db25" + rand.Text()
 	kbSQL(t, d, "CREATE USER "+ns+" PASSWORD '"+password+"'; CREATE SCHEMA "+ns+" AUTHORIZATION "+ns+";")
 	u, err := url.Parse(d.URL())
@@ -27,9 +34,7 @@ func kbIsolated(t *testing.T, db testkit.Database, d testkit.SQLTarget, bin test
 		t.Fatal("fixture URL")
 	}
 	u.User = url.UserPassword(ns, password)
-	m := pgMigration(t, db, bin, ns, u.String(), d.CAFile)
-	m.pgApprove(t)
-	return m
+	return pgMigration(t, db, bin, ns, u.String(), d.CAFile)
 }
 
 func kbInterrupted(t *testing.T, d testkit.SQLTarget, m *migration) interruptedChunk {

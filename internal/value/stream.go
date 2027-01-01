@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"io"
 	"math"
 )
@@ -44,9 +45,9 @@ func (t Type) field(v any, scratch []byte, streaming bool) (field, error) {
 			return field{}, ErrValue
 		}
 		return f, nil
-	case "text", "fixed_text":
+	case "text", "fixed_text", "json", "jsonb":
 		s, ok := v.(string)
-		if !ok || !t.text(s) {
+		if !ok || !t.text(s) || (t.Kind == "json" || t.Kind == "jsonb") && !json.Valid([]byte(s)) {
 			return field{}, ErrValue
 		}
 		return field{text: s, size: int64(len(s))}, nil
