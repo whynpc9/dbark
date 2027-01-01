@@ -349,12 +349,37 @@ func (m Manifest) Publish(path string, p plan.Plan, key cipher.AEAD) (Header, er
 }
 
 func Read(path string, p plan.Plan, expected string, key cipher.AEAD) (Manifest, error) {
+	e, err := readEnvelope(path, p)
+	if err != nil || expected == "" || expected != e.CaptureHash {
+		return Manifest{}, artifact.ErrInvalid
+	}
+	return e.open(p, key)
+}
+
+// Review authenticates a previous capture for display at an approval
+// stop. Only Read accepts an external approval and returns usable data.
+func Review(path string, p plan.Plan, key cipher.AEAD) (Header, error) {
+	e, err := readEnvelope(path, p)
+	if err != nil {
+		return Header{}, err
+	}
+	if _, err := e.open(p, key); err != nil {
+		return Header{}, err
+	}
+	return e.Header, nil
+}
+
+func readEnvelope(path string, p plan.Plan) (envelope, error) {
 	var e envelope
 	data, err := artifact.ReadFile(path, maxFile)
 	if err != nil || artifact.Decode(data, &e) != nil || e.FormatVersion != versionFor(p) || e.Status != "captured" ||
-		e.ReadyForCutover || e.PlanHash != p.PlanHash || expected == "" || e.CaptureHash != expected {
-		return Manifest{}, artifact.ErrInvalid
+		e.ReadyForCutover || e.PlanHash != p.PlanHash || e.CaptureHash == "" {
+		return envelope{}, artifact.ErrInvalid
 	}
+	return e, nil
+}
+
+func (e envelope) open(p plan.Plan, key cipher.AEAD) (Manifest, error) {
 	aad, err := json.Marshal(e.Header)
 	if err != nil {
 		return Manifest{}, artifact.ErrInvalid
@@ -366,7 +391,7 @@ func Read(path string, p plan.Plan, expected string, key cipher.AEAD) (Manifest,
 		return Manifest{}, artifact.ErrInvalid
 	}
 	slices.SortFunc(m.Tables, func(a, b Table) int { return strings.Compare(a.ID, b.ID) })
-	if sum, err := m.Hash(); err != nil || sum != expected || m.Validate(p) != nil {
+	if sum, err := m.Hash(); err != nil || sum != e.CaptureHash || m.Validate(p) != nil {
 		return Manifest{}, artifact.ErrInvalid
 	}
 	return m, nil

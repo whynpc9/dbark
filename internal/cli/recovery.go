@@ -8,6 +8,7 @@ import (
 	"io"
 	"path/filepath"
 
+	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/load"
@@ -70,26 +71,9 @@ func (paths runFiles) inputs(ctx context.Context, log io.Writer, c config.Config
 		}
 		return src, m, OK
 	}
-	base := filepath.Dir(filepath.Clean(paths.dir))
-	if paths.plan == "" {
-		paths.plan = filepath.Join(base, "plan", "plan.json")
-	}
-	if paths.capture == "" {
-		paths.capture = filepath.Join(base, "capture.json")
-	}
-	p, err := plan.Read(paths.plan, id.PlanHash)
-	if err != nil || !p.Executable {
-		fmt.Fprintln(log, "invalid or blocked plan")
-		return nil, capture.Manifest{}, Unsafe
-	}
-	key, err := capture.Key(c.Security.EncryptionKeyEnv)
+	p, m, err := paths.standalone(c, id)
 	if err != nil {
-		fmt.Fprintln(log, "invalid artifact key")
-		return nil, capture.Manifest{}, Unsafe
-	}
-	m, err := capture.Read(paths.capture, p, id.CaptureHash, key)
-	if err != nil || m.Offline() {
-		fmt.Fprintln(log, "invalid standalone capture or approval")
+		fmt.Fprintln(log, "invalid plan, standalone capture, key or approval")
 		return nil, capture.Manifest{}, Unsafe
 	}
 	fmt.Fprintln(log, "checking source epoch, approved schema and target ownership")
@@ -102,6 +86,30 @@ func (paths runFiles) inputs(ctx context.Context, log io.Writer, c config.Config
 		return nil, capture.Manifest{}, transferError(log, err, Unsafe)
 	}
 	return src, m, OK
+}
+
+// Authenticating the sealed artifacts never requires a source connection.
+func (paths runFiles) standalone(c config.Config, id load.Identity) (plan.Plan, capture.Manifest, error) {
+	base := filepath.Dir(filepath.Clean(paths.dir))
+	if paths.plan == "" {
+		paths.plan = filepath.Join(base, "plan", "plan.json")
+	}
+	if paths.capture == "" {
+		paths.capture = filepath.Join(base, "capture.json")
+	}
+	p, err := plan.Read(paths.plan, id.PlanHash)
+	if err != nil || !p.Executable {
+		return plan.Plan{}, capture.Manifest{}, artifact.ErrInvalid
+	}
+	key, err := capture.Key(c.Security.EncryptionKeyEnv)
+	if err != nil {
+		return plan.Plan{}, capture.Manifest{}, artifact.ErrInvalid
+	}
+	m, err := capture.Read(paths.capture, p, id.CaptureHash, key)
+	if err != nil || m.Offline() {
+		return plan.Plan{}, capture.Manifest{}, artifact.ErrInvalid
+	}
+	return p, m, nil
 }
 
 func recovery(ctx context.Context, args []string, stdout, stderr io.Writer) int {

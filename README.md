@@ -13,7 +13,7 @@ bin/dbark check-config --config examples/migration.yaml
 ```
 
 也可直接运行 `CGO_ENABLED=0 go build -trimpath -mod=readonly -o dbark ./cmd/dbark`。
-`version --verbose` 列出当前二进制的版本、构建平台、Go 版本、可用的 VCS 信息、已编译适配器和协议版本。默认构建提供检查、规划和封存。DM8 装载、状态查询、恢复和全量校验需要 `dm8` 构建标签。
+`version --verbose` 列出当前二进制的版本、构建平台、Go 版本、可用的 VCS 信息、已编译适配器和协议版本。默认构建提供检查、规划和封存。DM8 装载、状态查询、恢复、校验和清理需要 `dm8` 构建标签。
 
 机器结果是 stdout 上的单个 JSON 文档。`version` 和 `check-config` 可用 `--out FILE` 改写至新文件。进度和错误只写 stderr。阶段成功与是否允许切换分别见 `status` 和 `ready_for_cutover`。
 
@@ -82,6 +82,23 @@ bin/dbark verify --config offline.yaml --package work/package --run-dir work/run
 
 离线命令不读取源凭据或连接源库。导入另一台空目标要新建运行目录。`verify` 核对目标当前内容和封存时的独立源证明，无法发现封存后的源端写入。不要将运行目录、密钥、配置或临时目录放进包目录。
 
+## 用 migrate 分阶段审批
+
+在同一台机器上可用 `migrate` 依次完成配置检查、目录检查、规划、封存、装载和独立校验。选择新的私有工作目录，沿用上述配置、目标独占和停写要求。以下三次调用共享同一份工件，示例使用当前目录中的 `migration.yaml` 和 `freeze.json`。
+
+```sh
+bin/dbark migrate --work-dir work
+# 审阅 inventory.json、plan/plan.json 和 plan/ddl.sql 后，提供获批摘要
+bin/dbark migrate --work-dir work --expected-plan-hash "$PLAN_SHA256"
+# 审阅封存结果后，提供两份获批摘要并确认写入
+bin/dbark migrate --work-dir work --expected-plan-hash "$PLAN_SHA256" \
+  --expected-capture-hash "$CAPTURE_SHA256" --yes
+```
+
+每次调用向 stdout 写一份 JSON。`stage` 指出停在哪一步。`PLAN_APPROVAL_REQUIRED`、`CAPTURE_APPROVAL_REQUIRED` 和 `CONFIRMATION_REQUIRED` 均返回 3。修改审批范围、策略或目标时请换目录重新规划。使用完整包时，从封存开始都加 `--package-out package`，导入和校验读取已封存的包。
+
+装载和校验工件保存在 `work/run`。已有 run 时命令停止，先查看 `status`。遇到未决提交或 DDL 时用 `resume` 协调，装载完成后用 `verify` 复验。完整包对应的恢复和校验命令都带 `--package package`。
+
 ## SQL Server → DM8 装载中断与恢复
 
 `apply` 在建表前写入 `preparation.json`，用 `bootstrap.json` 记录控制表身份，在首次认领前写入 `recovery.json`。`table_generation` 换代时还会写入 `generations.json`，保留初始凭据和历代物理编号。连同审批工件一起保护和备份整个运行目录。`run.json` 是本地进度缓存。使用装载时的配置和原运行目录执行以下命令。
@@ -120,6 +137,20 @@ bin/dbark verify --run-dir work/run --level full
 默认计划使用 `verification.level: full`。只做预演时，在生成计划前把该项设为 `sampled`，按该计划完成封存和装载，再运行 `bin/dbark verify --run-dir work/run --level sampled`。省略 `--level` 时遵循审批计划。显式参数与计划不符会被拒绝。
 
 抽样仍需全表读取、独立计数和完整源证明，仅对选中的内容桶做两端比较。样本外的等行数改动可能漏检。预演通过时命令返回 0，报告的 `level` 和 `conclusion` 为 `sampled`，作业状态为 `SAMPLED`，`scope_complete` 和 `ready_for_cutover` 均为 `false`。正式迁移须另行审批全量计划并使用新的空目标命名空间。
+
+## 清理与业务写入交接
+
+在目标仍独占、装载已完成且没有未决步骤时，用 `cleanup` 预览已废弃的无键表副本。存在废弃代次时需要读取 `SYS.DBA_DEPENDENCIES`，用于识别其他 schema 中的依赖。清理全程不连接源库。完整包加 `--package package`。
+
+```sh
+bin/dbark cleanup --run-dir work/run --dry-run
+# 核对 run_id、物理编号、代次、行数和文件后，使用预览的 cleanup_hash
+bin/dbark cleanup --run-dir work/run --expected-cleanup-hash "$CLEANUP_SHA256" --yes
+```
+
+省略 `--dry-run` 仍只预览。执行时在锁内重新核对清单，只删除已确认废弃的数据，保留空表、控制表与回执。要同时删除已通过校验的加密详情，请先按保留策略归档，两条命令都加 `--include-verify-details`。公开报告、恢复工件、源证明、spool、完整包及其他文件均保留。
+
+**先结束迁移窗口，再授予业务写权限。** 完成清理和切换审批、确认控制器已退出后，由 DBA 按[交接步骤](evidence/cleanup/README.md)将目标作业置为 `WRITES_OPEN`。此后禁止用旧 run 恢复、清理或重设序列。`status` 仍可查询。工具不会切换应用，也无法从当前内容还原所有已撤销的授权和历史写入。
 
 ## 源端能力探测
 
@@ -221,6 +252,7 @@ make integration-recovery    # 同一线路的进程中断、断网、提交歧�
 make integration-resources   # 单值、单行、整块和并发预算，Linux 实测慢目标下的内存峰值
 make integration-evidence    # 固定副本、停写审计、源端断线、重试及两阶段中断
 make integration-verify      # 同一线路的全量校验、差异检测和预算门禁
+make integration-cleanup     # 组合命令、清理中断、跨 schema 引用和业务写入保护
 make integration-types       # 核心类型边界、精度与原生值回读
 make integration-transform   # 逐列批准、停写期漂移、损失报告和目标篡改
 make integration-scope       # 目录权限、同名表、长名称、依赖和审批范围

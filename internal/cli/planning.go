@@ -41,7 +41,9 @@ func planning(args []string, stdout, stderr io.Writer) int {
 		return Blocked
 	}
 	if args[0] == "inspect" {
-		return inspect(c, *out, stdout, stderr)
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return inspect(ctx, c, *out, stdout, stderr)
 	}
 	fmt.Fprintln(stderr, "verifying inventory and offline target evidence")
 	inv, err := catalog.Read(input)
@@ -59,7 +61,11 @@ func planning(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "inventory does not match configuration")
 		return Unsafe
 	}
-	if p.Publish(*out) != nil {
+	return publishPlan(p, *out, stdout, stderr)
+}
+
+func publishPlan(p plan.Plan, out string, stdout, stderr io.Writer) int {
+	if p.Publish(out) != nil {
 		fmt.Fprintln(stderr, "cannot publish to a new plan directory")
 		return Unsafe
 	}
@@ -93,7 +99,7 @@ func planning(args []string, stdout, stderr io.Writer) int {
 	return OK
 }
 
-func inspect(c config.Config, out string, stdout, stderr io.Writer) int {
+func inspect(ctx context.Context, c config.Config, out string, stdout, stderr io.Writer) int {
 	dsn, err := c.Source.Resolve()
 	if err != nil {
 		fmt.Fprintln(stderr, "cannot resolve source credential")
@@ -105,8 +111,6 @@ func inspect(c config.Config, out string, stdout, stderr io.Writer) int {
 		return Usage
 	}
 	defer db.Close()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	fmt.Fprintln(stderr, "reading SQL Server catalog and effective permissions")

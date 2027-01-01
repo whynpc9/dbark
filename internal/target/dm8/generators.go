@@ -266,10 +266,21 @@ func (m *migration) FinalizeGenerators(ctx context.Context, p plan.Plan, sealed 
 			s.state = "INTENT"
 		}
 		if !s.ContinuationMatches {
-			if err := m.Check(ctx); err != nil {
+			sequenceCheckpoint(false)
+			// Even a previously journalled INTENT is no authority to rewind
+			// a live sequence. Recheck after the intent commit and any pause.
+			if err := m.checkWriters(ctx, m.control, p, tables); err != nil {
 				return err
 			}
-			sequenceCheckpoint(false)
+			state, err := m.job(ctx, m.owner)
+			if err != nil || state != "LOADING" {
+				return errors.Join(artifact.ErrInvalid, err)
+			}
+			live, err := m.generatorState(ctx, w, true)
+			if err != nil || !live.resumable(true, false) || live.state != "INTENT" ||
+				!live.atStart || live.PhysicalID != s.PhysicalID || w.bound.Next <= o.Counter.Start {
+				return errors.Join(artifact.ErrInvalid, err)
+			}
 			if _, err := m.control.ExecContext(ctx, fmt.Sprintf("ALTER SEQUENCE %s CURRENT VALUE %d", o.TargetName, w.bound.Next)); err != nil {
 				return errors.Join(load.ErrUnknown, err)
 			}

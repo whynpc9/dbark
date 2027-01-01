@@ -9,4 +9,5 @@ func init() {
 	openVerifier = dm8.OpenVerifier
 	openRecovery = dm8.OpenRecovery
 	openObserver = dm8.OpenObserver
+	openCleaner = dm8.OpenCleaner
 }

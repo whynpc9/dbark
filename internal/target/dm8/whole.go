@@ -105,7 +105,7 @@ func (m *migration) wholeState(ctx context.Context, p plan.Plan, sealed capture.
 		WHERE G.RUN_ID=? AND G.TABLE_ID=? AND G.GENERATION_NO=? AND G.PHYSICAL_ID=? AND G.SHAPE_HASH=?
 		AND D.STEP_ID=? AND D.STEP_STATE='EXPECTED' AND D.EXPECTED_HASH=?`, m.owner.RunID, g.TableID, g.Number,
 		g.PhysicalID, o.Fingerprint, d.id, d.hash).Scan(&r.state, &chunks, &rows, &manifest, &valid)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (valid != 1 || retired != (r.state == "RETIRED")) {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (valid != 1 || retired != (r.state == "RETIRED" || r.state == "CLEARED")) {
 		return r, artifact.ErrInvalid
 	}
 	if err != nil {
@@ -116,7 +116,7 @@ func (m *migration) wholeState(ctx context.Context, p plan.Plan, sealed capture.
 		return r, err
 	}
 	switch r.state {
-	case "READY", "LOADING", "RETIRING", "RETIRED":
+	case "READY", "LOADING", "RETIRING", "RETIRED", "CLEARED":
 		if manifest.Valid || r.state == "READY" && r.proof.Count != 0 {
 			return r, target.ErrReceipt
 		}

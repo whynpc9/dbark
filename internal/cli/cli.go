@@ -18,7 +18,7 @@ type Result struct {
 
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: dbark version [--verbose] | check-config --config FILE [--out FILE] | inspect | plan | capture | apply | status | resume | verify")
+		fmt.Fprintln(stderr, "usage: dbark version [--verbose] | check-config --config FILE [--out FILE] | inspect | plan | capture | apply | status | resume | verify | cleanup | migrate")
 		return Usage
 	}
 
@@ -29,6 +29,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	flags.StringVar(&out, "out", "", "write JSON to a new file")
 	var result any
 	switch args[0] {
+	case "migrate":
+		return interruptible(migrate, args[1:], stdout, stderr)
+	case "cleanup":
+		return interruptible(cleanup, args[1:], stdout, stderr)
 	case "resume", "status":
 		return interruptible(recovery, args, stdout, stderr)
 	case "verify":

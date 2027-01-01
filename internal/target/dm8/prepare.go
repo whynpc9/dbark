@@ -215,6 +215,9 @@ func (m *migration) Prepare(ctx context.Context, dir string, id load.Identity, p
 		return nil, "", artifact.ErrInvalid
 	}
 	m.owner = id
+	if err := privateAccess(ctx, m.control); err != nil {
+		return nil, "", err
+	}
 	steps, err := m.initialSteps(p, sealed)
 	if err != nil {
 		return nil, "", err
