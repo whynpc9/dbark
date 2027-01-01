@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -33,6 +34,7 @@ type Source struct {
 	Schemas         []string      `yaml:"schemas"`
 	ExpectedObjects []catalog.Key `yaml:"expected_objects"`
 	CAFile          string        `yaml:"ca_file"`
+	AuditFile       string        `yaml:"audit_file"`
 }
 
 type Target struct {
@@ -180,7 +182,7 @@ func (c *Config) validate(dir string, offline bool) error {
 		}
 		seen[name] = true
 	}
-	for _, path := range []*string{&c.Source.CAFile, &c.Target.CAFile, &c.Target.ProfileFile} {
+	for _, path := range []*string{&c.Source.CAFile, &c.Source.AuditFile, &c.Target.CAFile, &c.Target.ProfileFile} {
 		if *path != "" && !filepath.IsAbs(*path) {
 			*path = filepath.Join(dir, *path)
 		}
@@ -235,6 +237,9 @@ func (c *Config) validate(dir string, offline bool) error {
 		l.MemoryBudgetBytes < 1 || l.TempDiskBudgetBytes < 1 || l.MaxValueBytes < 1 ||
 		l.RetryMaxAttempts < 1 || l.RetryBudgetSeconds < 1 {
 		return errors.New("limits must be positive")
+	}
+	if int64(l.RetryBudgetSeconds) > (1<<63-1)/int64(time.Second) {
+		return errors.New("retry_budget_seconds exceeds the supported duration")
 	}
 	s := c.Security
 	if !s.TLSVerify || s.LogRowValues || s.SensitiveArtifactsEncryption != "required" ||

@@ -10,6 +10,7 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
+	"github.com/whynpc9/dbark/internal/failure"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/target"
 )
@@ -18,8 +19,8 @@ const FormatVersion = 1
 
 var (
 	ErrConflict          = errors.New("target namespace unavailable or already in use")
-	ErrUnknown           = errors.New("target outcome requires reconciliation")
-	ErrGuard             = errors.New("controller lock lost")
+	ErrUnknown           = failure.ErrUnknown
+	ErrGuard             = failure.ErrGuard
 	ErrIndexPrivilege    = errors.New("target CREATE INDEX privilege not verified")
 	ErrSequencePrivilege = errors.New("target CREATE SEQUENCE privilege not verified")
 )

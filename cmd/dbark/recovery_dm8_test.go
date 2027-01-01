@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -87,13 +88,16 @@ func (c recoveryCase) visible(t *testing.T, committed bool) {
 		AND NOT EXISTS (SELECT 1 FROM SCHEMA10.CHUNK_RECEIPTS WHERE COMPLETED<>1)`, rows, c.chunk, want)))
 }
 
-// The child pauses only at the requested point of the second, two-row
-// chunk. The parent kills the process, cancels it, or disrupts the actual
-// worker socket. No fake DB or driver outcome is used.
-func (c recoveryCase) disrupt(t *testing.T, instrumented testkit.Binary, point, action string, proxy *faultproxy.Proxy) load.Run {
+type pausedChunk struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	scan   *bufio.Scanner
+	out    *bytes.Buffer
+	before load.Run
+}
+
+func (c recoveryCase) pauseChunk(t *testing.T, ctx context.Context, instrumented testkit.Binary, point string, proxy *faultproxy.Proxy) pausedChunk {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-	defer cancel()
 	cmd := exec.CommandContext(ctx, string(instrumented), c.applyArgs("run")...)
 	cmd.Dir = c.dir
 	cmd.Env = append(append(os.Environ(), c.env...), "DBARK_TEST_POINT="+point,
@@ -111,12 +115,12 @@ func (c recoveryCase) disrupt(t *testing.T, instrumented testkit.Binary, point, 
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		if cmd.ProcessState == nil {
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
 		}
-	}()
+	})
 	scan := bufio.NewScanner(logs)
 	hit := false
 	for scan.Scan() {
@@ -133,6 +137,19 @@ func (c recoveryCase) disrupt(t *testing.T, instrumented testkit.Binary, point, 
 	if err != nil || before.Status != "LOADING" {
 		t.Fatal("no resumable run before interruption")
 	}
+	return pausedChunk{cmd, stdin, scan, &out, before}
+}
+
+// The child pauses only at the requested point of the second, two-row
+// chunk. The parent kills the process, cancels it, or disrupts the actual
+// worker socket. No fake DB or driver outcome is used.
+func (c recoveryCase) disrupt(t *testing.T, instrumented testkit.Binary, point, action string, proxy *faultproxy.Proxy) load.Run {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	p := c.pauseChunk(t, ctx, instrumented, point, proxy)
+	cmd, stdin, scan, out, before := p.cmd, p.stdin, p.scan, p.out, p.before
+	var err error
 	direct := c.chunk == "direct_second"
 	if direct {
 		if len(before.Tables) != 1 {
@@ -193,7 +210,7 @@ func (c recoveryCase) disrupt(t *testing.T, instrumented testkit.Binary, point, 
 			t.Fatal("process did not die by signal")
 		}
 	case action == "cancel":
-		if code != 130 && code != 5 {
+		if code != 130 {
 			t.Fatalf("cancellation exit %d", code)
 		}
 	case point == "before_receipt":
@@ -262,7 +279,7 @@ func (c recoveryCase) resume(t *testing.T, proxy *faultproxy.Proxy, interrupt bo
 			if err := cmd.Process.Signal(os.Interrupt); err != nil {
 				t.Fatal(err)
 			}
-			if err := cmd.Wait(); err == nil || cmd.ProcessState.ExitCode() != 5 {
+			if err := cmd.Wait(); err == nil || cmd.ProcessState.ExitCode() != 130 {
 				t.Fatal("cancelled claim decided the old outcome")
 			}
 			c.safe(t, out.String()+log.String())
@@ -451,6 +468,9 @@ func (c recoveryCase) rejectDrift(t *testing.T, before load.Run) {
 		c.db8.AssertSQL(t, c.sql(`(SELECT COUNT(*) FROM SCHEMA10."order""line]s")=2
 			AND NOT EXISTS (SELECT 1 FROM SCHEMA10.CHUNK_RECEIPTS WHERE CHUNK_ID='`+c.chunk+`')`))
 	}
+	// Evidence revocation, epoch changes and source database mismatches
+	// permanently block their run. Test each with a separate paused run
+	// in TestEvidenceSQLServerDM8/startup.
 	for _, tc := range []struct {
 		name, path, old, new string
 		code                 int
@@ -460,8 +480,6 @@ func (c recoveryCase) rejectDrift(t *testing.T, before load.Run) {
 		{"plan_approval", "plan/plan.json", before.PlanHash, strings.Repeat("0", 64), 7},
 		{"capture_approval", "capture.json", before.CaptureHash, strings.Repeat("0", 64), 7},
 		{"external_ddl", "plan/ddl.sql", "CREATE TABLE", "CREATE  TABLE", 7},
-		{"epoch", "freeze.json", "freeze 8", "another freeze", 7},
-		{"withdrawn_freeze", "freeze.json", `"writes_stopped":true`, `"writes_stopped":false`, 3},
 		{"target_namespace", "migration.yaml", c.user, "DBARK_PROBE", 7},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -475,12 +493,6 @@ func (c recoveryCase) rejectDrift(t *testing.T, before load.Run) {
 			block(t, tc.code)
 		})
 	}
-	t.Run("source_database", func(t *testing.T) {
-		bad := *c.migration
-		bad.env = []string{strings.Replace(c.env[0], "database=dbark8", "database=master", 1), c.env[1]}
-		bad.cli(t, 7, "resume", "--run-dir", "run")
-		c.visible(t, false)
-	})
 	t.Run("binding_missing", func(t *testing.T) {
 		path := c.file("run/recovery.json")
 		old := readFile(t, path)
@@ -545,7 +557,7 @@ func TestDM8ReleaseExcludesFaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, literal := range []string{"DBARK_TEST_POINT", "DBARK_TEST_PROXY", "DBARK_TEST_CHUNK", "DBARK_PAUSED"} {
+	for _, literal := range []string{"DBARK_TEST_POINT", "DBARK_TEST_PROXY", "DBARK_TEST_CHUNK", "DBARK_PAUSED", "before_discovery", "wait_after_heap_block"} {
 		if bytes.Contains(data, []byte(literal)) {
 			t.Fatal("test-only injection present in release", literal)
 		}

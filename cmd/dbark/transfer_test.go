@@ -94,6 +94,11 @@ security: {encryption_key_env: KEY8}
 
 func (m *migration) approve(t *testing.T) {
 	t.Helper()
+	m.approveMode(t, "frozen_writes")
+}
+
+func (m *migration) approveMode(t *testing.T, mode string) {
+	t.Helper()
 	// Replanning against a different schema or target needs fresh approvals.
 	m.yaml, _, _ = strings.Cut(m.yaml, "policy: {type_approvals:")
 	writeFile(t, m.file("migration.yaml"), []byte(m.yaml))
@@ -111,7 +116,11 @@ func (m *migration) approve(t *testing.T) {
 	if json.Unmarshal([]byte(readFile(t, m.file("review/plan.json"))), &review) != nil {
 		t.Fatal("invalid review")
 	}
-	m.yaml += approveFixtureTypes(t, review)
+	policy := approveFixtureTypes(t, review)
+	if mode != "frozen_writes" {
+		policy = strings.Replace(policy, "]}", "], consistency: "+mode+"}", 1)
+	}
+	m.yaml += policy
 	writeFile(t, m.file("migration.yaml"), []byte(m.yaml))
 	result := m.cli(t, 0, "plan", "--config", "migration.yaml", "--inventory", "inv.json", "--out", "approved")
 	var summary struct {
@@ -155,7 +164,7 @@ func (m *migration) capture(t *testing.T, name string, code int) capture.Manifes
 	m.safe(t, readFile(t, m.file(name)))
 	var h capture.Header
 	if json.Unmarshal([]byte(out), &h) != nil || h.Status != "captured" || h.ReadyForCutover || h.PlanHash != m.plan.PlanHash ||
-		h.Level != "frozen_writes" || len(h.SourceIdentity) != 64 || len(h.EvidenceHash) != 64 || len(h.CaptureHash) != 64 {
+		h.Level != m.plan.Policy.Consistency || len(h.SourceIdentity) != 64 || len(h.EvidenceHash) != 64 || len(h.CaptureHash) != 64 {
 		t.Fatal("invalid capture summary")
 	}
 	m.hash = h.CaptureHash
@@ -249,6 +258,19 @@ func (m migration) limitPackageScratch(t *testing.T, dir string, scratch int64) 
 	writeFile(t, m.file("migration.yaml"), []byte(strings.Replace(m.yaml, "limits: {", limits, 1)))
 }
 
+func exportFiles(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sums := make(map[string]string)
+	for _, file := range files {
+		sums[file.Name()] = artifact.SHA256([]byte(readFile(t, filepath.Join(dir, file.Name()))))
+	}
+	return sums
+}
+
 func TestCaptureSQLServerRecoverApproval(t *testing.T) {
 	if os.Getenv("DBARK_INTEGRATION") != "1" {
 		t.Skip("requires SQL Server")
@@ -263,19 +285,7 @@ func TestCaptureSQLServerRecoverApproval(t *testing.T) {
 	if out := m.cli(t, 7, withOutput...); out != "" {
 		t.Fatal("premature approval")
 	}
-	snapshot := func() map[string]string {
-		t.Helper()
-		files, err := os.ReadDir(m.file("package"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		sums := make(map[string]string)
-		for _, file := range files {
-			sums[file.Name()] = artifact.SHA256([]byte(readFile(t, m.file("package/"+file.Name()))))
-		}
-		return sums
-	}
-	before := snapshot()
+	before := exportFiles(t, m.file("package"))
 	if before["manifest.dbk"] == "" {
 		t.Fatal("failure did not occur after sealing")
 	}
@@ -290,7 +300,7 @@ func TestCaptureSQLServerRecoverApproval(t *testing.T) {
 	for _, dest := range []string{"package/extra", "alias/extra", "other.json"} {
 		m.cli(t, 7, append(args, "--out", dest)...)
 	}
-	if !maps.Equal(before, snapshot()) {
+	if !maps.Equal(before, exportFiles(t, m.file("package"))) {
 		t.Fatal("wrote inside the sealed package")
 	}
 	if err := os.Mkdir(m.file("missing"), 0700); err != nil {
@@ -323,7 +333,7 @@ func TestCaptureSQLServerRecoverApproval(t *testing.T) {
 	external := readFile(t, path)
 	// Retrying after --out succeeded but stdout was lost must not
 	// regenerate a nonce, a timestamp or any of the package files.
-	if m.cli(t, 0, withOutput...) != result || m.cli(t, 0, args...) != result || readFile(t, path) != external || !maps.Equal(before, snapshot()) {
+	if m.cli(t, 0, withOutput...) != result || m.cli(t, 0, args...) != result || readFile(t, path) != external || !maps.Equal(before, exportFiles(t, m.file("package"))) {
 		t.Fatal("recovery modified a sealed approval")
 	}
 	writeFile(t, path, []byte("unrelated"))

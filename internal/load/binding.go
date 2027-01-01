@@ -127,7 +127,7 @@ func (r Run) ValidateInputs(p plan.Plan, m capture.Manifest) error {
 }
 
 func (r Run) validateApproval(p plan.Plan, m capture.Manifest) error {
-	if p.Policy.Consistency != "frozen_writes" || m.Validate(p) != nil ||
+	if !capture.SupportedEvidence(p.Policy.Consistency) || p.Policy.Consistency != m.Epoch.Evidence.Level || m.Validate(p) != nil ||
 		r.PlanHash != p.PlanHash || r.ProfileID != p.Target.ProfileID || r.Namespace != p.Target.Namespace ||
 		r.Rules != p.Rules || r.Encoding != m.Encoding || r.SourceIdentity != m.Epoch.SourceIdentity || r.Strategy != "prepared_row" {
 		return artifact.ErrInvalid

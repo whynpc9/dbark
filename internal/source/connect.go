@@ -112,7 +112,7 @@ func Open(kind, dsn, caFile string) (*sql.DB, error) {
 		cfg.LogFlags = msdsn.LogMessages
 		cfg.DialTimeout, cfg.ConnTimeout = 10*time.Second, 15*time.Second
 		cfg.Encoding.GuidConversion = true
-		return sql.OpenDB(mssql.NewConnectorConfig(cfg)), nil
+		return sql.OpenDB(sqlServerConnector{mssql.NewConnectorConfig(cfg), cfg.KeepAlive}), nil
 	default:
 		return nil, errDSN
 	}

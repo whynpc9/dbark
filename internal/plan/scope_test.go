@@ -12,6 +12,36 @@ import (
 	"github.com/whynpc9/dbark/internal/profile"
 )
 
+func TestApprovedDiscoveryInputs(t *testing.T) {
+	p := plan.Plan{Contract: plan.Contract{FormatVersion: plan.FormatVersion,
+		Source: catalog.Source{Kind: "sqlserver", Schemas: []string{"a", "b"}}}}
+	a := catalog.Key{Kind: "table", Schema: "a", Name: "t"}
+	b := catalog.Key{Kind: "table", Schema: "b", Name: "t"}
+	ids := []string{a.ID(p.Source), b.ID(p.Source)}
+	slices.Sort(ids)
+	p.Scope = &plan.Scope{Coverage: plan.Coverage{Basis: "operator_checklist", Expected: ids}}
+	src := config.Source{Kind: "sqlserver", Schemas: []string{"b", "a"}, ExpectedObjects: []catalog.Key{b, a}}
+	if !p.MatchesSourceScope(src) || src.Schemas[0] != "b" || src.ExpectedObjects[0] != b {
+		t.Fatal("equivalent scope rejected or reordered in place")
+	}
+	src.ExpectedObjects[0].Name = "different"
+	if p.MatchesSourceScope(src) {
+		t.Fatal("changed checklist of the same size accepted")
+	}
+	src.ExpectedObjects = nil
+	if p.MatchesSourceScope(src) {
+		t.Fatal("dropped checklist accepted")
+	}
+	p.FormatVersion, p.Scope = plan.TransformVersion, nil
+	if !p.MatchesSourceScope(src) {
+		t.Fatal("legacy schema selection rejected")
+	}
+	src.ExpectedObjects = []catalog.Key{}
+	if p.MatchesSourceScope(src) {
+		t.Fatal("legacy plan accepted an explicit checklist")
+	}
+}
+
 func TestExclusionsRequireReviewAndDoNotEraseInventory(t *testing.T) {
 	objects := []catalog.Object{basicTable("keep"), {Schema: "dbo", Kind: "view", Name: "manual"}}
 	p := build(t, objects, nil)

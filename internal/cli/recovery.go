@@ -6,8 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"os/signal"
 	"path/filepath"
 
 	"github.com/whynpc9/dbark/internal/capture"
@@ -95,13 +93,9 @@ func (paths runFiles) inputs(ctx context.Context, log io.Writer, c config.Config
 		return nil, capture.Manifest{}, Unsafe
 	}
 	fmt.Fprintln(log, "checking source epoch, approved schema and target ownership")
-	src, err := capture.Open(ctx, c, p, paths.proof)
+	src, err := capture.OpenRun(ctx, c, p, paths.proof, paths.dir, m.Epoch)
 	if err != nil {
 		return nil, capture.Manifest{}, transferError(log, err, Blocked)
-	}
-	if err := src.CheckEpoch(m.Epoch); err != nil {
-		src.Close()
-		return nil, capture.Manifest{}, transferError(log, err, Unsafe)
 	}
 	if err := src.AttachSpools(ctx, c, m); err != nil {
 		src.Close()
@@ -110,7 +104,7 @@ func (paths runFiles) inputs(ctx context.Context, log io.Writer, c config.Config
 	return src, m, OK
 }
 
-func recovery(args []string, stdout, stderr io.Writer) int {
+func recovery(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	resume := args[0] == "resume"
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	f.SetOutput(io.Discard)
@@ -136,8 +130,6 @@ func recovery(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "invalid recovery binding or target")
 		return Unsafe
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
 	if !resume {
 		report, err := profile.Read(c.Target.ProfileFile)
 		if err != nil || report.Profile.ID != b.ProfileID {

@@ -9,6 +9,7 @@ import (
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
 	"github.com/whynpc9/dbark/internal/multiset"
+	"github.com/whynpc9/dbark/internal/operation"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/target"
 	"github.com/whynpc9/dbark/internal/value"
@@ -74,7 +75,7 @@ func (r *Run) loadWhole(ctx context.Context, dir string, src *capture.Reader, m 
 				if err != nil {
 					return err
 				}
-				out, err := target.WriteClaimed(ctx, dst.Store(w), w.Key, func(write target.Writer[capture.Row]) (target.Draft, error) {
+				out, err := writeChunk(ctx, src, dst, w, func(ctx context.Context, write target.Writer[capture.Row]) (target.Draft, error) {
 					if err := write(rows...); err != nil {
 						return target.Draft{}, err
 					}
@@ -84,9 +85,8 @@ func (r *Run) loadWhole(ctx context.Context, dir string, src *capture.Reader, m 
 					return target.Draft{Rows: c.Rows, Digest: sum, EOF: true}, nil
 				})
 				if err != nil {
-					if out.State == target.Unknown {
+					if errors.Is(err, ErrUnknown) {
 						r.UnknownChunks = append(r.UnknownChunks, c.ID)
-						return errors.Join(ErrUnknown, err)
 					}
 					return err
 				}
@@ -98,13 +98,14 @@ func (r *Run) loadWhole(ctx context.Context, dir string, src *capture.Reader, m 
 				}
 				r.CompletedChunks++
 				r.LoadedRows += c.Rows
+				operation.Confirmed(ctx, r.LoadedRows)
 				return nil
 			})
 		})
 		if err != nil {
 			return err
 		}
-		if err := src.CheckFreeze(); err != nil {
+		if err := src.CheckSource(ctx); err != nil {
 			return err
 		}
 		if err := dst.CompleteWhole(ctx, g, t, proof); err != nil {

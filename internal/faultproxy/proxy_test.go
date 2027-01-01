@@ -13,7 +13,7 @@ import (
 )
 
 func TestRealResponseLoss(t *testing.T) {
-	for _, name := range []string{"upstream EOF", "commit response", "after setup"} {
+	for _, name := range []string{"upstream EOF", "commit response", "after setup", "reset"} {
 		reply := name != "upstream EOF"
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
@@ -23,7 +23,11 @@ func TestRealResponseLoss(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer ln.Close()
-			p, err := faultproxy.Start(ctx, ln.Addr().String())
+			start := faultproxy.Start
+			if name == "reset" {
+				start = faultproxy.StartWithReset
+			}
+			p, err := start(ctx, ln.Addr().String())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -72,6 +76,8 @@ func TestRealResponseLoss(t *testing.T) {
 			server.Close()
 			if n, err := client.Read(make([]byte, 32)); n != 0 || err == nil || ctx.Err() != nil || p.Dropped() != reply {
 				t.Fatalf("client read %d, err=%v, dropped=%v", n, err, p.Dropped())
+			} else if name == "reset" && errors.Is(err, io.EOF) {
+				t.Fatal("expected reset, got EOF")
 			}
 		})
 	}

@@ -60,34 +60,49 @@ func RecoverPackage(ctx context.Context, c config.Config, p plan.Plan, dir, proo
 	return m, nil
 }
 
-// Export seals either a self-contained package or just the unkeyed tables
-// needed by a standalone capture. The latter stay under the private spool.
-func (r *Reader) Export(ctx context.Context, c config.Config, dir, out string) (Manifest, error) {
+// Export opens the live source only after identifying the export being
+// resumed. A standalone capture may itself have an interrupted table spool.
+func Export(ctx context.Context, c config.Config, p plan.Plan, proof, dir, out string) (Manifest, error) {
 	mode, folder := complete, ""
 	if dir == "" {
 		var err error
-		dir, folder, err = tableSpool(c, r.Plan, out)
+		dir, folder, err = tableSpool(c, p, out)
 		if err != nil {
 			return Manifest{}, err
 		}
-		if dir == "" {
-			return r.Capture(ctx)
-		}
 		mode = tablesOnly
 	}
-	if r.Plan.FormatVersion != plan.FormatVersion || r.db == nil || !SeparatePaths(dir, c.Security.SpoolDir, out) {
+	if dir != "" && (p.FormatVersion != plan.FormatVersion || !SeparatePaths(dir, c.Security.SpoolDir, out)) {
 		return Manifest{}, artifact.ErrInvalid
 	}
+	if dir == "" {
+		r, err := Open(ctx, c, p, proof)
+		if err != nil {
+			return Manifest{}, err
+		}
+		defer r.Close()
+		return r.Capture(ctx)
+	}
 	if mode == tablesOnly && HasSeal(dir) {
-		// The external capture may have failed after sealing the heaps.
-		// Keyed tables still require the original live epoch.
-		src, m, err := openArchive(ctx, c, dir, mode, r.Plan.PlanHash, nil)
+		// A sealed heap still depends on the live epoch for keyed tables
+		// and verification. Authenticate the spool and its output binding
+		// before any live check can record an interruption against it.
+		src, m, err := openArchive(ctx, c, dir, mode, p.PlanHash, nil)
 		if err != nil {
 			return Manifest{}, err
 		}
 		defer src.Close()
-		if m.Archive.Folder != folder || r.CheckEpoch(m.Epoch) != nil {
+		if m.Archive.Folder != folder {
 			return Manifest{}, artifact.ErrInvalid
+		}
+		live, err := openLive(ctx, c, p, proof, dir, &m.Epoch)
+		if err != nil {
+			return Manifest{}, err
+		}
+		defer live.Close()
+		// Another recovery may have observed a break during live discovery.
+		if err := checkContinuity(dir); err != nil {
+			return Manifest{}, err
 		}
 		return m, nil
 	}
@@ -98,19 +113,44 @@ func (r *Reader) Export(ctx context.Context, c config.Config, dir, out string) (
 			return Manifest{}, artifact.ErrInvalid
 		}
 	}
-	s, err := spool.Open(dir, c.Security.EncryptionKeyEnv, true, r.Limits)
+	// Report an existing interruption before the strict package inventory
+	// rejects its marker as a non-package file. TrackSource checks again
+	// under the writer lock.
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		if err := checkContinuity(dir); err != nil {
+			return Manifest{}, err
+		}
+	}
+	s, err := spool.Open(dir, c.Security.EncryptionKeyEnv, true, c.Limits)
 	if err != nil {
 		return Manifest{}, err
 	}
 	defer s.Close()
-	begin := startFile{Version: spool.Version, ID: s.ID, Mode: mode, Folder: folder}
+	// Authenticate the start and bind it to this plan and output before
+	// any live check can record a break. Keep the same lock through seal.
+	var begin startFile
 	var first spool.Ref
+	var approved *Epoch
 	if s.Has(spool.Start) {
 		first, err = s.ReadJSON(spool.Start, &begin)
-		if err != nil || !begin.matches(r, s.ID, mode, folder) {
+		if err != nil {
+			return Manifest{}, err
+		}
+		if !begin.matches(p, s.ID, mode, folder) {
 			return Manifest{}, artifact.ErrInvalid
 		}
-	} else {
+		approved = &begin.Base.Epoch
+	}
+	r, err := openLive(ctx, c, p, proof, dir, approved)
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer r.Close()
+	if approved == nil {
+		if err := r.TrackSource(dir); err != nil {
+			return Manifest{}, err
+		}
+		begin = startFile{Version: spool.Version, ID: s.ID, Mode: mode, Folder: folder}
 		begin.Base, err = r.initial(ctx)
 		if err != nil {
 			return Manifest{}, err
@@ -120,16 +160,20 @@ func (r *Reader) Export(ctx context.Context, c config.Config, dir, out string) (
 			return Manifest{}, err
 		}
 	}
+	return r.sealExport(ctx, c, s, begin, first)
+}
+
+func (r *Reader) sealExport(ctx context.Context, c config.Config, s *spool.Store, begin startFile, first spool.Ref) (Manifest, error) {
 	index := fileIndex{Start: first, Tables: []spool.Ref{}}
 	refs := []spool.Ref{first}
 	m := begin.Base
 	m.Tables = slices.Clone(m.Tables)
 	var rows int64
 	for i, o := range r.Plan.Tables() {
-		if mode == tablesOnly && !o.Spool {
+		if begin.Mode == tablesOnly && !o.Spool {
 			continue
 		}
-		if err := r.CheckFreeze(); err != nil {
+		if err := r.CheckSource(ctx); err != nil {
 			return Manifest{}, err
 		}
 		record, ref, err := r.exportTable(ctx, s, first, o, m.Tables[i])
@@ -149,7 +193,7 @@ func (r *Reader) Export(ctx context.Context, c config.Config, dir, out string) (
 	if err != nil {
 		return Manifest{}, err
 	}
-	m.Archive = &Archive{ID: s.ID, Mode: mode, Folder: folder, Root: root}
+	m.Archive = &Archive{ID: s.ID, Mode: begin.Mode, Folder: begin.Folder, Root: root}
 	if err := m.Validate(r.Plan); err != nil {
 		return Manifest{}, err
 	}
@@ -235,9 +279,9 @@ func (r *Reader) exportTable(ctx context.Context, s *spool.Store, first spool.Re
 
 // A heap is read from a single cursor through EOF. The pull adapter only
 // suspends it to finish one file, never to persist a source position.
-func (r *Reader) heapRows(ctx context.Context, o plan.Entry) iter.Seq2[Row, error] {
+func (r *Reader) heapRows(ctx context.Context, o plan.Entry, t Table) iter.Seq2[Row, error] {
 	return func(yield func(Row, error) bool) {
-		err := r.scan(ctx, o, Chunk{}, nil, func(_ int64, d decoded) error {
+		err := r.scanHeap(ctx, transferRows, o, t, domains(o), func(d decoded) error {
 			if !yield(d.original, nil) {
 				return context.Canceled
 			}
@@ -258,7 +302,7 @@ func (r *Reader) exportBlocks(ctx context.Context, s *spool.Store, o plan.Entry,
 	var next func() (Row, error, bool)
 	if heap {
 		var stop func()
-		next, stop = iter.Pull2(r.heapRows(ctx, o))
+		next, stop = iter.Pull2(r.heapRows(ctx, o, t.Table))
 		defer stop()
 	}
 	for n := 0; n < int(count); n++ {
@@ -267,6 +311,13 @@ func (r *Reader) exportBlocks(ctx context.Context, s *spool.Store, o plan.Entry,
 		}
 		block := t.block(r, o, n)
 		name := dataName(o.StableID, n)
+		// A heap retains a single cursor. Reused files need no cursor.
+		// Neither path pins a fresh source session for every block.
+		if heap || s.Has(name) {
+			if err := r.CheckSource(ctx); err != nil {
+				return err
+			}
+		}
 		if !heap && s.Has(name) {
 			// Reuse only under the authenticated start epoch. Readback
 			// below checks the exact range, order and original digest.
@@ -277,24 +328,16 @@ func (r *Reader) exportBlocks(ctx context.Context, s *spool.Store, o plan.Entry,
 			t.Data = append(t.Data, ref)
 			continue
 		}
-		d := newDigest(o.StableID)
+		var d digest
+		if o.Spool {
+			d = newDigest(o.StableID)
+		}
 		ref, err := s.Write(name, heap, func(dst io.Writer) error {
 			return block.Encode(dst, func(add func([]any) error) error {
-				put := func(row Row) error {
-					if err := d.add(row); err != nil {
-						return err
-					}
-					return add(row)
-				}
 				if !heap {
-					c := t.Table.Chunks[n]
-					if err := r.scan(ctx, o, c, nil, func(_ int64, row decoded) error { return put(row.original) }); err != nil {
-						return err
-					}
-					if d.rows != c.Rows || d.sum() != c.Digest {
-						return artifact.ErrInvalid
-					}
-					return nil
+					return r.transferScan(ctx, o, t.Table, t.Table.Chunks[n], func(row decoded) error {
+						return add(row.original)
+					})
 				}
 				for i := int64(0); i < block.Rows; i++ {
 					row, err, ok := next()
@@ -302,9 +345,14 @@ func (r *Reader) exportBlocks(ctx context.Context, s *spool.Store, o plan.Entry,
 						return err
 					}
 					if !ok {
-						return artifact.ErrInvalid
+						return r.invalidate(artifact.ErrInvalid)
 					}
-					if err := put(row); err != nil {
+					if o.Spool {
+						if err := d.add(row); err != nil {
+							return err
+						}
+					}
+					if err := add(row); err != nil {
 						return err
 					}
 				}
@@ -314,7 +362,7 @@ func (r *Reader) exportBlocks(ctx context.Context, s *spool.Store, o plan.Entry,
 						return err
 					}
 					if ok {
-						return artifact.ErrInvalid
+						return r.invalidate(artifact.ErrInvalid)
 					}
 				}
 				return nil

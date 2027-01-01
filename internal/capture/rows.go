@@ -23,6 +23,10 @@ import (
 // owned, decimals are text, and time.Time carries the declared civil fields.
 type Row []any
 
+// Exceeding the approved target capacity violates the value contract as
+// well as a size limit. A lower local max_value_bytes only hits ErrLimit.
+var errTargetLimit = fmt.Errorf("%w (%w)", ErrValue, ErrLimit)
+
 // PreflightError identifies a rule in the approved plan without exposing
 // source names, values, keys or driver messages.
 type PreflightError struct {
@@ -264,7 +268,7 @@ func (r *Reader) validateRow(o plan.Entry, row Row, observations []Domain, canon
 		return decoded{}, ErrValue
 	}
 	caps := r.Profile.Profile.Capabilities
-	maxValue := min(r.Limits.MaxValueBytes, caps["max_verified_value_bytes"].VerifiedBytes)
+	maxValue := caps["max_verified_value_bytes"].VerifiedBytes
 	out := decoded{original: row, projected: row}
 	split := false
 	// Include a conservative allowance for row and column headers on the
@@ -328,6 +332,9 @@ func (r *Reader) validateRow(o plan.Entry, row Row, observations []Domain, canon
 		}
 		storage += used
 		if n > maxValue {
+			return decoded{}, &PreflightError{o.StableID, c.Ordinal, "value_bytes", errTargetLimit}
+		}
+		if n > r.Limits.MaxValueBytes {
 			return decoded{}, &PreflightError{o.StableID, c.Ordinal, "value_bytes", ErrLimit}
 		}
 		out.size += n
@@ -337,14 +344,14 @@ func (r *Reader) validateRow(o plan.Entry, row Row, observations []Domain, canon
 		inline = 8192
 	}
 	if storage > inline || out.size > caps["max_verified_row_bytes"].VerifiedBytes {
-		return decoded{}, ErrLimit
+		return decoded{}, errTargetLimit
 	}
 	return out, nil
 }
 
-func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, observations []Domain, visit func(int64, decoded) error) error {
+func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, evidence scanEvidence, visit func(int64, decoded) error) error {
 	if r.offline() {
-		return r.archive.scan(ctx, r, o, bounds, observations, visit)
+		return r.archive.scan(ctx, r, o, bounds, evidence.observed, visit)
 	}
 	conn, err := r.pin(ctx)
 	if err != nil {
@@ -358,12 +365,12 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, observati
 	ctx, check := source.CheckMessages(ctx)
 	rows, err := conn.QueryContext(ctx, q, args...)
 	if err != nil {
-		return err
+		return r.sourceError(ctx, err)
 	}
 	stream := source.NewStream(rows, len(o.Columns))
 	defer stream.Close()
 	var previous int64
-	seen := false
+	seen, drift := false, false
 	for stream.Next(ctx) {
 		values, err := stream.Row().Own()
 		if err != nil {
@@ -374,20 +381,28 @@ func (r *Reader) scan(ctx context.Context, o plan.Entry, bounds Chunk, observati
 			var ok bool
 			id, ok = values[pk].(int64)
 			if !ok || seen && id <= previous || bounds.After != nil && id <= *bounds.After || bounds.Through != nil && id > *bounds.Through {
-				return ErrValue
+				return r.rowFailure(evidence, ErrValue)
 			}
 			previous, seen = id, true
 		}
-		pair, err := r.decode(o, values, observations)
+		pair, err := r.decode(o, values, evidence.observed)
 		if err != nil {
-			return err
+			return r.rowFailure(evidence, err)
+		}
+		// Record conclusive drift before a sort, block write or later
+		// source read can fail. Read-only comparisons may keep scanning.
+		if !drift && evidence.exceedsPreflight() {
+			if err := r.contentDrift(evidence.purpose); err != nil {
+				return err
+			}
+			drift = true
 		}
 		if err = visit(id, pair); err != nil {
 			return err
 		}
 	}
 	if err = stream.Err(); err != nil {
-		return err
+		return r.sourceError(ctx, err)
 	}
 	if err := check(); err != nil {
 		return err

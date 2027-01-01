@@ -30,11 +30,11 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	var result any
 	switch args[0] {
 	case "resume", "status":
-		return recovery(args, stdout, stderr)
+		return interruptible(recovery, args, stdout, stderr)
 	case "verify":
-		return verifyRun(args[1:], stdout, stderr)
+		return interruptible(verifyRun, args[1:], stdout, stderr)
 	case "capture", "apply":
-		return transfer(args, stdout, stderr)
+		return interruptible(transfer, args, stdout, stderr)
 	case "inspect", "plan":
 		return planning(args, stdout, stderr)
 	case "version":

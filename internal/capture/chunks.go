@@ -9,6 +9,7 @@ import (
 	"hash"
 
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/operation"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/target"
 )
@@ -38,6 +39,15 @@ func (d *digest) add(row Row) error {
 }
 
 func (d digest) sum() string { return hex.EncodeToString(d.h.Sum(nil)) }
+
+// Before the last row the ordered stream must still have room for the
+// inclusive upper key. At the last row the digest is already conclusive.
+func (d digest) matchesPrefix(key int64, want Chunk) bool {
+	if d.rows < want.Rows {
+		return want.Through == nil || key < *want.Through
+	}
+	return d.rows == want.Rows && (want.Through == nil || key == *want.Through) && d.sum() == want.Digest
+}
 
 type partition struct {
 	table    Table
@@ -93,6 +103,8 @@ func (r *Reader) Capture(ctx context.Context) (Manifest, error) {
 }
 
 func (r *Reader) initial(ctx context.Context) (Manifest, error) {
+	read, report := operation.RowCounter(ctx)
+	defer report()
 	m := Manifest{FormatVersion: versionFor(r.Plan), Encoding: EncodingFor(r.Plan.Rules), PlanHash: r.Plan.PlanHash, Epoch: r.Epoch}
 	gens, tables := r.Plan.Generators(), r.Plan.Tables()
 	m.Tables = make([]Table, 0, len(tables))
@@ -103,6 +115,7 @@ func (r *Reader) initial(ctx context.Context) (Manifest, error) {
 		b.table.Preflight = domains(o)
 		bound := columns[o.StableID]
 		observe := func(row decoded) error {
+			read()
 			for _, c := range bound {
 				if err := m.Generators[c.index].observe(row.projected[c.field]); err != nil {
 					return err
@@ -111,7 +124,7 @@ func (r *Reader) initial(ctx context.Context) (Manifest, error) {
 			return nil
 		}
 		if o.Direct != nil || o.Spool {
-			full, err := r.whole(ctx, o, b.table.Preflight, observe)
+			full, err := r.whole(ctx, preflightRows, o, b.table, b.table.Preflight, observe)
 			if err != nil {
 				return Manifest{}, err
 			}
@@ -127,7 +140,8 @@ func (r *Reader) initial(ctx context.Context) (Manifest, error) {
 			m.Tables = append(m.Tables, b.table)
 			continue
 		}
-		if err := r.scan(ctx, o, Chunk{}, b.table.Preflight, func(key int64, row decoded) error {
+		evidence := scanEvidence{preflightRows, b.table.Preflight, nil}
+		if err := r.scan(ctx, o, Chunk{}, evidence, func(key int64, row decoded) error {
 			if err := observe(row); err != nil {
 				return err
 			}
@@ -151,16 +165,48 @@ func (r *Reader) initial(ctx context.Context) (Manifest, error) {
 	if err := r.CheckGenerators(ctx); err != nil {
 		return Manifest{}, err
 	}
-	if err := r.CheckFreeze(); err != nil {
+	if err := r.CheckSource(ctx); err != nil {
 		return Manifest{}, err
 	}
 	return m, m.validate(r.Plan, true)
 }
 
+// Both block export and load check a live range before handing each row
+// to a writer. Workers may retry, so count each range independently
+// against the table bounds. Archived blocks have their own checks.
+func (r *Reader) transferScan(ctx context.Context, o plan.Entry, t Table, c Chunk, visit func(decoded) error) error {
+	if o.Spool || r.offline() {
+		if r.archive == nil || c.ID == "" {
+			return artifact.ErrInvalid
+		}
+		return r.archive.scan(ctx, r, o, c, nil, func(_ int64, row decoded) error { return visit(row) })
+	}
+	d := newDigest(o.StableID)
+	evidence := scanEvidence{transferRows, domains(o), t.Preflight}
+	err := r.scan(ctx, o, c, evidence, func(key int64, row decoded) error {
+		if err := d.add(row.original); err != nil {
+			return err
+		}
+		if !d.matchesPrefix(key, c) {
+			return r.invalidate(artifact.ErrInvalid)
+		}
+		return visit(row)
+	})
+	// Only normal EOF can establish a short or empty range.
+	if err == nil && (d.rows != c.Rows || d.rows == 0 && d.sum() != c.Digest) {
+		return r.invalidate(artifact.ErrInvalid)
+	}
+	return err
+}
+
 // Transfer is called only by WriteClaimed after the unique claim succeeds.
 // A mismatch, cancellation or non-EOF error rolls back the entire chunk.
-func (r *Reader) Transfer(ctx context.Context, o plan.Entry, c Chunk, write target.Writer[Row]) (target.Draft, error) {
-	d := newDigest(o.StableID)
+func (r *Reader) Transfer(ctx context.Context, o plan.Entry, t Table, c Chunk, write target.Writer[Row]) (target.Draft, error) {
+	if t.ID != o.StableID {
+		return target.Draft{}, artifact.ErrInvalid
+	}
+	read, report := operation.RowCounter(ctx)
+	defer report()
 	limit := min(r.Limits.BatchBytes, r.Limits.MemoryBudgetBytes/int64(r.Limits.Workers))
 	var batch []Row
 	var used int64
@@ -176,10 +222,8 @@ func (r *Reader) Transfer(ctx context.Context, o plan.Entry, c Chunk, write targ
 		used = 0
 		return nil
 	}
-	err := r.transferScan(ctx, o, c, func(_ int64, row decoded) error {
-		if d.rows >= c.Rows {
-			return artifact.ErrInvalid
-		}
+	err := r.transferScan(ctx, o, t, c, func(row decoded) error {
+		read()
 		// Charge the owned slice and interfaces even for all-NULL values.
 		charge := row.size + int64(32+32*len(row.projected))
 		if charge > limit {
@@ -190,9 +234,6 @@ func (r *Reader) Transfer(ctx context.Context, o plan.Entry, c Chunk, write targ
 				return err
 			}
 		}
-		if err := d.add(row.original); err != nil {
-			return err
-		}
 		batch = append(batch, row.projected)
 		used += charge
 		return nil
@@ -200,14 +241,11 @@ func (r *Reader) Transfer(ctx context.Context, o plan.Entry, c Chunk, write targ
 	if err != nil {
 		return target.Draft{}, err
 	}
-	if d.rows != c.Rows || d.sum() != c.Digest {
-		return target.Draft{}, artifact.ErrInvalid
-	}
 	if err := flush(); err != nil {
 		return target.Draft{}, err
 	}
 	if err := r.CheckFreeze(); err != nil {
 		return target.Draft{}, err
 	}
-	return target.Draft{Rows: d.rows, Digest: c.Digest, EOF: true}, nil
+	return target.Draft{Rows: c.Rows, Digest: c.Digest, EOF: true}, nil
 }

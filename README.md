@@ -41,6 +41,8 @@ bin/dbark plan --config migration.yaml --inventory work/inventory.json --out wor
 
 仅在授权的隔离环境中预演。先核对[目标权限、冻结证据格式和实测范围](evidence/transfer/README.md)，确认源端已经停写、在途事务已排空、结构已冻结。在线装载保持冻结和审计直到独立校验结束。完整包流程须保持冻结到封存成功，并单独处理此后的源端变化。准备专用空 schema 和同名 DM8 账号，使用已验证的本机 `dm+tls` 网关。可通过 `target.ca_file` 指定私有 CA。
 
+默认 `policy.consistency: frozen_writes` 依赖运维停写。若有独立监视器，在 `source.audit_file` 指定审计记录，使用 v2 冻结证据。对固定只读恢复副本使用 `policy.consistency: immutable_source`，必须提供 v2 记录。请核对[证据格式、时间范围和失效处置](evidence/continuity/README.md)。缺少独立审计时，工具无法保证业务在两次检查之间始终停写。
+
 通过 `security.encryption_key_env` 指定的环境变量提供 32 字节随机密钥的标准 Base64 编码，默认为 `MIGRATE_ARTIFACT_KEY`。请在受控环境生成并安全保管，封存、装载与校验需要同一把密钥。下例的 `PLAN_SHA256` 和 `CAPTURE_SHA256` 分别使用审批方独立保存的摘要。
 
 ```sh
@@ -87,6 +89,9 @@ bin/dbark status --run-dir work/run --format json
 bin/dbark resume --run-dir work/run
 ```
 
+- 终端分别显示本次读取行数 `read_rows`、目标已确认的总行数 `committed_rows` 和独立校验匹配行数 `verified_rows`。读取会计入重试，进度没有估算百分比。
+- 第一次 Ctrl+C 停止接收新块，活动块有 3 秒完成，超时发起取消。第二次立即退出。中断返回 130，未决提交仍要查账本。普通故障返回 4 时可在核对后恢复，返回 5 时须先协调。详见[有限重试和中断](evidence/continuity/README.md#重试和中断)。
+- 若断线后无法证明停写连续性，保留现场，换新的一致源重新迁移，或改用已完成且校验通过的完整包。禁止删除运行目录中的 `source-interrupted` 后接续旧块。
 - `status` 在目标归属确认后可查看 `PREPARING` 和后续进度，不连接源库、不修改缓存。查看 `target` 中的已提交块数和行数、`cache_state`、`cache` 以及 `differences`。进行中的块可能还没有可见回执。
 - `current_generations` 和 `retired_generations` 分别列出当前和已废弃的代次。进度不累计旧副本。`table_generation` 的批次回执只说明本代提交情况，不能用来跳过源端行。重跑前先确保旧事务已结束，并为新副本预留空间。
 - 若提交响应丢失，进程返回 5，报告 `RECOVERY_REQUIRED` 和 `chunk_outcome=UNKNOWN`。确认旧控制器已停止、源证据仍有效且目标仍独占后运行 `resume`。它核对版本、审批、冻结证据与目标归属，先协调未决块，再用新的 `attempt_id` 继续原 `run_id`。若协调仍未完成，保留现场核查旧事务。
@@ -204,6 +209,7 @@ make test TAGS=dm8     # 包含 DM8 驱动和档案门禁测试
 make integration-dm8   # 单独运行真实 DM8 测试，要求已有获授权的本地镜像
 make integration-transfer    # SQL Server → DM8 封存、装载、回滚与原生回读
 make integration-recovery    # 同一线路的进程中断、断网、提交歧义与缓存重建
+make integration-evidence    # 固定副本、停写审计、源端断线、重试及两阶段中断
 make integration-verify      # 同一线路的全量校验、差异检测和预算门禁
 make integration-types       # 核心类型边界、精度与原生值回读
 make integration-transform   # 逐列批准、停写期漂移、损失报告和目标篡改

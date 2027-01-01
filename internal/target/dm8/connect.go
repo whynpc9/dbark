@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 
 	"gitee.com/chunanyong/dm"
+	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/dbtls"
 	"github.com/whynpc9/dbark/internal/profile"
 )
@@ -158,6 +159,9 @@ func (f *sessions) pin(ctx context.Context, db *sql.DB) (*sql.Conn, int64, error
 	}
 	if err != nil {
 		c.Close()
+		if errors.Is(err, errSession) {
+			return nil, 0, errors.Join(artifact.ErrInvalid, err)
+		}
 		return nil, 0, err
 	}
 	return c, s.id, nil

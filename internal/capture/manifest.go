@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/failure"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/spool"
 )
@@ -31,7 +32,7 @@ const (
 var (
 	ErrFreeze = errors.New("frozen source evidence is missing, expired or inconsistent")
 	ErrValue  = errors.New("source value outside the approved contract")
-	ErrLimit  = errors.New("transfer exceeds configured limits")
+	ErrLimit  = failure.ErrLimit
 )
 
 type Freeze struct {
@@ -47,6 +48,7 @@ type Freeze struct {
 	SchemaFrozen      bool              `json:"schema_frozen"`
 	GeneratorsFrozen  bool              `json:"generators_frozen,omitempty"`
 	SequenceUsage     map[string]string `json:"sequence_usage,omitempty"`
+	AuditID           string            `json:"audit_id,omitempty"`
 }
 
 type Epoch struct {
@@ -55,6 +57,7 @@ type Epoch struct {
 	SourceIdentity string     `json:"source_identity"`
 	DriverSHA256   string     `json:"driver_sha256"`
 	Positions      []Position `json:"generator_positions,omitempty"`
+	Audit          *Audit     `json:"audit,omitempty"`
 }
 
 type Manifest struct {
@@ -292,6 +295,12 @@ func (m Manifest) Header(p plan.Plan) (Header, error) {
 	created := m.sealedAt
 	if created.IsZero() {
 		created = time.Now().UTC()
+	}
+	if f := m.Epoch.Evidence; f.FormatVersion == 2 || m.Epoch.Audit != nil || p.Policy.Consistency == "immutable_source" {
+		sum, err := checkEvidence(f, p, created)
+		if err != nil || sum != m.Epoch.EvidenceHash || !m.Epoch.Audit.covers(f, created) {
+			return Header{}, ErrFreeze
+		}
 	}
 	h := Header{FormatVersion: m.FormatVersion, Status: "captured", CreatedAt: created, PlanHash: p.PlanHash,
 		CaptureHash: sum, PackageHash: m.PackageHash(), Level: m.Epoch.Evidence.Level, SourceIdentity: m.Epoch.SourceIdentity, EvidenceHash: m.Epoch.EvidenceHash}

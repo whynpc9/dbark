@@ -79,15 +79,19 @@ CREATE TABLE dbo.empty_heap18 (n int)`)
 			t.Fatal("interrupted package sealed")
 		}
 	}
-	partial("after_keyed_block", "first")
-	durable := m.file("first/" + keyed + "-00000000.data")
+	partial("after_keyed_block", "changed")
+	durable := m.file("changed/" + keyed + "-00000000.data")
 	stable := readFile(t, durable)
 	writeFile(t, m.file("freeze.json"), []byte(strings.Replace(m.proof, "freeze 8", "freeze 18", 1)))
-	m.cli(t, 7, m.exportArgs("first")...)
+	m.cli(t, 7, m.exportArgs("changed")...)
 	writeFile(t, m.file("freeze.json"), []byte(m.proof))
+	m.cli(t, 3, m.exportArgs("changed")...)
 	if readFile(t, durable) != stable {
 		t.Fatal("changed epoch rewrote an approved block")
 	}
+	partial("after_keyed_block", "first")
+	durable = m.file("first/" + keyed + "-00000000.data")
+	stable = readFile(t, durable)
 	firstHash := m.exportPackage(t, "first")
 	if firstHash != m.exportPackage(t, "first") || stable != readFile(t, durable) {
 		t.Fatal("retry changed the approval or re-exported a durable keyed range")
@@ -285,13 +289,31 @@ INSERT dbo.spool18 VALUES (8,1,0x0001ff),(8,1,0x0001ff),(8,1,0x0001ff),(NULL,NUL
 		t.Fatal(err)
 	}
 	m.capture(t, "missing/approval.json", 0)
+	// Even an already published envelope cannot authorize a new load
+	// after a header retry witnessed a break in its live source.
+	published := readFile(t, m.file("missing/approval.json"))
+	writeFile(t, m.file("freeze.json"), []byte(strings.Replace(m.proof, `"writes_stopped":true`, `"writes_stopped":false`, 1)))
+	m.capture(t, "missing/approval.json", 3)
+	writeFile(t, m.file("freeze.json"), []byte(m.proof))
+	m.capture(t, "missing/approval.json", 3)
+	invalidated := m.applyArgs("invalidated")
+	invalidated[slices.Index(invalidated, "--capture")+1] = "missing/approval.json"
+	m.cli(t, 3, invalidated...)
+	if _, err := os.Lstat(m.file("invalidated")); !os.IsNotExist(err) || published != readFile(t, m.file("missing/approval.json")) {
+		t.Fatal("invalidated spool started a load or changed its existing approval")
+	}
 	stopped := *m
 	stopped.bin = fault
 	stopped.env = append(stopped.env, "DBARK_TEST_POINT=after_package_seal")
-	stopped.capture(t, "capture.json", 99)
+	stopped.capture(t, "interrupted.json", 99)
 	writeFile(t, m.file("freeze.json"), []byte(strings.Replace(m.proof, "freeze 8", "freeze 18", 1)))
-	m.capture(t, "capture.json", 7)
+	m.capture(t, "interrupted.json", 7)
 	writeFile(t, m.file("freeze.json"), []byte(m.proof))
+	m.capture(t, "interrupted.json", 3)
+	if _, err := os.Lstat(m.file("interrupted.json")); !os.IsNotExist(err) {
+		t.Fatal("recovered a table spool across a changed epoch")
+	}
+	stopped.capture(t, "capture.json", 99)
 	sealed := m.capture(t, "capture.json", 0)
 	if sealed.Archive == nil || sealed.Archive.Mode != "table_spool" {
 		t.Fatal("expected automatic table spool")
@@ -346,12 +368,26 @@ INSERT dbo.spool18 VALUES (8,1,0x0001ff),(8,1,0x0001ff),(8,1,0x0001ff),(NULL,NUL
 		t.Fatal("live source sort ignored table spool bytes")
 	}
 	m.db.SQL(t, `DELETE FROM dbark8.dbo.spool18 WHERE n=99`)
+	// The independent count had already exposed the extra row before
+	// the sort exhausted its budget. Keep both pieces of evidence.
+	before := readFile(t, m.file("run/verify.json"))
+	if _, err := os.Stat(m.file("run/source-interrupted")); err != nil ||
+		m.cli(t, 3, "verify", "--run-dir", "run") != "" || before != readFile(t, m.file("run/verify.json")) {
+		t.Fatal("restoring the row count allowed another comparison")
+	}
+	// A separate run can finish its comparison and report a same-count
+	// content change in a live table with an intact spool.
+	fresh := isolated(t, target, m, "DBARK_SPOOL_VERIFY")
+	fresh.cli(t, 0, fresh.applyArgs("run")...)
+	fresh.approveResume(t)
 	m.db.SQL(t, `UPDATE dbark8.dbo.spool18 SET n=10 WHERE n=9`)
-	m.cli(t, 6, "verify", "--run-dir", "run")
-	report := m.details(t, "run")
-	if report.ReadyForCutover || report.SourceProof != "independent_scan" || report.PackageHash != sealed.PackageHash() {
+	fresh.cli(t, 6, "verify", "--run-dir", "run")
+	report := fresh.details(t, "run")
+	if report.ReadyForCutover || report.Status != "BLOCKED" || report.SourceProof != "independent_scan" || report.PackageHash != fresh.sealed.PackageHash() {
 		t.Fatal("missed source drift")
 	}
+	m.db.SQL(t, `UPDATE dbark8.dbo.spool18 SET n=9 WHERE n=10`)
+	fresh.cli(t, 3, "verify", "--run-dir", "run")
 }
 
 func TestPackageSQLServerDM8ExplicitGeneration(t *testing.T) {

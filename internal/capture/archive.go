@@ -164,16 +164,6 @@ func (r *Reader) CheckInput(m Manifest, runDir string) error {
 	return r.CheckEpoch(m.Epoch)
 }
 
-func (r *Reader) transferScan(ctx context.Context, o plan.Entry, c Chunk, visit func(int64, decoded) error) error {
-	if o.Spool {
-		if r.archive == nil {
-			return artifact.ErrInvalid
-		}
-		return r.archive.scan(ctx, r, o, c, nil, visit)
-	}
-	return r.scan(ctx, o, c, nil, visit)
-}
-
 // scan consumes the approved files only. Rechecking the encrypted byte
 // digest after the footer, before a receipt, also protects a long import
 // against file replacement after the initial preflight.
@@ -185,7 +175,11 @@ func (a *archiveReader) scan(ctx context.Context, r *Reader, o plan.Entry, c Chu
 	first, end := 0, len(t.Data)
 	if c.ID != "" {
 		pos, ok := a.positions[c.ID]
-		if !ok || pos >= len(t.Table.Chunks) || t.Table.Chunks[pos].ID != c.ID {
+		if !ok || pos >= len(t.Table.Chunks) {
+			return artifact.ErrInvalid
+		}
+		want := t.Table.Chunks[pos]
+		if want.ID != c.ID || want.Rows != c.Rows || want.Digest != c.Digest {
 			return artifact.ErrInvalid
 		}
 		first, end = pos, pos+1
@@ -339,6 +333,13 @@ func openArchive(ctx context.Context, c config.Config, path, mode, approved stri
 	if !SeparatePaths(path, c.Security.SpoolDir) {
 		return nil, Manifest{}, artifact.ErrInvalid
 	}
+	// A live table spool can be invalidated even after sealing. Report
+	// that break before the strict file inventory rejects its marker.
+	if mode == tablesOnly {
+		if err := checkContinuity(path); err != nil {
+			return nil, Manifest{}, err
+		}
+	}
 	s, err := spool.Open(path, c.Security.EncryptionKeyEnv, false, c.Limits)
 	if err != nil {
 		return nil, Manifest{}, err
@@ -370,7 +371,8 @@ func openArchive(ctx context.Context, c config.Config, path, mode, approved stri
 	}
 	ep := m.Epoch
 	sum, err := checkEvidence(ep.Evidence, p, sealed.SealedAt)
-	if err != nil || sum != ep.EvidenceHash || !isHex(ep.SourceIdentity, 64) || !isHex(ep.DriverSHA256, 64) {
+	if err != nil || sum != ep.EvidenceHash || !ep.Audit.covers(ep.Evidence, sealed.SealedAt) ||
+		!isHex(ep.SourceIdentity, 64) || !isHex(ep.DriverSHA256, 64) {
 		return nil, Manifest{}, artifact.ErrInvalid
 	}
 	report, err := profile.Read(c.Target.ProfileFile)
@@ -385,7 +387,8 @@ func openArchive(ctx context.Context, c config.Config, path, mode, approved stri
 	r.Limits.TempDiskBudgetBytes -= s.Used()
 	var start startFile
 	initial, err := s.ReadJSON(spool.Start, &start)
-	if err != nil || initial != sealed.Index.Start || !start.matches(r, s.ID, mode, m.Archive.Folder) {
+	if err != nil || initial != sealed.Index.Start || !start.matches(p, s.ID, mode, m.Archive.Folder) ||
+		r.CheckEpoch(start.Base.Epoch) != nil {
 		return nil, Manifest{}, artifact.ErrInvalid
 	}
 	a.refs = []spool.Ref{initial, last}
@@ -433,9 +436,9 @@ func openArchive(ctx context.Context, c config.Config, path, mode, approved stri
 	return r, m, nil
 }
 
-func (f startFile) matches(r *Reader, id, mode, folder string) bool {
+func (f startFile) matches(p plan.Plan, id, mode, folder string) bool {
 	return f.Version == spool.Version && f.ID == id && f.Mode == mode && f.Folder == folder &&
-		f.Base.validate(r.Plan, true) == nil && r.CheckEpoch(f.Base.Epoch) == nil
+		f.Base.validate(p, true) == nil
 }
 
 func equalTable(t, u Table) bool {
