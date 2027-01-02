@@ -151,7 +151,12 @@ func encodeCell(v any, col catalog.Column, maxValueBytes int64) (Cell, int64, er
 		}
 		return Cell{Kind: "float", Value: strconv.FormatFloat(x, 'g', -1, 64)}, 8, nil
 	case time.Time:
-		s := x.UTC().Format(time.RFC3339Nano)
+		// The offset is part of a datetimeoffset source value. Converting
+		// it to UTC is a separate migration transform, outside sampling.
+		if !strings.EqualFold(col.Type, "datetimeoffset") {
+			x = x.UTC()
+		}
+		s := x.Format(time.RFC3339Nano)
 		return Cell{Kind: "time", Value: s}, int64(len(s)), nil
 	case string:
 		if err := checkSize(int64(len(x))); err != nil {

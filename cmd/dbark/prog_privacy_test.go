@@ -20,6 +20,8 @@ const (
 	privacySourceLit = "SRC_LIT_41_NO_LEAK"
 	privacyBizVal1   = "BIZ_ROW_VAL_41_NO_LEAK"
 	privacyBizVal2   = "SECOND_ROW_41_NO_LEAK"
+	privacyTimeEast  = "2024-03-01T00:15:57.1234567+08:00"
+	privacyTimeWest  = "2024-02-29T12:45:57.1234567-03:30"
 	privacyFakeDSN   = "FakeDsn41!"
 	privacyFakePwd   = "FakePwd41!"
 	privacyFakeTok   = "FakeBearer41_0123456789abcdef"
@@ -27,9 +29,11 @@ const (
 
 const progPrivacySource = `SET QUOTED_IDENTIFIER ON
 GO
-CREATE TABLE dbo.Orders (id int NOT NULL PRIMARY KEY, amount decimal(19,4) NOT NULL, rate decimal(5,4) NOT NULL, note nvarchar(64) NULL)
+CREATE TABLE dbo.Orders (id int NOT NULL PRIMARY KEY, amount decimal(19,4) NOT NULL, rate decimal(5,4) NOT NULL, note nvarchar(64) NULL, placed_at datetimeoffset(7) NOT NULL)
 GO
-INSERT INTO dbo.Orders (id, amount, rate, note) VALUES (1, 125.5000, 0.1000, 'BIZ_ROW_VAL_41_NO_LEAK'), (2, 50.0000, 0.0000, 'SECOND_ROW_41_NO_LEAK')
+INSERT INTO dbo.Orders (id, amount, rate, note, placed_at) VALUES
+  (1, 125.5000, 0.1000, 'BIZ_ROW_VAL_41_NO_LEAK', '` + privacyTimeEast + `'),
+  (2, 50.0000, 0.0000, 'SECOND_ROW_41_NO_LEAK', '` + privacyTimeWest + `')
 GO
 CREATE FUNCTION dbo.fn_net(@amount decimal(19,4), @rate decimal(5,4)) RETURNS decimal(19,4) AS
 BEGIN
@@ -85,15 +89,15 @@ security: {encryption_key_env: KEY41}
 	writeFile(t, filepath.Join(dir, "migration.yaml"), []byte(yaml))
 
 	forbidden := []string{
-		privacySourceLit, privacyBizVal1, privacyBizVal2,
+		privacySourceLit, privacyBizVal1, privacyBizVal2, privacyTimeEast, privacyTimeWest,
 		privacyFakeDSN, privacyFakePwd, privacyFakeTok,
 		"-----BEGIN PRIVATE KEY-----", "sqlserver://", db.Password, keyVal,
 	}
 	checkClean := func(t testing.TB, label, text string) {
 		t.Helper()
-		for _, s := range forbidden {
+		for i, s := range forbidden {
 			if strings.Contains(text, s) {
-				t.Fatalf("%s leaked sensitive marker %.12q", label, s)
+				t.Fatalf("%s leaked sensitive marker %d", label, i)
 			}
 		}
 	}
@@ -320,8 +324,17 @@ security: {encryption_key_env: KEY41}
 		t.Fatal(err)
 	}
 	bundle, err := ws.ReadSamples("KEY41")
-	if err != nil || len(bundle.Tables) != 1 || len(bundle.Tables[0].Rows) != 2 || bundle.Tables[0].Rows[0][3].Value != privacyBizVal1 {
-		t.Fatalf("ReadSamples: %+v %v", bundle, err)
+	if err != nil || len(bundle.Tables) != 1 || len(bundle.Tables[0].Rows) != 2 {
+		t.Fatalf("ReadSamples: expected two rows from one table, err %v", err)
+	}
+	for i, want := range []struct{ note, placedAt string }{
+		{privacyBizVal1, privacyTimeEast},
+		{privacyBizVal2, privacyTimeWest},
+	} {
+		row := bundle.Tables[0].Rows[i]
+		if len(row) != 5 || row[3].Value != want.note || row[4].Kind != "time" || row[4].Value != want.placedAt {
+			t.Fatalf("sample row %d lost its note, local clock or datetimeoffset", i)
+		}
 	}
 	t.Setenv("WRONG41", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x99}, 32)))
 	if _, err := ws.ReadSamples("WRONG41"); err == nil {

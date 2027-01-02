@@ -87,6 +87,25 @@ func TestSealAndOpenRoundTripAndTamperRejection(t *testing.T) {
 	}
 }
 
+func TestEncodeDateTimeOffsetPreservesSourceClock(t *testing.T) {
+	// The same instant can be stored on different calendar days. Comparing
+	// instants alone would miss losing the offset from the source column.
+	for _, stamp := range []string{
+		"2024-03-01T00:15:57.1234567+08:00",
+		"2024-02-29T12:45:57.1234567-03:30",
+		"2024-02-29T16:15:57.1234567Z",
+	} {
+		v, err := time.Parse(time.RFC3339Nano, stamp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cell, size, err := encodeCell(v, catalog.Column{Type: "datetimeoffset", Scale: 7}, 0)
+		if err != nil || cell.Kind != "time" || cell.Value != stamp || size != int64(len(stamp)) {
+			t.Errorf("datetimeoffset %s: got %+v (%d bytes), err %v", stamp, cell, size, err)
+		}
+	}
+}
+
 func TestSyntheticIsDeterministic(t *testing.T) {
 	cols := []catalog.Column{
 		{Name: "id", Type: "int", Nullable: false},
