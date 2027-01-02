@@ -8,7 +8,7 @@
 | KingbaseES V009R002C012，pg 模式 | 退出 0，`verified` | [档案](kingbasees/profile.json) · [观察](kingbasees/evidence.json) · [函数](kingbasees/functions.json) · [六平台构建](kingbasees/builds.json) |
 | OceanBase CE 4.3.5.6，MySQL 用户租户 | 退出 0，`verified` | [档案](oceanbase_mysql/profile.json) · [观察](oceanbase_mysql/evidence.json) · [函数](oceanbase_mysql/functions.json) · [六平台构建](oceanbase_mysql/builds.json) |
 
-`verified` 只表示本次实例、账号和授权组合可以进入后续的 `prog compile` 与 `prog test`。它不说明某段程序译得对，也不授权生产切换。SQL Server 标量函数向 DM8 的实际批准、部署、故障恢复和全量复核另见[部署实测](dm8/deploy.md)。
+`verified` 只表示本次实例、账号和授权组合可以进入后续的 `prog compile` 与 `prog test`。它不说明某段程序译得对，也不授权生产切换。源端保护和无孪生库时的审批回放见[纯函数只读测试](readonly.md)。SQL Server 标量函数向 DM8 的实际批准、部署、故障恢复和全量复核另见[部署实测](dm8/deploy.md)。
 
 ## 能力矩阵
 
