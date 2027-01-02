@@ -104,7 +104,7 @@ func (c *Contract) alike(a, b Result) bool {
 
 // unusable says why the executions of one side show nothing about the function.
 func (c *Contract) unusable(k Case, side string, list []Outcome) string {
-	if len(list) < repeats {
+	if len(list) < Repetitions {
 		return "not_run"
 	}
 	for _, o := range list {

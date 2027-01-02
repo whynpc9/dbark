@@ -2,6 +2,7 @@ package difftest
 
 import (
 	"context"
+	"strings"
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/outline"
@@ -11,13 +12,15 @@ import (
 
 const branchVersion = outline.BranchIDVersion
 
-// repeats is how often each case runs on each side.
-const repeats = 2
+// Repetitions is how often each case runs on each side. The production
+// authorization signs this limit as well as the individual calls.
+const Repetitions = 2
 
 // Observed is one result in the private report.
 type Observed struct {
 	Kind     string `json:"kind"` // value, null, error, timeout or outside_contract
 	Value    string `json:"value,omitempty"`
+	ValueMAC string `json:"value_hmac_sha256,omitempty"`
 	Category string `json:"category,omitempty"`
 	Code     string `json:"code,omitempty"`
 	Message  string `json:"message,omitempty"`
@@ -40,19 +43,20 @@ type CaseResult struct {
 
 // Report is the content of results/test.json. It can hold fixture values.
 type Report struct {
-	FormatVersion int    `json:"format_version"`
-	Status        string `json:"status"` // tested or test_failed
-	Rules         string `json:"rules"`
-	StableID      string `json:"stable_id"`
-	SourceSide    string `json:"source_side"`
-	Twin          string `json:"twin_registration_hash,omitempty"`
-	Sandbox       string `json:"sandbox_registration_hash,omitempty"`
-	SourceSHA256  string `json:"source_sha256"`
-	TargetSHA256  string `json:"target_sha256"`
-	SuiteHash     string `json:"test_suite_hash"`
-	ResultHash    string `json:"test_result_hash"`
-	// Withheld marks a sensitive workspace. Its report and result hash hold
-	// verdicts and kinds of results only.
+	FormatVersion    int    `json:"format_version"`
+	Status           string `json:"status"` // tested or test_failed
+	Rules            string `json:"rules"`
+	StableID         string `json:"stable_id"`
+	SourceSide       string `json:"source_side"`
+	ReadonlyApproval string `json:"readonly_approval_hash,omitempty"`
+	Twin             string `json:"twin_registration_hash,omitempty"`
+	Sandbox          string `json:"sandbox_registration_hash,omitempty"`
+	SourceSHA256     string `json:"source_sha256"`
+	TargetSHA256     string `json:"target_sha256"`
+	SuiteHash        string `json:"test_suite_hash"`
+	ResultHash       string `json:"test_result_hash"`
+	// Withheld suppresses values and driver text. Read-only production
+	// reports additionally bind values to keyed digests, even on the target.
 	Withheld bool           `json:"values_withheld,omitempty"`
 	Counts   map[string]int `json:"counts"`
 	// Reasons say why the object is not tested. Empty only on success.
@@ -69,6 +73,16 @@ func (r Report) Passed() bool { return r.Status == "tested" }
 func (c *Contract) Run(ctx context.Context, s Suite, w Waivers, source, target Side) (Report, error) {
 	r := Report{FormatVersion: ReportVersion, Status: "test_failed", Rules: Rules, StableID: c.StableID, SourceSide: SourceTwin,
 		Twin: c.Twin, Sandbox: c.Sandbox, SourceSHA256: c.Outline.SourceSHA256, TargetSHA256: c.TargetSHA256, SuiteHash: s.Hash, Withheld: c.Private, Counts: map[string]int{}, Reasons: []string{}, Cases: []CaseResult{}, Findings: s.Findings}
+	protect, _ := source.(protectedSource)
+	if _, wrong := target.(protectedSource); wrong {
+		return Report{}, artifact.ErrInvalid
+	}
+	if protect != nil {
+		r.SourceSide, r.ReadonlyApproval, r.Twin, r.Withheld = ProductionReadonly, protect.ReadonlyApprovalHash(), "", true
+		if r.ReadonlyApproval == "" {
+			return Report{}, artifact.ErrInvalid
+		}
+	}
 	r.Coverage = c.coverage(s.Cases, w)
 	if len(s.Findings) > 0 {
 		r.Reasons = append(r.Reasons, "invalid_suite")
@@ -83,7 +97,7 @@ func (c *Contract) Run(ctx context.Context, s Suite, w Waivers, source, target S
 	for _, k := range s.Cases {
 		var left, right []Outcome
 		call := Call{k.Arguments, k.Omitted, k.Rows}
-		for range repeats {
+		for range Repetitions {
 			if stopped {
 				break // the session of a runaway function is gone
 			}
@@ -104,7 +118,7 @@ func (c *Contract) Run(ctx context.Context, s Suite, w Waivers, source, target S
 		}
 		j := c.judge(k, left, right, c.clock(k), w.nondeterministic(k))
 		v := CaseResult{Name: k.Name, File: k.File, CaseSHA256: k.Hash, Verdict: j.Verdict, Reason: j.Reason, Covers: k.Covers, Masked: j.Masked,
-			Source: c.observed(left), Target: c.observed(right)}
+			Source: c.observed(left, protect, k.Hash, SourceOnly), Target: c.observed(right, protect, k.Hash, TargetOnly)}
 		if v.Masked == nil {
 			v.Masked = []string{}
 		}
@@ -146,7 +160,7 @@ func (c *Contract) reasons(r Report) []string {
 	return out
 }
 
-func (c *Contract) observed(list []Outcome) []Observed {
+func (c *Contract) observed(list []Outcome, protect protectedSource, caseHash, side string) []Observed {
 	out := []Observed{}
 	failed := func(kind string, f *Failure) Observed {
 		return Observed{Kind: kind, Category: f.Category, Code: f.Code, Message: f.Message}
@@ -170,8 +184,11 @@ func (c *Contract) observed(list []Outcome) []Observed {
 			}
 		}
 	}
-	if c.Private {
+	if c.Private || protect != nil {
 		for i := range out {
+			if protect != nil && out[i].Kind == "value" {
+				out[i].ValueMAC = protect.ObservationMAC(caseHash, side, i, out[i].Value)
+			}
 			out[i].Value, out[i].Message = "", ""
 		}
 	}
@@ -204,20 +221,58 @@ func (r *Report) seal() error {
 	var err error
 	r.ResultHash, err = artifact.Hash(struct {
 		FormatVersion                                    int
-		Status, Rules, StableID, Side                    string
+		Status, Rules, StableID, Side, ReadonlyApproval  string
 		Twin, Sandbox, SourceSHA256, TargetSHA256, Suite string
 		Reasons                                          []string
 		Cases                                            []result
 		Coverage                                         Coverage
 		Findings                                         []lint.Finding
 		Withheld                                         bool `json:",omitempty"`
-	}{r.FormatVersion, r.Status, r.Rules, r.StableID, r.SourceSide, r.Twin, r.Sandbox, r.SourceSHA256, r.TargetSHA256, r.SuiteHash, r.Reasons, cases, r.Coverage, r.Findings, r.Withheld})
+	}{r.FormatVersion, r.Status, r.Rules, r.StableID, r.SourceSide, r.ReadonlyApproval, r.Twin, r.Sandbox, r.SourceSHA256, r.TargetSHA256, r.SuiteHash, r.Reasons, cases, r.Coverage, r.Findings, r.Withheld})
 	return err
 }
 
 // ValidHash checks the semantic result hash before another gate uses it.
 // Re-executing the suite gives the approver independent observations.
 func (r Report) ValidHash() bool {
+	if !r.validObservations() {
+		return false
+	}
 	want := r.ResultHash
 	return r.seal() == nil && r.ResultHash == want
+}
+
+// Messages and masked values do not enter the result hash. A protected
+// report must still reject injected plaintext in those fields.
+func (r Report) validObservations() bool {
+	digest := func(h string) bool { return len(h) == 64 && strings.Trim(h, "0123456789abcdef") == "" }
+	switch r.SourceSide {
+	case ProductionReadonly:
+		if !r.Withheld || r.Twin != "" || !digest(r.ReadonlyApproval) {
+			return false
+		}
+	case SourceTwin:
+		if r.ReadonlyApproval != "" {
+			return false
+		}
+	default:
+		return false
+	}
+	for _, k := range r.Cases {
+		for _, list := range [][]Observed{k.Source, k.Target} {
+			for _, o := range list {
+				if r.Withheld && (o.Value != "" || o.Message != "") {
+					return false
+				}
+				if r.SourceSide == ProductionReadonly && o.Kind == "value" {
+					if !digest(o.ValueMAC) {
+						return false
+					}
+				} else if o.ValueMAC != "" {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }

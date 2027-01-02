@@ -6,6 +6,27 @@ import (
 	"testing"
 )
 
+func TestReportsWithoutSourceBindingNeedNewEvidence(t *testing.T) {
+	in := Inputs{InTarget: "draft", InTwin: "twin", InSourceSide: "source_twin"}
+	evidence := map[string]Evidence{}
+	for _, g := range Stages {
+		old := g.bind(in)
+		delete(old, InSourceSide)
+		delete(old, InReadonlyApproval)
+		evidence[g.Name] = Evidence{Passed: true, Inputs: old}
+		if g.State != Tested && g.State != Approved {
+			continue
+		}
+		want := Compiled
+		if g.State == Approved {
+			want = Drafting
+		}
+		if state, reason := derive(evidence, in); state != want || reason != "source_side_changed" {
+			t.Fatal("old test or decision survived", state, reason)
+		}
+	}
+}
+
 func TestApprovalRequiresFreshGatesAfterChange(t *testing.T) {
 	for _, key := range approvalInputs {
 		t.Run(key, func(t *testing.T) {

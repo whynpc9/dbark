@@ -6,18 +6,19 @@ import "github.com/whynpc9/dbark/internal/prog/difftest"
 // report digest still binds the observed results. Never copy the observed
 // values, driver messages or fixture rows into either review document.
 type TestSummary struct {
-	FormatVersion int               `json:"format_version"`
-	Status        string            `json:"status"`
-	Rules         string            `json:"rules"`
-	SourceSide    string            `json:"source_side"`
-	Withheld      bool              `json:"values_withheld"`
-	SuiteHash     string            `json:"test_suite_hash"`
-	ResultHash    string            `json:"test_result_hash"`
-	Counts        map[string]int    `json:"counts"`
-	Reasons       []string          `json:"reasons"`
-	Cases         []TestCase        `json:"cases"`
-	Coverage      difftest.Coverage `json:"coverage"`
-	Findings      []string          `json:"finding_codes"`
+	FormatVersion    int               `json:"format_version"`
+	Status           string            `json:"status"`
+	Rules            string            `json:"rules"`
+	SourceSide       string            `json:"source_side"`
+	ReadonlyApproval string            `json:"readonly_approval_hash,omitempty"`
+	Withheld         bool              `json:"values_withheld"`
+	SuiteHash        string            `json:"test_suite_hash"`
+	ResultHash       string            `json:"test_result_hash"`
+	Counts           map[string]int    `json:"counts"`
+	Reasons          []string          `json:"reasons"`
+	Cases            []TestCase        `json:"cases"`
+	Coverage         difftest.Coverage `json:"coverage"`
+	Findings         []string          `json:"finding_codes"`
 }
 
 type TestCase struct {
@@ -48,5 +49,6 @@ func SummarizeTest(r difftest.Report) *TestSummary {
 	for _, f := range r.Findings {
 		t.Findings = append(t.Findings, f.Code)
 	}
+	t.ReadonlyApproval = r.ReadonlyApproval
 	return t
 }

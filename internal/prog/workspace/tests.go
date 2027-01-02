@@ -101,6 +101,21 @@ func (w *Workspace) Waive(data []byte) error {
 	return w.keep(WaiverFile, data)
 }
 
+const ReadonlyApprovalFile = "results/readonly-approval.json"
+
+// ReadonlyApproval returns the sealed authorization, never a loose file.
+func (w *Workspace) ReadonlyApproval() ([]byte, error) {
+	if w.seal.Files[ReadonlyApprovalFile] == "" {
+		return nil, nil
+	}
+	return w.Read(ReadonlyApprovalFile)
+}
+
+// AuthorizeReadonly replaces just this object's production authorization.
+func (w *Workspace) AuthorizeReadonly(data []byte) error {
+	return w.keep(ReadonlyApprovalFile, data)
+}
+
 // Diagnose stores what one side alone did. No evidence refers to this file,
 // and the report of a full test stays as it is.
 func (w *Workspace) Diagnose(side string, report any) error {

@@ -113,3 +113,41 @@ func TestSourceOnlyNeedsJustTheTwin(t *testing.T) {
 		}
 	}
 }
+
+func TestReadonlyProgramAccounts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	none := config.Credential{}
+	text := strings.NewReplacer("dsn_env: DBARK_TEST_SOURCE", "dsn_file: missing-source", "dsn_env: DBARK_TEST_TARGET", "dsn_file: missing-target").Replace(minimal)
+	for _, extra := range []string{"", "  twin: {dsn_file: missing-twin}\n"} {
+		write(t, path, text+programs+extra)
+		for _, both := range []bool{false, true} {
+			c, err := config.LoadReadonlyTests(path, both)
+			if err != nil || c.Source.File != filepath.Join(filepath.Dir(path), "missing-source") || c.Target.Credential != none ||
+				c.Programs.Witness.Credential != none || c.Programs.Twin != nil || (c.Programs.Sandbox.Env == "BOX") != both {
+				t.Fatal("wrong credential boundary", err)
+			}
+		}
+		c, err := config.LoadTests(path)
+		if c.Source.Credential != none || (err == nil) != (extra != "") {
+			t.Fatal("normal test route exposed production or lost its twin requirement")
+		}
+	}
+	thin := strings.Replace(text, "dsn_file: missing-target, ", "", 1)
+	for _, section := range []string{"", "programs: {}\n", "programs:\n  twin: {dsn_file: unused}\n", "programs:\n  sandbox: {namespace: BOX}\n"} {
+		c, err := config.LoadReadonlyTests(write(t, path, thin+section), false)
+		if err != nil || c.Source.File != filepath.Join(filepath.Dir(path), "missing-source") || c.Target.Credential != none ||
+			c.Programs != nil && (c.Programs.Twin != nil || c.Programs.Sandbox.Credential != none || c.Programs.Witness.Credential != none) {
+			t.Fatal("production diagnosis required a target account", err)
+		}
+		if _, err := config.LoadReadonlyTests(path, true); err == nil {
+			t.Fatal("production comparison without sandbox")
+		}
+	}
+	for _, bad := range []string{
+		"sandbox: {dsn_file: 'dm://u:NEVER_LOG@h'}", "witness: {dsn_file: x, dsn_env: W}", "twin: {dsn_env: 'sqlserver://u:NEVER_LOG@h'}",
+	} {
+		if _, err := config.LoadReadonlyTests(write(t, path, thin+"programs:\n  "+bad+"\n"), false); err == nil || strings.Contains(err.Error(), "NEVER_LOG") {
+			t.Fatal("invalid unused credential accepted or disclosed")
+		}
+	}
+}

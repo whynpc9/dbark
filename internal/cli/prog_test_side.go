@@ -25,16 +25,18 @@ type diagnosedLine struct {
 // one of a full test, and State is what the object had before.
 type diagnosisResult struct {
 	stateResult
-	Diagnostic bool                       `json:"diagnostic_only"`
-	Side       string                     `json:"side"`
-	Basis      string                     `json:"coverage_basis"`
-	Coverage   string                     `json:"coverage"`
-	Uncovered  []string                   `json:"uncovered_branches"`
-	Defaults   []difftest.DefaultCoverage `json:"defaults"`
-	Cases      []diagnosedLine            `json:"cases"`
-	Findings   []lint.Finding             `json:"findings"`
-	SuiteHash  string                     `json:"test_suite_hash"`
-	Report     string                     `json:"result_file"`
+	Diagnostic       bool                       `json:"diagnostic_only"`
+	Side             string                     `json:"side"`
+	Basis            string                     `json:"coverage_basis"`
+	Coverage         string                     `json:"coverage"`
+	Uncovered        []string                   `json:"uncovered_branches"`
+	Defaults         []difftest.DefaultCoverage `json:"defaults"`
+	Cases            []diagnosedLine            `json:"cases"`
+	Findings         []lint.Finding             `json:"findings"`
+	SuiteHash        string                     `json:"test_suite_hash"`
+	Report           string                     `json:"result_file"`
+	SourceSide       string                     `json:"source_side,omitempty"`
+	ReadonlyApproval string                     `json:"readonly_approval_hash,omitempty"`
 }
 
 // diagnose runs one side with all of its own checks. It records no evidence,
@@ -68,9 +70,15 @@ func (c *progCall) diagnose(s *subject, t trial, cfg config.Config, suite diffte
 		return c.fail(err, Unsafe)
 	}
 	v := diagnosisResult{s.state(d.Status), true, side, d.Coverage.Basis, d.Coverage.Status, d.Coverage.Uncovered, d.Coverage.Defaults, []diagnosedLine{}, d.Findings,
-		d.SuiteHash, workspace.DiagnosisFile(side)}
+		d.SuiteHash, workspace.DiagnosisFile(side), d.SourceSide, d.ReadonlyApproval}
 	var b strings.Builder
 	fmt.Fprintf(&b, "diagnosis, %s side only\n", side)
+	if d.SourceSide != "" {
+		fmt.Fprintf(&b, "source side %s\n", d.SourceSide)
+	}
+	if d.ReadonlyApproval != "" {
+		fmt.Fprintf(&b, "read-only approval %s\n", d.ReadonlyApproval)
+	}
 	for _, k := range d.Cases {
 		v.Cases = append(v.Cases, diagnosedLine{k.Name, k.Outcome, k.Category, k.Reason})
 		if k.Reason != "" {
@@ -90,6 +98,10 @@ func (c *progCall) diagnose(s *subject, t trial, cfg config.Config, suite diffte
 }
 
 func (c *progCall) diagnoseSource(ctx context.Context, s *subject, t trial, cfg config.Config, suite difftest.Suite) (difftest.Diagnosis, error) {
+	if t.production != nil {
+		fmt.Fprintln(c.stderr, "checking the approved read-only source")
+		return t.contract.Diagnose(ctx, suite, difftest.SourceOnly, t.production)
+	}
 	fmt.Fprintln(c.stderr, "checking the source twin")
 	side, err := twin.Open(ctx, s.root, *s.twin, *cfg.Programs.Twin, t.contract, t.expected)
 	if err != nil {

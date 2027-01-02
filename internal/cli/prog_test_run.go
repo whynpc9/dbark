@@ -17,6 +17,7 @@ import (
 	"github.com/whynpc9/dbark/internal/prog/lint"
 	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/progctx"
+	"github.com/whynpc9/dbark/internal/prog/readonly"
 	"github.com/whynpc9/dbark/internal/prog/sandbox"
 	"github.com/whynpc9/dbark/internal/prog/twin"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
@@ -34,27 +35,29 @@ type caseLine struct {
 // testResult holds no value of a fixture. Those are in the result file.
 type testResult struct {
 	stateResult
-	Basis      string                     `json:"coverage_basis"`
-	Coverage   string                     `json:"coverage"`
-	Uncovered  []string                   `json:"uncovered_branches"`
-	Defaults   []difftest.DefaultCoverage `json:"defaults"`
-	Reasons    []string                   `json:"reasons"`
-	Cases      []caseLine                 `json:"cases"`
-	Findings   []lint.Finding             `json:"findings"`
-	SuiteHash  string                     `json:"test_suite_hash"`
-	ResultHash string                     `json:"test_result_hash"`
-	Report     string                     `json:"result_file"`
+	Basis            string                     `json:"coverage_basis"`
+	Coverage         string                     `json:"coverage"`
+	Uncovered        []string                   `json:"uncovered_branches"`
+	Defaults         []difftest.DefaultCoverage `json:"defaults"`
+	Reasons          []string                   `json:"reasons"`
+	Cases            []caseLine                 `json:"cases"`
+	Findings         []lint.Finding             `json:"findings"`
+	SuiteHash        string                     `json:"test_suite_hash"`
+	ResultHash       string                     `json:"test_result_hash"`
+	Report           string                     `json:"result_file"`
+	SourceSide       string                     `json:"source_side"`
+	ReadonlyApproval string                     `json:"readonly_approval_hash,omitempty"`
 }
 
 // both is the only mode whose result can become evidence.
 const both = "both"
 
-// progTest holds two credentials: the source twin and the sandbox. Neither
-// production nor the migration target can be reached from here. With one side
-// selected it holds only that credential and never asks for the other side.
+// Only the operator's explicit route can obtain a production source.
+// One-sided tests never resolve the other side's credentials.
 func progTest(c *progCall) int {
-	path := c.flags.String("config", "", "migration YAML with a programs section")
+	path := c.flags.String("config", "", "migration YAML with credentials for the selected test sides")
 	side := c.flags.String("side", both, "source or target runs one side as a diagnosis, which never counts as a test")
+	production := c.flags.Bool("production-readonly", false, "use this object's approved read-only production source")
 	if !c.parse(1, 1) || *path == "" {
 		return c.misuse()
 	}
@@ -64,8 +67,21 @@ func progTest(c *progCall) int {
 		return Usage
 	}
 	onSource, onTarget := *side != difftest.TargetOnly, *side != difftest.SourceOnly
+	if *production {
+		if c.claim != "" {
+			return c.refuseReadonly(readonly.ErrApproval)
+		}
+		if !onSource {
+			fmt.Fprintln(c.stderr, "--production-readonly requires --side source or both")
+			return Usage
+		}
+		load = func(path string) (config.Config, error) { return config.LoadReadonlyTests(path, onTarget) }
+	}
 	cfg, err := load(*path)
 	if err != nil {
+		if *production {
+			return c.refuseReadonly(err)
+		}
 		fmt.Fprintln(c.stderr, err)
 		return Usage
 	}
@@ -76,9 +92,20 @@ func progTest(c *progCall) int {
 	}
 	s, err := c.open(c.objects[0])
 	if err != nil {
+		if *production {
+			return c.refuseReadonly(err)
+		}
 		return c.fail(err, Unsafe)
 	}
 	defer s.Close()
+	var approved *readonly.Session
+	if *production {
+		approved, err = s.openReadonly(cfg, "")
+		if err != nil {
+			return c.refuseReadonly(err)
+		}
+		defer approved.Close()
+	}
 	if code, stop := c.unsupported(s); stop {
 		return code
 	}
@@ -94,7 +121,7 @@ func progTest(c *progCall) int {
 	if onTarget && s.registry == nil {
 		return c.fail(sandbox.ErrNotAdmitted, Blocked)
 	}
-	if onSource && s.twin == nil {
+	if onSource && !*production && s.twin == nil {
 		return c.fail(twin.ErrNotRegistered, Blocked)
 	}
 	if onTarget && !s.space.State.Reached(workspace.Compiled) {
@@ -112,18 +139,28 @@ func progTest(c *progCall) int {
 			return c.fail(artifact.ErrInvalid, Unsafe)
 		}
 	}
-	t, err := c.trial(s, cfg.Programs.Sandbox.Namespace, onTarget)
+	var namespace string
+	if onTarget {
+		namespace = cfg.Programs.Sandbox.Namespace
+	}
+	t, err := c.trial(s, namespace, onTarget)
 	if err != nil {
+		if *production {
+			return c.refuseReadonly(err)
+		}
 		return c.fail(err, Unsafe)
 	}
+	t.production = approved
 	suite, waivers, err := s.suite(t.contract)
+	if *production && (err != nil || len(t.contract.Tables) != 0 || len(suite.Findings) != 0) {
+		return c.refuseReadonly(readonly.ErrSuite)
+	}
 	if err != nil {
 		return c.fail(err, Unsafe)
 	}
 	if *side != both {
 		return c.diagnose(s, t, cfg, suite, *side)
 	}
-	inputs := s.inputs
 	var report difftest.Report
 	if len(suite.Findings) > 0 {
 		report, err = t.contract.Run(c.ctx, suite, waivers, nil, nil)
@@ -140,8 +177,8 @@ func progTest(c *progCall) int {
 	if err != nil {
 		return c.fail(err, Blocked)
 	}
-	report.Inputs = inputs
-	if err := s.space.Record("test", report.Passed(), inputs, report); err != nil {
+	report.Inputs = s.testInputs(report.SourceSide, report.ReadonlyApproval)
+	if err := s.space.Record("test", report.Passed(), report.Inputs, report); err != nil {
 		return c.fail(err, Unsafe)
 	}
 	// A file that changed meanwhile moves the state back at once.
@@ -161,15 +198,19 @@ func (c *progCall) execute(ctx context.Context, s *subject, t trial, cfg config.
 	if !ok {
 		return difftest.Report{}, artifact.ErrInvalid
 	}
-	fmt.Fprintln(c.stderr, "checking the source twin and the sandbox")
+	fmt.Fprintln(c.stderr, "checking the selected source and the sandbox")
 	if err := s.registry.Verify(ctx, box, t.job); err != nil {
 		return difftest.Report{}, err
 	}
-	source, err := twin.Open(ctx, s.root, *s.twin, *cfg.Programs.Twin, t.contract, t.expected)
-	if err != nil {
-		return difftest.Report{}, err
+	var source difftest.Side = t.production
+	if t.production == nil {
+		lab, err := twin.Open(ctx, s.root, *s.twin, *cfg.Programs.Twin, t.contract, t.expected)
+		if err != nil {
+			return difftest.Report{}, err
+		}
+		defer lab.Close()
+		source = lab
 	}
-	defer source.Close()
 	report, err := t.contract.Run(ctx, suite, w, source, runner.Trial(t.contract))
 	if err != nil {
 		return report, err
@@ -179,8 +220,12 @@ func (c *progCall) execute(ctx context.Context, s *subject, t trial, cfg config.
 
 func (c *progCall) testResult(s *subject, r difftest.Report) int {
 	v := testResult{s.state(r.Status), r.Coverage.Basis, r.Coverage.Status, r.Coverage.Uncovered, r.Coverage.Defaults, r.Reasons, []caseLine{}, r.Findings,
-		r.SuiteHash, r.ResultHash, workspace.ResultFile("test")}
+		r.SuiteHash, r.ResultHash, workspace.ResultFile("test"), r.SourceSide, r.ReadonlyApproval}
 	var b strings.Builder
+	fmt.Fprintf(&b, "source side %s\n", r.SourceSide)
+	if r.ReadonlyApproval != "" {
+		fmt.Fprintf(&b, "read-only approval %s\n", r.ReadonlyApproval)
+	}
 	for _, k := range r.Cases {
 		v.Cases = append(v.Cases, caseLine{k.Name, k.Verdict, k.Reason})
 		fmt.Fprintf(&b, "%s: %s %s\n", k.Name, k.Verdict, k.Reason)
@@ -229,9 +274,10 @@ func (s *subject) suite(contract *difftest.Contract) (difftest.Suite, difftest.W
 
 // trial is everything that one test needs to know besides its cases.
 type trial struct {
-	contract *difftest.Contract
-	job      sandbox.Job
-	expected twin.Expected
+	contract   *difftest.Contract
+	job        sandbox.Job
+	expected   twin.Expected
+	production *readonly.Session
 }
 
 // trial follows every called routine, because a fixture also has to fill the

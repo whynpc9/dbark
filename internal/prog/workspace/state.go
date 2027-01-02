@@ -59,7 +59,9 @@ const (
 	InTestRules        = "test_rules"
 	InTestDependencies = "test_dependencies" // every routine and table that a test can reach
 	InTwin             = "twin"              // the registered source twin
-	InWaivers          = "waivers"           // what a person accepted without a passing case
+	InSourceSide       = "source_side"
+	InReadonlyApproval = "readonly_approval_hash" // one signed decision, only for the production route
+	InWaivers          = "waivers"                // what a person accepted without a passing case
 )
 
 // Stage is one gate. Its evidence counts only while every input is unchanged
@@ -73,7 +75,7 @@ type Stage struct {
 var (
 	lintInputs       = []string{InSource, InOutline, InContext, InTarget, InDisposition, InProfile, InLintRules}
 	compileInputs    = append(slices.Clone(lintInputs), InSandbox, InObject, InDependencies)
-	testInputs       = append(slices.Clone(compileInputs), InTests, InTestRules, InTwin, InWaivers, InTestDependencies)
+	testInputs       = append(slices.Clone(compileInputs), InTests, InTestRules, InTwin, InWaivers, InTestDependencies, InSourceSide, InReadonlyApproval)
 	approvalInputs   = append(slices.Clone(testInputs), InResult, InCatalog, InApprovalRules)
 	deploymentInputs = append(slices.Clone(approvalInputs), InApproval)
 )
@@ -133,9 +135,13 @@ func Matches(name string, recorded, current Inputs) bool {
 	return s.changed(Evidence{Inputs: s.bind(recorded)}, current) == ""
 }
 
+// StageInputs omits unrelated fields from an earlier stage's review.
+// In particular, lint and compile have no source execution side.
+func StageInputs(name string, current Inputs) Inputs { return stage(name).bind(current) }
+
 // ApprovalInputs is the complete ordered gate projection. Inputs added to
 // the earlier stages are also bound by the signature.
-func ApprovalInputs(current Inputs) Inputs { return stage("approve").bind(current) }
+func ApprovalInputs(current Inputs) Inputs { return StageInputs("approve", current) }
 
 // changed names the first input that differs, or is empty.
 func (s Stage) changed(e Evidence, current Inputs) string {

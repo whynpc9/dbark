@@ -25,9 +25,10 @@ import (
 
 // FormatVersion covers both manifests, the file layout and the states.
 // Version 2 added the holder. Version 3 added privacy metadata and the
-// controlled samples directory. Version 4 adds approvals and deployment.
+// controlled samples directory. Version 4 added approvals and deployment.
+// Version 5 separates test sources and binds the read-only authorization.
 // Older manifests upgrade on the next write.
-const FormatVersion = 4
+const FormatVersion = 5
 
 const tempPrefix = ".dbark-"
 

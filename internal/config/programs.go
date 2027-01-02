@@ -41,7 +41,7 @@ func LoadSandbox(path string) (Config, error) {
 	return c, nil
 }
 
-var errTwin = errors.New("programs.twin is missing. Tests run on a source twin only")
+var errTwin = errors.New("programs.twin is missing. The default test route requires a source twin")
 
 // LoadTests keeps the two accounts that may run code: the sandbox and the
 // source twin. The production source stays out of reach.
@@ -70,6 +70,29 @@ func LoadTwin(path string) (Config, error) {
 	if c.Programs == nil || c.Programs.Twin == nil {
 		return Config{}, errTwin
 	}
+	return c, nil
+}
+
+// LoadReadonlyTests is for the operator's explicit production route only.
+// Leave the source credential unopened until the local approval is verified.
+// Neither a twin nor a witness nor the migration account can be used here.
+func LoadReadonlyTests(path string, withSandbox bool) (Config, error) {
+	mode := programSourceOnly
+	if withSandbox {
+		mode = programSource
+	}
+	c, err := load(path, mode)
+	if err != nil {
+		return Config{}, err
+	}
+	if c.Programs == nil {
+		if withSandbox {
+			return Config{}, errPrograms
+		}
+		return c, nil
+	}
+	c.Programs.Twin = nil
+	c.Programs.Witness.Credential = Credential{}
 	return c, nil
 }
 
@@ -106,7 +129,7 @@ func (p *Programs) validate(dir, target string, secrets access) error {
 			t.CAFile = filepath.Join(dir, t.CAFile)
 		}
 	}
-	if secrets == twinOnly {
+	if secrets == twinOnly || secrets == programSourceOnly {
 		// Neither target account is required. Still reject malformed or
 		// inline credentials if the operator supplied a shared config.
 		if p.Sandbox.withhold() != nil || p.Witness.withhold() != nil {

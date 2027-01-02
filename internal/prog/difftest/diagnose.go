@@ -5,11 +5,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/prog/lint"
 )
 
 // DiagnosisVersion covers results/diagnosis_*.json.
-const DiagnosisVersion = 1
+const DiagnosisVersion = 2
 
 // The sides that can run alone.
 const (
@@ -38,21 +39,23 @@ type Diagnosed struct {
 // Diagnosis is a type of its own, without a pass and without a result hash,
 // so that nothing can take it for the evidence of a test.
 type Diagnosis struct {
-	FormatVersion int            `json:"format_version"`
-	Kind          string         `json:"kind"`   // single_side_diagnosis
-	Status        string         `json:"status"` // diagnosed or diagnosis_incomplete
-	Rules         string         `json:"rules"`
-	StableID      string         `json:"stable_id"`
-	Side          string         `json:"side"`
-	Twin          string         `json:"twin_registration_hash,omitempty"`
-	Sandbox       string         `json:"sandbox_registration_hash,omitempty"`
-	SourceSHA256  string         `json:"source_sha256"`
-	TargetSHA256  string         `json:"target_sha256,omitempty"`
-	SuiteHash     string         `json:"test_suite_hash"`
-	Withheld      bool           `json:"values_withheld,omitempty"`
-	Cases         []Diagnosed    `json:"cases"`
-	Coverage      Coverage       `json:"coverage"`
-	Findings      []lint.Finding `json:"findings"`
+	FormatVersion    int            `json:"format_version"`
+	Kind             string         `json:"kind"`   // single_side_diagnosis
+	Status           string         `json:"status"` // diagnosed or diagnosis_incomplete
+	Rules            string         `json:"rules"`
+	StableID         string         `json:"stable_id"`
+	Side             string         `json:"side"`
+	SourceSide       string         `json:"source_side,omitempty"`
+	ReadonlyApproval string         `json:"readonly_approval_hash,omitempty"`
+	Twin             string         `json:"twin_registration_hash,omitempty"`
+	Sandbox          string         `json:"sandbox_registration_hash,omitempty"`
+	SourceSHA256     string         `json:"source_sha256"`
+	TargetSHA256     string         `json:"target_sha256,omitempty"`
+	SuiteHash        string         `json:"test_suite_hash"`
+	Withheld         bool           `json:"values_withheld,omitempty"`
+	Cases            []Diagnosed    `json:"cases"`
+	Coverage         Coverage       `json:"coverage"`
+	Findings         []lint.Finding `json:"findings"`
 }
 
 // Complete says that the side could run every case, not that it was right.
@@ -65,8 +68,15 @@ func (c *Contract) Diagnose(ctx context.Context, s Suite, name string, side Side
 	d := Diagnosis{FormatVersion: DiagnosisVersion, Kind: "single_side_diagnosis", Status: "diagnosis_incomplete", Rules: Rules, StableID: c.StableID, Side: name,
 		SourceSHA256: c.Outline.SourceSHA256, SuiteHash: s.Hash, Withheld: c.Private, Cases: []Diagnosed{}, Findings: s.Findings, Coverage: c.coverage(s.Cases, nil)}
 	d.Coverage.Basis = SingleSide
+	protect, _ := side.(protectedSource)
+	if protect != nil && (name != SourceOnly || protect.ReadonlyApprovalHash() == "") {
+		return Diagnosis{}, artifact.ErrInvalid
+	}
 	if name == SourceOnly {
-		d.Twin = c.Twin
+		d.SourceSide, d.Twin = SourceTwin, c.Twin
+		if protect != nil {
+			d.SourceSide, d.ReadonlyApproval, d.Twin, d.Withheld = ProductionReadonly, protect.ReadonlyApprovalHash(), "", true
+		}
 	} else {
 		d.Sandbox, d.TargetSHA256 = c.Sandbox, c.TargetSHA256
 	}
@@ -79,7 +89,7 @@ func (c *Contract) Diagnose(ctx context.Context, s Suite, name string, side Side
 	stopped, complete := false, len(s.Cases) > 0
 	for _, k := range s.Cases {
 		var list []Outcome
-		for i := 0; i < repeats && !stopped; i++ {
+		for i := 0; i < Repetitions && !stopped; i++ {
 			o, err := side.Run(ctx, Call{k.Arguments, k.Omitted, k.Rows})
 			if err != nil {
 				return d, err
@@ -87,7 +97,7 @@ func (c *Contract) Diagnose(ctx context.Context, s Suite, name string, side Side
 			list = append(list, o)
 			stopped = first(list) != nil // the session of a runaway function is gone
 		}
-		v := Diagnosed{Name: k.Name, File: k.File, CaseSHA256: k.Hash, Covers: k.Covers, Observed: c.observed(list)}
+		v := Diagnosed{Name: k.Name, File: k.File, CaseSHA256: k.Hash, Covers: k.Covers, Observed: c.observed(list, protect, k.Hash, name)}
 		if v.Reason = c.alone(k, name, list); v.Reason == "" {
 			v.Outcome, v.Category = v.Observed[0].Kind, v.Observed[0].Category
 		}

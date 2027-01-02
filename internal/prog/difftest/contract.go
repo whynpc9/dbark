@@ -1,4 +1,4 @@
-// Package difftest runs the same declared cases against the source twin and
+// Package difftest runs the same declared cases against the selected source and
 // the target sandbox, compares what both sides did and reports which branches
 // the cases claim to cover. It opens no connection itself.
 package difftest
@@ -13,12 +13,14 @@ const (
 	// CaseVersion is the format_version of tests/*.yaml.
 	CaseVersion = 1
 	// ReportVersion covers results/test.json and the meaning of its hashes.
-	ReportVersion = 1
+	ReportVersion = 2
 	// Rules changes whenever the same observations could get another verdict:
 	// comparison, error categories, nondeterminism and coverage.
 	Rules = "prog_difftest_v2"
-	// SourceTwin is the only source side of this version.
-	SourceTwin = "source_twin"
+	// SourceTwin remains the default. The production runner supplies its
+	// own approval hash and protects observations on both sides.
+	SourceTwin         = "source_twin"
+	ProductionReadonly = "production_readonly"
 )
 
 // Field is a parameter, a return value or a table column on both sides.

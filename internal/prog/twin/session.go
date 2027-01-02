@@ -4,24 +4,18 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
+	"github.com/whynpc9/dbark/internal/prog/sqlcall"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
 )
 
 // maxRows bounds what one case deletes inside its transaction.
 const maxRows = 100_000
-
-// settings fixes everything that a caller's session could change. Options
-// stored with the function keep precedence.
-const settings = `SET XACT_ABORT ON; SET NOCOUNT ON; SET ANSI_NULLS ON; SET ANSI_PADDING ON; SET ANSI_WARNINGS ON; SET ARITHABORT ON;
-SET CONCAT_NULL_YIELDS_NULL ON; SET QUOTED_IDENTIFIER ON; SET NUMERIC_ROUNDABORT OFF; SET LANGUAGE us_english; SET DATEFORMAT mdy; SET DATEFIRST 7;
-SET LOCK_TIMEOUT 4000; SET TRANSACTION ISOLATION LEVEL READ COMMITTED`
 
 type table struct {
 	difftest.Table
@@ -134,7 +128,7 @@ func (s *Session) Begin(ctx context.Context) error {
 	if err := matches(ctx, s.db, s.expected); err != nil {
 		return err
 	}
-	if _, err := s.conn.ExecContext(ctx, settings); err != nil {
+	if _, err := s.conn.ExecContext(ctx, sqlcall.Settings); err != nil {
 		return err
 	}
 	s.tables = nil
@@ -222,7 +216,7 @@ func (s *Session) Run(ctx context.Context, c difftest.Call) (out difftest.Outcom
 		err = errors.Join(err, e)
 	}()
 	setup := func(err error) error {
-		if out.Setup = failure(err); out.Setup != nil {
+		if out.Setup = sqlcall.Failure(err); out.Setup != nil {
 			discard = true
 			return nil
 		}
@@ -243,7 +237,7 @@ func (s *Session) Run(ctx context.Context, c difftest.Call) (out difftest.Outcom
 	call, cancel := context.WithTimeout(ctx, difftest.CallTimeout)
 	defer cancel()
 	var r difftest.Result
-	out.Arguments, r, err = s.call(call, c)
+	out.Arguments, r, err = sqlcall.Scalar(call, s.conn, s.contract, c)
 	switch {
 	case err == nil:
 	case ctx.Err() == nil && call.Err() != nil:
@@ -251,7 +245,7 @@ func (s *Session) Run(ctx context.Context, c difftest.Call) (out difftest.Outcom
 	case out.Arguments == nil:
 		return out, setup(err)
 	default:
-		if r.Failure = failure(err); r.Failure == nil {
+		if r.Failure = sqlcall.Failure(err); r.Failure == nil {
 			return out, err
 		}
 		err = nil
@@ -269,7 +263,7 @@ func (s *Session) reconnect(ctx context.Context) error {
 	if err := s.check(ctx); err != nil {
 		return err
 	}
-	_, err = s.conn.ExecContext(ctx, settings)
+	_, err = s.conn.ExecContext(ctx, sqlcall.Settings)
 	return err
 }
 
@@ -289,7 +283,7 @@ func (s *Session) fill(ctx context.Context, t table, rows [][]any) error {
 			continue
 		}
 		at = append(at, i)
-		names, values = append(names, catalog.QuoteSQLServer(f.Column.Name)), append(values, assign(f.Column, "@p"+strconv.Itoa(len(at))))
+		names, values = append(names, catalog.QuoteSQLServer(f.Column.Name)), append(values, sqlcall.Assign(f.Column, "@p"+strconv.Itoa(len(at))))
 	}
 	insert := "INSERT INTO " + t.name + "(" + strings.Join(names, ",") + ") VALUES(" + strings.Join(values, ",") + ")"
 	// The option works for one table at a time.
@@ -302,7 +296,7 @@ func (s *Session) fill(ctx context.Context, t table, rows [][]any) error {
 	for _, r := range rows {
 		args := make([]any, len(at))
 		for i, j := range at {
-			args[i] = bind(t.Columns[j].Column, r[j])
+			args[i] = sqlcall.Bind(t.Columns[j].Column, r[j])
 		}
 		if _, err := s.conn.ExecContext(ctx, insert, args...); err != nil {
 			return err
@@ -323,7 +317,7 @@ func (s *Session) fill(ctx context.Context, t table, rows [][]any) error {
 func (s *Session) read(ctx context.Context, t table) ([][]any, error) {
 	list := make([]string, len(t.Columns))
 	for i, f := range t.Columns {
-		list[i] = project(f.Column, catalog.QuoteSQLServer(f.Column.Name))
+		list[i] = sqlcall.Project(f.Column, catalog.QuoteSQLServer(f.Column.Name))
 	}
 	rows, err := s.conn.QueryContext(ctx, "SELECT "+strings.Join(list, ",")+" FROM "+t.name)
 	if err != nil {
@@ -332,147 +326,11 @@ func (s *Session) read(ctx context.Context, t table) ([][]any, error) {
 	defer rows.Close()
 	out := [][]any{}
 	for rows.Next() {
-		row, err := scan(rows, t.Columns)
+		row, err := sqlcall.Scan(rows, t.Columns)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, row)
 	}
 	return out, rows.Err()
-}
-
-// scan keeps a value that cannot be decoded as a marker, which never equals
-// a literal.
-func scan(rows *sql.Rows, fields []difftest.Field) ([]any, error) {
-	raw, to := make([]any, len(fields)), make([]any, len(fields))
-	for i := range raw {
-		to[i] = &raw[i]
-	}
-	if err := rows.Scan(to...); err != nil {
-		return nil, err
-	}
-	for i, f := range fields {
-		v, err := decode(f.Column, raw[i])
-		if err != nil {
-			v = errValue
-		}
-		raw[i] = v
-	}
-	return raw, nil
-}
-
-// call returns the arguments as the variables hold them, even if the function
-// then fails. arguments is nil if they could not be assigned.
-func (s *Session) call(ctx context.Context, c difftest.Call) (arguments []any, r difftest.Result, err error) {
-	var sets, echo, names []string
-	var args []any
-	var given []difftest.Field
-	var at []int
-	for i, f := range s.contract.Parameters {
-		if c.Omitted[i] {
-			names = append(names, "DEFAULT")
-			continue
-		}
-		typ, err := declare(f.Column)
-		if err != nil {
-			return nil, r, err
-		}
-		args = append(args, bind(f.Column, c.Arguments[i]))
-		v := fmt.Sprintf("@x%d", i)
-		sets = append(sets, v+" "+typ+"="+assign(f.Column, "@p"+strconv.Itoa(len(args))))
-		names, echo = append(names, v), append(echo, project(f.Column, v))
-		given, at = append(given, f), append(at, i)
-	}
-	typ, err := declare(s.contract.Returns.Column)
-	if err != nil {
-		return nil, r, err
-	}
-	batch := "DECLARE " + strings.Join(append(sets, "@r "+typ), ",") + ";"
-	if len(echo) == 0 {
-		echo = []string{"1"}
-	}
-	batch += "SELECT " + strings.Join(echo, ",") + ";SET @r=" + catalog.QuoteSQLServer(s.contract.Schema) + "." + catalog.QuoteSQLServer(s.contract.Name) +
-		"(" + strings.Join(names, ",") + ");SELECT " + project(s.contract.Returns.Column, "@r")
-	rows, err := s.conn.QueryContext(ctx, batch, args...)
-	if err != nil {
-		return nil, r, err
-	}
-	defer rows.Close()
-	if !rows.Next() {
-		return nil, r, errors.Join(rows.Err(), errNoRow(rows.Err()))
-	}
-	arguments = make([]any, len(c.Arguments))
-	if len(given) > 0 {
-		row, err := scan(rows, given)
-		if err != nil {
-			return nil, r, err
-		}
-		for i, j := range at {
-			arguments[j] = row[i]
-		}
-	}
-	if rows.Next() {
-		return nil, r, errValue
-	}
-	if !rows.NextResultSet() || !rows.Next() {
-		return arguments, r, errors.Join(rows.Err(), errNoRow(rows.Err()))
-	}
-	row, err := scan(rows, []difftest.Field{s.contract.Returns})
-	if err != nil {
-		return arguments, r, err
-	}
-	if r.Value = row[0]; r.Value == any(errValue) {
-		r.Value, r.Invalid = nil, true
-	}
-	for rows.Next() {
-	}
-	return arguments, r, rows.Err()
-}
-
-func errNoRow(err error) error {
-	if err == nil {
-		return sql.ErrNoRows
-	}
-	return nil
-}
-
-// failure is nil unless the server itself refused a statement.
-func failure(err error) *difftest.Failure {
-	var e interface {
-		error
-		SQLErrorNumber() int32
-		SQLErrorMessage() string
-		SQLErrorClass() uint8
-	}
-	if !errors.As(err, &e) || e.SQLErrorClass() >= 20 { // 20 and up end the connection
-		return nil
-	}
-	return &difftest.Failure{Category: category(e.SQLErrorNumber()), Code: strconv.Itoa(int(e.SQLErrorNumber())), Message: e.SQLErrorMessage()}
-}
-
-// category maps the numbers that were measured or are documented. Everything
-// else stays unclassified and is then not comparable.
-func category(n int32) string {
-	switch n {
-	case 8134:
-		return difftest.DivideZero
-	case 241, 242, 245, 235, 289, 295, 296, 8114, 8169:
-		return difftest.Conversion
-	case 220, 232, 248, 517, 535, 8115, 8727:
-		return difftest.Overflow
-	case 2628, 8152:
-		return difftest.Truncation
-	case 536, 537, 3623, 1014:
-		return difftest.Domain
-	case 512:
-		return difftest.Cardinality
-	case 515, 547, 2601, 2627:
-		return difftest.Constraint
-	case 229, 230, 297, 300, 262:
-		return difftest.Permission
-	}
-	if n >= 50000 {
-		return difftest.UserRaised
-	}
-	return difftest.OtherError
 }

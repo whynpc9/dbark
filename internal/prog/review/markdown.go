@@ -59,6 +59,10 @@ func (d Document) markdown() []byte {
 	jsonBlock("沙箱编译与目录回读", d.Compile)
 	if d.Test != nil {
 		block(&b, "源端测试执行侧", d.Test.SourceSide)
+		if d.Test.ReadonlyApproval != "" {
+			block(&b, "生产源只读测试授权摘要", d.Test.ReadonlyApproval)
+			b.WriteString("\n**生产源只读测试**。回放须显式指定原执行侧并核对原授权。此授权只允许测试。\n")
+		}
 	}
 	jsonBlock("差分结果和声明覆盖", d.Test)
 	jsonBlock("用例文件摘要（不含夹具和观测值）", d.TestFiles)
