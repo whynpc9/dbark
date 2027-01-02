@@ -336,6 +336,7 @@ func (w *Workspace) Record(name string, passed bool, in Inputs, report any) erro
 		return err
 	}
 	s := stage(name)
+	approved := w.Evidence["approve"].Passed
 	old, ran := w.Evidence[name]
 	same := ran && old.Passed == passed && s.changed(old, in) == ""
 	if name == "approve" || name == "deploy" {
@@ -352,6 +353,12 @@ func (w *Workspace) Record(name string, passed bool, in Inputs, report any) erro
 			}
 		}
 		later = later || other.Name == name
+	}
+	if approved && !same && rank(s.State) < rank(Approved) {
+		// A failed rerun could otherwise discard the approval and leave
+		// earlier gates reusable. Rebuild all evidence after revocation.
+		w.State, w.Reason, w.Evidence = Drafting, name+"_changed", map[string]Evidence{}
+		return w.seal.commit(files, w.Meta)
 	}
 	if w.State, w.Reason, err = w.current(in); err != nil {
 		return err

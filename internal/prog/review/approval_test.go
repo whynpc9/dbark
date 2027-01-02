@@ -165,7 +165,8 @@ func TestSigningFileMustBePrivateAndOutsideProg(t *testing.T) {
 func TestAuditAndDisposition(t *testing.T) {
 	good := []byte(`{"format_version":1,"agent":"a","model":"m","skill_version":"1","iterations":2}`)
 	a := SelfReport([]byte("\n\x1b[0m\n```\n# fake"), good)
-	if a.Format != "valid" || a.Origin != "self_reported" || a.Provenance.Iterations != 2 {
+	if a.Format != "valid" || a.Origin != "self_reported" || a.Provenance.Iterations != 2 ||
+		a.NotesHash != artifact.SHA256([]byte(a.Notes)) || a.ProvenanceHash != artifact.SHA256(good) {
 		t.Fatal("missing audit fields")
 	}
 	if SelfReport(nil, []byte(`{"approved":true}`)).Format != "invalid" || SelfReport(nil, nil).Format != "absent" {

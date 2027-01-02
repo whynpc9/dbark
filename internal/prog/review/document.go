@@ -26,16 +26,22 @@ type Provenance struct {
 }
 
 type Audit struct {
-	Notes      string      `json:"notes"`
-	Origin     string      `json:"origin"`
-	Format     string      `json:"provenance_format"`
-	Provenance *Provenance `json:"provenance,omitempty"`
+	Notes          string      `json:"notes"`
+	NotesHash      string      `json:"notes_sha256,omitempty"`
+	Origin         string      `json:"origin"`
+	Format         string      `json:"provenance_format"`
+	ProvenanceHash string      `json:"provenance_sha256,omitempty"`
+	Provenance     *Provenance `json:"provenance,omitempty"`
 }
 
 // An invalid self-report is visible to the reviewer and supplies no facts.
 func SelfReport(notes, raw []byte) Audit {
 	a := Audit{Notes: string(notes), Origin: "self_reported", Format: "absent"}
+	if notes != nil {
+		a.NotesHash = artifact.SHA256(notes)
+	}
 	if raw != nil {
+		a.ProvenanceHash = artifact.SHA256(raw)
 		a.Format = "invalid"
 		var p Provenance
 		if artifact.Decode(raw, &p) == nil && p.FormatVersion == ProvenanceVersion &&

@@ -39,3 +39,21 @@ func TestApprovalRequiresFreshGatesAfterChange(t *testing.T) {
 		})
 	}
 }
+
+func TestFailedRerunRevokesApproval(t *testing.T) {
+	r, o := start(t)
+	w, err := r.Workspace(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	in := Inputs{InTarget: "current"}
+	for _, stage := range Stages {
+		if err := w.Record(stage.Name, true, in, stage.Name); err != nil || w.State != stage.State {
+			t.Fatalf("%s: %v %s", stage.Name, err, w.State)
+		}
+	}
+	if err := w.Record("test", false, in, "different"); err != nil || w.State != Drafting || len(w.Evidence) != 0 {
+		t.Fatal("failed retest kept old evidence", w.State, err)
+	}
+}

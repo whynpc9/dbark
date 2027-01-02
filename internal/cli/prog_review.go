@@ -69,15 +69,15 @@ func (s *subject) reviewDocument(audit bool) (review.Document, error) {
 		return d, err
 	}
 	if audit {
-		notes, err := s.space.Agent(workspace.NotesFile)
-		if err != nil {
-			notes = []byte("代理说明不可读或超出限制。")
-		}
-		raw, err := s.space.Agent(workspace.ProvenanceFile)
-		if err != nil {
-			raw = []byte("invalid")
-		}
+		notes, notesErr := s.space.Agent(workspace.NotesFile)
+		raw, provenanceErr := s.space.Agent(workspace.ProvenanceFile)
 		d.Audit = review.SelfReport(notes, raw)
+		if notesErr != nil {
+			d.Audit.Notes, d.Audit.NotesHash = "代理说明不可读或超出限制。", ""
+		}
+		if provenanceErr != nil {
+			d.Audit.Format, d.Audit.Provenance, d.Audit.ProvenanceHash = "invalid", nil, ""
+		}
 	}
 	tests, err := s.space.Tests()
 	if err != nil || tests.Hash != s.inputs[workspace.InTests] {
@@ -134,6 +134,9 @@ func (s *subject) reports(d *review.Document) error {
 			r.TargetSHA256 != s.inputs[workspace.InTarget] || r.Registration != s.inputs[workspace.InSandbox] ||
 			!workspace.Matches("compile", r.Inputs, s.inputs) {
 			return artifact.ErrInvalid
+		}
+		for i := range r.Diagnostics {
+			r.Diagnostics[i].Message = "" // Server text may quote a literal.
 		}
 		d.Compile = &r
 	}
