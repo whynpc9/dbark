@@ -1,0 +1,178 @@
+//go:build dm8
+
+package dm8
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"regexp"
+	"strings"
+
+	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/load"
+	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/prog/deploy"
+	"github.com/whynpc9/dbark/internal/prog/review"
+	"github.com/whynpc9/dbark/internal/prog/sandbox"
+)
+
+var plainCreate = regexp.MustCompile(`(?i)^CREATE\s+FUNCTION\s+`)
+
+// The sandbox has already compiled the exact signed file. Insert only a
+// run-specific comment in its header. DM8 preserves this part of the source,
+// even though it rewrites the CREATE prefix in USER_SOURCE.
+func programSQL(u deploy.Unit, raw []byte, mark string) (string, string, error) {
+	if artifact.SHA256(raw) != u.TargetSQLHash || !review.Digest(mark) {
+		return "", "", artifact.ErrInvalid
+	}
+	text := withoutComments(string(raw))
+	header := plainCreate.FindString(text)
+	if header == "" {
+		return "", "", artifact.ErrInvalid
+	}
+	rest := text[len(header):]
+	name := ident(u.Name)
+	if !strings.HasPrefix(rest, name) {
+		n := strings.IndexAny(rest, "( \t\r\n/-")
+		if n <= 0 || !strings.EqualFold(rest[:n], u.Name) {
+			return "", "", artifact.ErrInvalid
+		}
+		name = rest[:n]
+	}
+	tail := rest[len(name):]
+	if len(tail) == 0 || !strings.ContainsAny(tail[:1], "( \t\r\n/-") {
+		return "", "", artifact.ErrInvalid
+	}
+	sent := header + name + " /*dbark_prog_" + mark + "*/" + tail
+	return sent, artifact.SHA256([]byte(afterFunction(sent))), nil
+}
+
+type programStep struct {
+	state    string
+	hash     string
+	physical sql.NullInt64
+}
+
+func (m *migration) programStep(ctx context.Context, id string) (programStep, error) {
+	var s programStep
+	err := m.control.QueryRowContext(ctx, `SELECT STEP_STATE,EXPECTED_HASH,PHYSICAL_ID FROM DDL_STEPS
+		WHERE RUN_ID=? AND STEP_ID=?`, m.owner.RunID, id).Scan(&s.state, &s.hash, &s.physical)
+	if errors.Is(err, sql.ErrNoRows) {
+		return s, artifact.ErrInvalid
+	}
+	if err != nil {
+		return s, errors.Join(load.ErrUnknown, err)
+	}
+	expected, err := m.programs.StepHash(id)
+	if err != nil || s.hash != expected {
+		return s, artifact.ErrInvalid
+	}
+	switch s.state {
+	case "PENDING", "INTENT":
+		if s.physical.Valid {
+			return s, artifact.ErrInvalid
+		}
+	case "EXPECTED":
+		if !s.physical.Valid || s.physical.Int64 <= 0 {
+			return s, artifact.ErrInvalid
+		}
+	default:
+		return s, artifact.ErrInvalid
+	}
+	return s, nil
+}
+
+// Never infer ownership from a matching name, or even matching user SQL.
+// A live object needs the private run mark, exact source, return type,
+// signature and dependency set. A published step must retain its identity.
+func (m *migration) observeProgram(ctx context.Context, u deploy.Unit, s programStep) (int64, error) {
+	var id int64
+	var kind, status string
+	err := m.control.QueryRowContext(ctx, `SELECT OBJECT_ID,OBJECT_TYPE,STATUS FROM USER_OBJECTS WHERE OBJECT_NAME=?`, u.Name).Scan(&id, &kind, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		if s.state == "EXPECTED" {
+			return 0, deploy.ErrConflict
+		}
+		return 0, nil // absent
+	}
+	if err != nil {
+		return 0, errors.Join(load.ErrUnknown, err)
+	}
+	if s.state == "PENDING" || s.state == "" || id <= 0 || kind != "FUNCTION" || status != "VALID" || s.physical.Valid && s.physical.Int64 != id {
+		return 0, deploy.ErrConflict
+	}
+	r, err := readFunction(ctx, m.control, sandbox.Physical{Name: u.Name, ID: id, Kind: sandbox.Function, Valid: true}, m.programs.Statements[u.StableID].SourceHash)
+	if err != nil {
+		return 0, errors.Join(load.ErrUnknown, err)
+	}
+	hash, err := sandbox.ReadbackHash(r)
+	if err != nil || !r.Exists || !r.Valid || !r.SourceStored || hash != u.ReadbackHash {
+		return 0, deploy.ErrConflict
+	}
+	return id, nil // expected
+}
+
+// Compare all spellings, including index and constraint names, before the
+// first intent. The name reserved by the data plan is still subject to the
+// same collision policy as an ordinary mapped table.
+func (m *migration) absentPrograms(ctx context.Context, p deploy.Plan) error {
+	names := map[string]bool{}
+	for _, u := range p.Units {
+		key, err := plan.DM8ProgramKey(u.Name)
+		if err != nil {
+			return err
+		}
+		names[key] = true
+	}
+	rows, err := m.control.QueryContext(ctx, "SELECT OBJECT_NAME FROM USER_OBJECTS")
+	if err != nil {
+		return errors.Join(load.ErrUnknown, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return errors.Join(load.ErrUnknown, err)
+		}
+		key, _ := plan.DM8ProgramKey(name)
+		if names[key] {
+			return deploy.ErrConflict
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return errors.Join(load.ErrUnknown, err)
+	}
+	return nil
+}
+
+func (m *migration) UsePrograms(p *deploy.Proof) { m.programs = p }
+
+// Only a resuming installer may observe a prefix of EXPECTED steps,
+// at most one INTENT, then PENDING. Ordinary verification and cleanup must
+// independently account for every function and every step.
+func (m *migration) programInventory(ctx context.Context) (map[string]int64, error) {
+	if m.programs == nil {
+		return nil, nil
+	}
+	out := map[string]int64{}
+	pending := false
+	for _, u := range m.programs.Plan.Ordered() {
+		s, err := m.programStep(ctx, u.StableID)
+		if err != nil {
+			return nil, err
+		}
+		if pending && s.state != "PENDING" || !m.installing && s.state != "EXPECTED" {
+			return nil, artifact.ErrInvalid
+		}
+		pending = s.state != "EXPECTED"
+		id, err := m.observeProgram(ctx, u, s)
+		if err != nil {
+			return nil, err
+		}
+		if id > 0 {
+			out[u.Name] = id
+		}
+	}
+	return out, nil
+}

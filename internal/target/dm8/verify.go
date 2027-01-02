@@ -122,7 +122,14 @@ func (m *migration) scope(ctx context.Context, p plan.Plan, whole wholeInventory
 			views[o.PhysicalName()] = true
 		}
 	}
+	programs, err := m.programInventory(ctx)
+	if err != nil {
+		return s, err
+	}
 	stepCount := len(viewShapes) + len(entries) + len(whole.retained) + len(whole.current)
+	if m.programs != nil {
+		stepCount += len(m.programs.Plan.Units)
+	}
 	for _, name := range whole.retained {
 		expected[name] = true
 	}
@@ -145,7 +152,7 @@ func (m *migration) scope(ctx context.Context, p plan.Plan, whole wholeInventory
 		}
 		stepCount += len(steps)
 	}
-	rows, err := m.control.QueryContext(ctx, `SELECT OBJECT_NAME,OBJECT_TYPE,STATUS FROM USER_OBJECTS`)
+	rows, err := m.control.QueryContext(ctx, `SELECT OBJECT_NAME,OBJECT_TYPE,STATUS,OBJECT_ID FROM USER_OBJECTS`)
 	if err != nil {
 		return s, err
 	}
@@ -153,7 +160,8 @@ func (m *migration) scope(ctx context.Context, p plan.Plan, whole wholeInventory
 	s.exact = true
 	for rows.Next() {
 		var name, kind, status string
-		if err := rows.Scan(&name, &kind, &status); err != nil {
+		var id int64
+		if err := rows.Scan(&name, &kind, &status, &id); err != nil {
 			return s, err
 		}
 		if status != "VALID" {
@@ -161,6 +169,11 @@ func (m *migration) scope(ctx context.Context, p plan.Plan, whole wholeInventory
 		}
 		switch kind {
 		case "INDEX", "CONSTRAINT":
+		case "FUNCTION":
+			if id <= 0 || programs[name] != id {
+				s.exact = false
+			}
+			delete(programs, name)
 		case "VIEW":
 			if !views[name] {
 				s.exact = false
@@ -186,7 +199,7 @@ func (m *migration) scope(ctx context.Context, p plan.Plan, whole wholeInventory
 	if err := rows.Close(); err != nil {
 		return s, err
 	}
-	if len(expected) != 0 || len(sequences) != 0 || len(views) > 0 {
+	if len(expected) != 0 || len(sequences) != 0 || len(views) > 0 || len(programs) > 0 {
 		s.exact = false
 	}
 	var jobs, gens, ddl, invalid int
@@ -213,6 +226,14 @@ func (m *migration) Inventory(ctx context.Context, r load.Run, p plan.Plan, seal
 	var result verify.Inventory
 	if err := m.Check(ctx); err != nil {
 		return result, err
+	}
+	if m.programs != nil {
+		if err := m.programGuard(ctx); err != nil {
+			return result, err
+		}
+		if err := m.checkWriters(ctx, m.control, p, r.Tables); err != nil {
+			return result, err
+		}
 	}
 	if r.Identity != m.owner {
 		return result, artifact.ErrInvalid

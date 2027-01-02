@@ -13,6 +13,7 @@ import (
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/profile"
+	"github.com/whynpc9/dbark/internal/prog/deploy"
 	"github.com/whynpc9/dbark/internal/verify"
 )
 
@@ -108,6 +109,10 @@ func cleanup(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return transferError(stderr, err, Blocked)
 	}
 	defer dst.Close()
+	proof, err := deploy.Read(paths.dir, c.Security.EncryptionKeyEnv, b, in.Plan)
+	if err != nil || verify.AttachPrograms(dst, proof) != nil {
+		return transferError(stderr, artifact.ErrInvalid, Unsafe)
+	}
 	actions, err := dst.InspectCleanup(ctx, in)
 	if err != nil {
 		return transferError(stderr, err, Recoverable)

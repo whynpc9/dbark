@@ -24,6 +24,7 @@ const (
 )
 
 var (
+	ErrAbsent     = errors.New("absent: function not found after creation. Check privileges and resume the same deployment")
 	ErrEmpty      = errors.New("no approved programs to deploy")
 	ErrDependency = errors.New("a required routine is absent, unapproved or cyclic")
 	ErrConflict   = errors.New("conflicting: a target name or catalog entry does not belong to this deployment")
@@ -39,6 +40,7 @@ type Unit struct {
 	Needs         []string `json:"depends_on"`
 	TargetSQLHash string   `json:"target_sql_hash"`
 	ReviewHash    string   `json:"review_hash"`
+	ApprovalHash  string   `json:"approval_hash"`
 	Signer        string   `json:"signer_sha256"`
 	Approver      string   `json:"approver"`
 	Method        string   `json:"approval_method"`
@@ -109,7 +111,7 @@ func Build(c Contract, p plan.Plan) (Plan, error) {
 		if !ok || u.Kind != inventory.ScalarFunction || e.Kind != "sql_scalar_function" || e.Decision != plan.Excluded ||
 			e.Exclusion == nil || !e.Exclusion.Approved || e.Names == nil || u.Name != e.PhysicalName() ||
 			!review.Digest(u.StableID) || !review.Digest(u.TargetSQLHash) || !review.Digest(u.ReviewHash) ||
-			!review.Digest(u.Signer) || !review.Name(u.Approver) || u.Method != review.Interactive && u.Method != review.Signed ||
+			!review.Digest(u.ApprovalHash) || !review.Digest(u.Signer) || !review.Name(u.Approver) || u.Method != review.Interactive && u.Method != review.Signed ||
 			!review.Digest(u.ReadbackHash) || u.Needs == nil {
 			return Plan{}, artifact.ErrInvalid
 		}
