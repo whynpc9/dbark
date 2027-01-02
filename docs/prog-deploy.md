@@ -1,18 +1,18 @@
-# 审阅、批准和部署函数与存储过程
+# 审阅、批准和部署函数、过程与 DML 触发器
 
-适用于 [SQL Server → DM8 的程序工作区](prog.md)，对应 [#37](https://github.com/whynpc9/dbark/issues/37) 和 [#38](https://github.com/whynpc9/dbark/issues/38)。例子假定在迁移目录下操作，配置为 `migration.yaml`，程序工作区在 `prog/`，数据迁移运行目录在 `run/`。例子中的摘要都要换成自己独立复核的值。
+适用于 [SQL Server → DM8 的程序工作区](prog.md)，对应 [#37](https://github.com/whynpc9/dbark/issues/37)、[#38](https://github.com/whynpc9/dbark/issues/38) 和 [#39](https://github.com/whynpc9/dbark/issues/39)。例子假定在迁移目录下操作，配置为 `migration.yaml`，程序工作区在 `prog/`，数据迁移运行目录在 `run/`。例子中的摘要都要换成自己独立复核的值。
 
 ## 分工与前提
 
 - 代理在隔离环境中编写译文和用例，只能取得沙箱和源端测试库凭据。完成双侧测试后运行 `prog release` 交还对象。若采用[生产源只读测试](prog-readonly.md)，代理编译后就交还对象，由操作员批准和执行测试。`done` 表示代理已完成其工作。后面的批准、打包和部署都由人掌握，不能携带 `--claim`。
 - 审批人在可信环境中检查工作区和配置，保管签名密钥或用于交互批准的迁移密钥。部署人保管可信公钥指纹、迁移密钥、数据迁移运行目录和最终目标账号。禁止把这些内容挂到代理能访问的位置。**同一系统账号下能读取密钥的代理在技术上可以伪造批准**，也可以操作伪终端。现场须用分开的账号或隔离环境，按需移交工作区。文件锁、摘要和确认提示都不能替代这层隔离。
 - 代理环境外仍应按敏感材料保管工作区。可以只用本地模型，也可以由人编写相同的文件，运行相同的检查。所有命令都在本地执行，不需要接入模型服务。
-- 盘点和起草可以使用有阻断项的数据计划。打包需要能执行的全量计划，每个准备另行部署的函数和过程须先按[数据迁移的逐项排除流程](../evidence/scope/README.md)获得批准，保留计划里的对象编号和目标名。这样数据装载只处理已经核准的表等对象。`prog exclude` 则表示程序本身不迁移，两种排除的作用不同。
-- 建议从初始化工作区时就使用最终数据计划。更换计划应重新执行 `prog workspace init`，重新检查、编译、测试、审阅和批准。先部署才能建表或建视图的函数不适用此流程。当前阶段为 `after_full`，不解除表或视图的依赖阻断。
+- 盘点和起草可以使用有阻断项的数据计划。打包需要能执行的全量计划，每个准备另行部署的程序须先按[数据迁移的逐项排除流程](../evidence/scope/README.md)获得批准，保留计划里的对象编号和目标名。这样数据装载只处理已经核准的表等对象。`prog exclude` 则表示程序本身不迁移，两种排除的作用不同。
+- 建议从初始化工作区时就使用最终数据计划。更换计划应重新执行 `prog workspace init`，重新检查、编译、测试、审阅和批准。先部署才能建表或建视图的函数不适用此流程。当前阶段为 `after_full`。仅在[独立审阅数据阶段的延期](prog-triggers.md#先分开两次批准)后，才可先装载触发器的宿主。触发器仍须独立通过多行测试和发布审批。
 
 ## 分对象审阅
 
-代理可以写 `disposition.json`。没有这个文件时默认采用 `translate`。重写实现可用 `reimplement`。行为差异目录为 2。新提议使用 2 版格式。策略、影响范围和逐项授权见[过程及行为差异](prog-procedures.md#处置与差异)。
+代理可以写 `disposition.json`。没有这个文件时默认采用 `translate`。重写实现可用 `reimplement`。行为差异目录为 3。新提议使用 2 版格式。策略、影响范围和逐项授权见[过程及行为差异](prog-procedures.md#处置与差异)。
 
 ```json
 {"format_version":2,"strategy":"translate","reason":"保留原函数行为","differences":[]}
@@ -60,7 +60,7 @@ dbark prog approve dbo.fn_total --approver reviewer \
 
 存在逐项决定时，签名命令还须重复指定 `--approve-item 摘要`，对应审阅包 `item_approvals` 中逐条独立核对的决定。未给、重复或多给的决定都会被拒绝。`manual_only` 要以 `migrated_verified` 结束，须为每个分诊风险批准测试策略并重跑全部用例。只有用例再次观察到完全一致的已批差异，结果才是 `equal_under_approved_diff`。
 
-未提供用例且没有测试证据、豁免和例外提议时，可走[仅编译审批](prog-procedures.md#仅编译过程)。先由人单独确认“未经差分测试”，再给 `review` 和 `approve` 都加 `--compiled-only`。系统只复核沙箱中的真实对象，不运行测试。无法用此选项把失败或缺证据的测试改为通过。禁止与 `--production-readonly` 同用。
+函数和过程未提供用例且没有测试证据、豁免和例外提议时，可走[仅编译审批](prog-procedures.md#仅编译过程)。先由人单独确认“未经差分测试”，再给 `review` 和 `approve` 都加 `--compiled-only`。系统只复核沙箱中的真实对象，不运行测试。无法用此选项把失败或缺证据的测试改为通过。禁止与 `--production-readonly` 同用。
 
 批准记录在 `results/approve.json`，包含审批人、时间、方式、签名、公钥、批准的差异清单，以及下列输入。
 
@@ -81,9 +81,9 @@ dbark prog approve dbo.fn_total --approver reviewer \
 dbark prog bundle --trusted-signer "$REVIEWER_PUB_SHA256" --json
 ```
 
-只用交互批准时省略 `--trusted-signer`。有多位签名人时逐个重复提供。核对 `prog/prog-plan.json` 后独立保存 `prog_plan_hash`。包按 `stable_id` 排列对象和部署单元，按依赖分层，同层按编号排序。没有已批准单元、依赖未批准、已测试对象依赖仅编译对象、依赖成环、映射冲突或签名不可信都会阻断。包内有批准摘要和预期目录摘要，不携带可执行 SQL、用例、真实样本、密钥或代理说明。部署时仍需要完整的工作区。
+只用交互批准时省略 `--trusted-signer`。有多位签名人时逐个重复提供。核对 `prog/prog-plan.json` 后独立保存 `prog_plan_hash`。包按 `stable_id` 排列对象和部署单元，先安排非触发器的所有依赖层，同层先函数后过程，同类按稳定编号排序。最后按触发器之间的依赖部署，下游先于上游。非触发器依赖晚期触发器时拒绝部署。没有已批准单元、依赖未批准、已测试对象依赖仅编译对象、依赖成环、映射冲突或签名不可信都会阻断。包内有批准摘要和预期目录摘要，不携带可执行 SQL、用例、真实样本、密钥或代理说明。部署时仍需要完整的工作区。
 
-首次部署前，数据运行须通过 `dbark verify` 的 `full` 独立核对并达到 `READY_FOR_CUTOVER`。保持源冻结或使用同一封存包。目标为本次数据运行专用的 DM8 命名空间，账号须有 `CREATE PROCEDURE` 权限。应用连接、授权和业务写入都应保持关闭。工具检查目标身份、当前模式及所属账号、运行归属、对象授权和已装载行的写入事务。它无法代替现场对高权限账号及外部连接的管控。
+首次部署前，数据运行须通过 `dbark verify` 的 `full` 独立核对并达到 `READY_FOR_CUTOVER`。保持源冻结或使用同一封存包。目标为本次数据运行专用的 DM8 命名空间，部署函数和过程需有 `CREATE PROCEDURE` 权限，部署触发器需有 `CREATE TRIGGER` 权限。应用连接、授权和业务写入都应保持关闭。工具检查目标身份、当前模式及所属账号、运行归属、对象授权和已装载行的写入事务。它无法代替现场对高权限账号及外部连接的管控。
 
 ```sh
 dbark prog deploy --run-dir run --config migration.yaml \
@@ -96,7 +96,7 @@ dbark prog report --json
 
 使用封存包时，在 `prog deploy` 中将 `--plan`、`--capture` 和 `--freeze-evidence` 一起换成 `--package 目录`。首次登记后同一数据运行只能继续同一份程序计划。所有待部署的对象应先完成批准，再登记最终的包。不要在恢复期间重编译、修改工作区、更换签名或清理沙箱。
 
-部署会再次核对批准、用例、依赖和数据计划。发出每个 DDL 前重读对应的 `target.sql`，只允许与批准类型一致的普通 `CREATE FUNCTION` 或 `CREATE PROCEDURE`。CLI 在程序名之后插入本次运行专有的随机注释，以便在回包丢失后核实归属。不会覆盖、删除或接管同名对象。每步都要回读有效性、实体编号、源文本、签名和依赖。所有步骤都成功后再次独立检查数据运行的完整结构、范围和全量内容，复核通过才能恢复 `READY_FOR_CUTOVER`。
+部署会再次核对批准、用例、依赖和数据计划。发出每个 DDL 前重读对应的 `target.sql`，只允许与批准类型一致的普通 `CREATE FUNCTION`、`CREATE PROCEDURE` 或 `CREATE TRIGGER`。CLI 在程序名之后插入本次运行专有的随机注释，以便在回包丢失后核实归属。不会覆盖、删除或接管同名对象。每步都要回读有效性、实体编号、源文本、签名和依赖。触发器还要核对宿主、事件、时机、粒度和启用状态。所有步骤都成功后再次独立检查数据运行的完整结构、范围和全量内容，复核通过才能恢复 `READY_FOR_CUTOVER`。
 
 ## 中断后如何继续
 
@@ -120,4 +120,4 @@ dbark prog report --json
 | `excluded_approved` | 已有人批准不迁移该程序 |
 | `blocked` | 未完成批准、部署或复核，或超出支持范围，原因见 `pending` |
 
-只有数据运行就绪、验证依据有效并且逐项处置完切换清单，才能由现场负责人决定切换。程序权限、应用行为与业务验收须单独检查。过程部署不执行过程调用。触发器和前置依赖包超出本篇范围。实测环境和恢复记录见[函数部署证据](../evidence/programmability/dm8/deploy.md)和[过程部署证据](../evidence/programmability/procedures.md)。
+只有数据运行就绪、验证依据有效并且逐项处置完切换清单，才能由现场负责人决定切换。程序权限、应用行为与业务验收须单独检查。部署时不执行过程调用或触发器测试 DML。前置依赖包超出本篇范围。实测环境和恢复记录见[函数部署证据](../evidence/programmability/dm8/deploy.md)、[过程部署证据](../evidence/programmability/procedures.md)和[触发器证据](../evidence/programmability/triggers.md)。

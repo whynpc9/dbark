@@ -15,7 +15,7 @@ import (
 
 var (
 	ErrProcedure = errors.New("this procedure is outside the isolated test subset")
-	ErrFixtures  = errors.New("procedure tests need dedicated empty twin tables without additional side effects")
+	ErrFixtures  = errors.New("procedure and trigger tests need dedicated empty twin tables without additional side effects")
 )
 
 // Procedure checks the exact inspected source, including paths the submitted
@@ -202,11 +202,22 @@ func (s *Session) procedureTables(ctx context.Context) error {
 		len(s.expected.Routines[0].Dependencies) != len(s.tables) {
 		return ErrProcedure
 	}
+	for _, t := range s.tables {
+		if !slices.ContainsFunc(s.expected.Routines[0].Dependencies, func(d inventory.Dependency) bool {
+			return d.StableID == t.StableID && d.Schema == t.Schema && d.Name == t.Name
+		}) {
+			return ErrFixtures
+		}
+	}
+	return s.effectTables(ctx)
+}
+
+func (s *Session) effectTables(ctx context.Context) error {
+	if len(s.expected.Tables) != len(s.tables) {
+		return ErrFixtures
+	}
 	for i, t := range s.tables {
-		if t.prepare != "" || t.seed != nil || t.rows != 0 ||
-			!slices.ContainsFunc(s.expected.Routines[0].Dependencies, func(d inventory.Dependency) bool {
-				return d.StableID == t.StableID && d.Schema == t.Schema && d.Name == t.Name
-			}) {
+		if t.prepare != "" || t.seed != nil || t.rows != 0 {
 			return ErrFixtures
 		}
 		for _, f := range t.Columns {
@@ -233,7 +244,7 @@ func (s *Session) procedureTables(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if allowed != 1 || len(s.expected.Tables) <= i || s.expected.Tables[i].StableID != t.StableID {
+		if allowed != 1 || s.expected.Tables[i].StableID != t.StableID || s.expected.Tables[i].Schema != t.Schema || s.expected.Tables[i].Name != t.Name {
 			return ErrFixtures
 		}
 	}

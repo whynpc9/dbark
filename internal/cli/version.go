@@ -71,14 +71,14 @@ func versionInfo(verbose bool) versionResult {
 	}
 	if verbose {
 		v.Build = b
-		v.Protocols = map[string]int{"cli": 1, "config": 1, "inventory": catalog.FormatVersion, "plan": plan.FormatVersion, "capture": capture.FormatVersion, "package": spool.Version, "run": load.FormatVersion, "recovery": load.RecoveryVersion, "canonical": 2, "postgresql_canonical": 3, "postgresql_inventory": catalog.PostgresStructureVersion, "postgresql_plan": plan.PostgresStructureVersion, "cross_plan": plan.CrossVersion, "oceanbase_plan": plan.OceanBaseVersion, "verify": verify.FormatVersion,
+		v.Protocols = map[string]int{"cli": 1, "config": 1, "inventory": catalog.FormatVersion, "plan": plan.FormatVersion, "deferred_triggers": plan.DeferredTriggerVersion, "capture": capture.FormatVersion, "package": spool.Version, "run": load.FormatVersion, "recovery": load.RecoveryVersion, "canonical": 2, "postgresql_canonical": 3, "postgresql_inventory": catalog.PostgresStructureVersion, "postgresql_plan": plan.PostgresStructureVersion, "cross_plan": plan.CrossVersion, "oceanbase_plan": plan.OceanBaseVersion, "verify": verify.FormatVersion,
 			"outline": outline.FormatVersion, "prog_inventory": inventory.FormatVersion, "prog_triage": triage.FormatVersion, "prog_exclusions": triage.ExclusionVersion,
 			"prog_workspace": workspace.FormatVersion, "prog_context": progctx.FormatVersion, "prog_samples": samples.FormatVersion, "prog_lint": lint.ReportVersion, "prog_compile": sandbox.CompileVersion, "prog_sandbox": sandbox.RegistryVersion, "prog_status": StatusVersion,
 			"prog_plan": deploy.PlanVersion, "prog_deployment": deploy.ProofVersion, "prog_report": deploy.ReportVersion,
 			"prog_review": review.DocumentVersion, "prog_approval": review.Version, "prog_provenance": review.ProvenanceVersion,
 			"prog_disposition": disposition.FormatVersion, "prog_difference_catalog": disposition.CatalogVersion, "prog_consents": disposition.ConsentVersion, "prog_scalar_case": difftest.ScalarCaseVersion,
-			"prog_case": difftest.CaseVersion, "prog_test": difftest.ReportVersion, "prog_diagnosis": difftest.DiagnosisVersion, "prog_waivers": difftest.WaiverVersion, "prog_twin": twin.RegistrationVersion,
-			"prog_readonly_approval": readonly.ApprovalVersion}
+			"prog_case": difftest.CaseVersion, "prog_procedure_case": difftest.ProcedureCaseVersion, "prog_trigger_case": difftest.TriggerCaseVersion, "prog_test": difftest.ReportVersion, "prog_diagnosis": difftest.DiagnosisVersion, "prog_waivers": difftest.WaiverVersion, "prog_twin": twin.RegistrationVersion,
+			"prog_difftest_rules": difftest.RulesVersion, "prog_readonly_approval": readonly.ApprovalVersion}
 	}
 	return v
 }

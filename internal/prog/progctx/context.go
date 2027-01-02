@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	FormatVersion = 4
+	FormatVersion = 5
 	// MaxBytes keeps the context readable for a model in one piece.
 	MaxBytes = 256 << 10
 )
@@ -236,7 +236,7 @@ func Build(in Input) (Context, error) {
 	if in.Header != nil {
 		c.Target.Header = in.Header(c.Target)
 	}
-	for _, d := range o.Dependencies {
+	for _, d := range in.Inventory.RuntimeDependencies(o) {
 		if !SandboxDependency(o.StableID, d) {
 			continue
 		}
@@ -248,7 +248,13 @@ func Build(in Input) (Context, error) {
 			c.Routines = append(c.Routines, Routine{StableID: d.StableID, Source: callee.QualifiedName, Target: c.routine(in, callee)})
 			continue
 		}
+		if o.Kind == inventory.Trigger && o.Trigger != nil && d.Kind == "view" && d.StableID == o.Trigger.TableID {
+			continue // add the planned view after every physical table
+		}
 		c.relation(in, d)
+	}
+	if o.Kind == inventory.Trigger {
+		c.trigger(in)
 	}
 	if c.Target.Name != "" {
 		for _, e := range in.Plan.Objects {

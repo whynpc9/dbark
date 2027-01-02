@@ -34,8 +34,11 @@ func (t *programTrial) table(o difftest.Table) string {
 // explicit identity value moves the counter and no rollback moves it back, so
 // an empty table also gets its counter reset.
 func (t *programTrial) Begin(ctx context.Context) error {
-	if t.contract.Procedure != nil {
-		if t.contract.Procedure.Marker == "" {
+	if err := t.checkTriggers(ctx, nil); err != nil {
+		return err
+	}
+	if t.contract.HasEffects() {
+		if t.markerName() == "" {
 			return difftest.ErrObservation
 		}
 		var n int64
@@ -67,7 +70,7 @@ func (t *programTrial) Begin(ctx context.Context) error {
 func (t *programTrial) End(ctx context.Context) error { return t.Begin(ctx) }
 
 func (t *programTrial) Run(ctx context.Context, c difftest.Call) (out difftest.Outcome, err error) {
-	if t.contract.Procedure != nil {
+	if t.contract.HasEffects() {
 		return t.procedure(ctx, c)
 	}
 	// A switched-on option would outlive the transaction. Each insert turns

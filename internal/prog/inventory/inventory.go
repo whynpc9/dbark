@@ -103,6 +103,7 @@ type Session struct {
 }
 
 type TriggerInfo struct {
+	TransitionRules   string   `json:"transition_rules,omitempty"`
 	TableID           string   `json:"table_id,omitempty"`
 	Timing            string   `json:"timing"`
 	Level             string   `json:"level"`

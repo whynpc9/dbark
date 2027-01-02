@@ -99,3 +99,23 @@ func TestReviewWithholdsSensitiveDispositionText(t *testing.T) {
 		t.Fatal("rendering mutated the signed proposal")
 	}
 }
+
+func TestTriggerReviewBindsMeasuredCountsWithoutRows(t *testing.T) {
+	e := &difftest.TriggerEvidence{TableID: "view_id", SettingsHash: strings.Repeat("e", 64), Tables: []string{"lines_id", "audit_id"}, Events: []string{"insert"}, Timing: "instead_of", Level: "statement"}
+	k := difftest.CaseResult{Name: "multiple", Verdict: difftest.Equal, Executed: []difftest.StatementCount{{Event: "insert", Affected: 2}},
+		Source: []difftest.Observed{{Kind: "trigger", Effects: &difftest.EffectSummary{Tables: []difftest.Digest{{Hash: "do-not-project"}}}}}}
+	s := SummarizeTest(difftest.Report{Trigger: e, Cases: []difftest.CaseResult{k}})
+	if s.Trigger != e || !slices.Equal(s.Cases[0].Executed, k.Executed) {
+		t.Fatal("incomplete proof")
+	}
+	d := Document{Test: s}
+	js, md, err := d.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{string(js), string(md)} {
+		if !strings.Contains(v, "view_id") || !strings.Contains(v, "audit_id") || !strings.Contains(v, e.SettingsHash) || !strings.Contains(v, "affected") || strings.Contains(v, "do-not-project") {
+			t.Fatal("incorrect review projection")
+		}
+	}
+}

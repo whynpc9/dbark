@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -156,6 +157,11 @@ security: {encryption_key_env: KEY35}
 			for _, c := range o.Changes {
 				changes = append(changes, config.StructureApproval{ObjectID: c.ObjectID, Column: c.Column, Action: c.Action, Approval: config.Approval{Ref: "DB-35", Hash: c.Hash}})
 			}
+			// A trigger's host is blocked until the separate data-phase
+			// exclusions are reviewed. Only skip this first draft here.
+			if triggerHost(o, got.Objects) {
+				continue
+			}
 			if o.Kind == "table" && o.Decision != plan.Auto {
 				done = false
 				if o.Decision != plan.OverrideRequired || round == 3 {
@@ -189,4 +195,9 @@ func appendTo(t *testing.T, path, text string) (restore func()) {
 	old := readFile(t, path)
 	writeFile(t, path, []byte(old+text))
 	return func() { writeFile(t, path, []byte(old)) }
+}
+
+func triggerHost(o plan.Entry, entries []plan.Entry) bool {
+	return (o.Kind == "table" || o.Kind == "view") && slices.Contains(o.Features, "dependent_object") &&
+		slices.ContainsFunc(entries, func(t plan.Entry) bool { return t.Kind == "sql_trigger" && t.Parent == o.Name && t.Schema == o.Schema })
 }

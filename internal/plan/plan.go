@@ -91,6 +91,7 @@ type Chunking struct {
 // Contract is the complete semantic hash input. The linear DAG and primary
 // keys are ordered. Object discovery order has no meaning.
 type Contract struct {
+	DeferredTriggers  *DeferredTriggers   `json:"deferred_triggers,omitempty"`
 	ViewOrder         []string            `json:"view_order,omitempty"`
 	FormatVersion     int                 `json:"format_version"`
 	Rules             string              `json:"rules"`
@@ -122,7 +123,7 @@ type Plan struct {
 
 func Build(inv catalog.Inventory, c config.Config, r profile.Report) (Plan, error) {
 	d := routes[endpoints{c.Source.Kind, c.Target.Kind}]
-	return build(inv, c, r, d.version(inv.FormatVersion))
+	return build(inv, c, r, d.version(inv.FormatVersion), true)
 }
 
 // Rebuild never upgrades a previously approved plan during capture,
@@ -131,13 +132,17 @@ func (p Plan) Rebuild(inv catalog.Inventory, c config.Config, r profile.Report) 
 	if p.FormatVersion == 1 && p.Source.Kind == "" && p.Target.Kind == "" {
 		p.Source.Kind, p.Target.Kind = c.Source.Kind, c.Target.Kind
 	}
-	if !p.knownVersion() || p.Source.Kind != c.Source.Kind || p.Target.Kind != c.Target.Kind {
+	if !p.knownVersion() || p.Source.Kind != c.Source.Kind || p.Target.Kind != c.Target.Kind || p.DeferredTriggers != nil && !p.validScope() {
 		return Plan{}, artifact.ErrInvalid
 	}
-	return build(inv, c, r, p.FormatVersion)
+	next, err := build(inv, c, r, p.FormatVersion, p.DeferredTriggers != nil)
+	if err == nil && !p.DeferredTriggers.equal(next.DeferredTriggers) {
+		return Plan{}, artifact.ErrInvalid
+	}
+	return next, err
 }
 
-func build(inv catalog.Inventory, c config.Config, r profile.Report, version int) (Plan, error) {
+func build(inv catalog.Inventory, c config.Config, r profile.Report, version int, deferTriggers bool) (Plan, error) {
 	route := routes[endpoints{c.Source.Kind, c.Target.Kind}]
 	rules := route.rule(version, len(c.Policy.Transformations) > 0)
 	if rules == "" || version >= CrossVersion && inv.FormatVersion != route.inventory {
@@ -270,6 +275,9 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 	}
 	target := dm8Target(c.Target.Namespace, r, included, version, rules)
 	p.Target = target
+	if deferTriggers {
+		p.DeferredTriggers = p.triggerDeferrals(entries)
+	}
 	if version >= StructureVersion && !p.structures(entries) {
 		p.Blockers = append(p.Blockers, "unmatched_structure_approval")
 		p.Executable = false
@@ -311,7 +319,7 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 		if entry.Kind == "sequence" && entry.Counter != nil {
 			ddl = entry.SequenceDDL()
 		} else if o.Rule == nil && entry.Conversion == nil {
-			ddl, reasons = tableDDL(target.Namespace, entry.Physical(), entry.Layout, entry.Counter, nil, version, entry.Direct != nil, entry.Spool)
+			ddl, reasons = tableDDL(target.Namespace, p.dataTable(entry), entry.Layout, entry.Counter, nil, version, entry.Direct != nil, entry.Spool)
 		}
 		for _, reason := range entry.Reasons {
 			if !slices.Contains(reasons, reason) {
@@ -486,7 +494,7 @@ func (c Contract) table(o Entry, seed *int64) (string, error) {
 		}
 		return ddl, nil
 	}
-	sql, reasons := tableDDL(c.Target.Namespace, o.Physical(), o.Layout, o.Counter, seed, c.FormatVersion, o.Direct != nil, o.Spool)
+	sql, reasons := tableDDL(c.Target.Namespace, c.dataTable(o), o.Layout, o.Counter, seed, c.FormatVersion, o.Direct != nil, o.Spool)
 	if len(reasons) > 0 {
 		return "", artifact.ErrInvalid
 	}

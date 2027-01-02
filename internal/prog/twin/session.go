@@ -70,14 +70,14 @@ func (s *Session) seed(ctx context.Context, name string) (*seed, error) {
 
 // Session is the source side of a test.
 type Session struct {
-	db             *sql.DB
-	conn           *sql.Conn
-	reg            Registration
-	root           *workspace.Root
-	contract       *difftest.Contract
-	expected       Expected
-	tables         []table
-	procedureReady bool
+	db           *sql.DB
+	conn         *sql.Conn
+	reg          Registration
+	root         *workspace.Root
+	contract     *difftest.Contract
+	expected     Expected
+	tables       []table
+	effectsReady bool
 }
 
 // Open connects with the twin's credential only and proves which database it
@@ -133,7 +133,7 @@ func (s *Session) Begin(ctx context.Context) error {
 		return err
 	}
 	s.tables = nil
-	s.procedureReady = false
+	s.effectsReady = false
 	for _, t := range s.contract.Tables {
 		v := table{Table: t, name: catalog.QuoteSQLServer(t.Schema) + "." + catalog.QuoteSQLServer(t.Name)}
 		var triggers int
@@ -155,7 +155,7 @@ func (s *Session) Begin(ctx context.Context) error {
 		if v.rows > maxRows {
 			return ErrTooLarge
 		}
-		if triggers > 0 {
+		if triggers > 0 && s.contract.Trigger == nil {
 			v.prepare += "DISABLE TRIGGER ALL ON " + v.name + ";"
 		}
 		if checks.Valid {
@@ -166,11 +166,19 @@ func (s *Session) Begin(ctx context.Context) error {
 		}
 		s.tables = append(s.tables, v)
 	}
-	if s.contract.Procedure != nil {
+	if s.contract.Trigger != nil {
+		if err := s.triggerBindings(ctx); err != nil {
+			return err
+		}
+		if err := s.effectTables(ctx); err != nil {
+			return err
+		}
+		s.effectsReady = true
+	} else if s.contract.Procedure != nil {
 		if err := s.procedureTables(ctx); err != nil {
 			return err
 		}
-		s.procedureReady = true
+		s.effectsReady = true
 	}
 	return nil
 }
@@ -198,12 +206,17 @@ func (s *Session) End(ctx context.Context) error {
 			return ErrDirty
 		}
 	}
+	if s.contract.Trigger != nil {
+		if err := s.triggerBindings(ctx); err != nil {
+			return err
+		}
+	}
 	return matches(ctx, s.db, s.expected)
 }
 
 // Run executes one case in a transaction that always rolls back.
 func (s *Session) Run(ctx context.Context, c difftest.Call) (out difftest.Outcome, err error) {
-	if s.contract.Procedure != nil {
+	if s.contract.HasEffects() {
 		return s.procedure(ctx, c)
 	}
 	if _, err := s.conn.ExecContext(ctx, "BEGIN TRANSACTION"); err != nil {

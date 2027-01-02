@@ -166,6 +166,8 @@ func bindReferences(objects []Entry) {
 			b := Binding{Dependency: dep, Status: "mapped"}
 			dst := byID[dep.ObjectID]
 			switch {
+			case o.Kind == "sql_trigger" && dep == (catalog.Dependency{Kind: catalog.TriggerTransition}):
+				b.Status = "trigger_local"
 			case dep.ObjectID == "" || dep.Kind == catalog.AmbiguousFunction:
 				b.Status = "unresolved"
 			case dst == nil:

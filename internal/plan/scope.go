@@ -215,6 +215,9 @@ func (p Contract) decideScope(objects []catalog.Object) ([]Entry, *Approval, []s
 // Check the typed projection before rendering or using it. Live execution
 // additionally rebuilds the inventory and all decisions from the configuration.
 func (p Plan) validScope() bool {
+	if p.DeferredTriggers != nil && (p.FormatVersion < ViewVersion || p.Source.Kind != "sqlserver" || p.Target.Kind != "dm8") {
+		return false
+	}
 	if p.FormatVersion < ViewVersion && (len(p.ViewOrder) > 0 || len(p.Policy.ViewOverrides) > 0 || p.Verification.Views != "" || slices.ContainsFunc(p.Objects, func(o Entry) bool { return o.View != nil || o.Conversion != nil })) {
 		return false
 	}
@@ -277,6 +280,9 @@ func (p Plan) validScope() bool {
 	}
 	want, prefix, blockers, err := p.decideScope(objects)
 	if err != nil || !reflect.DeepEqual(prefix, p.Scope.Prefix) || p.Executable && len(blockers) != 0 {
+		return false
+	}
+	if p.DeferredTriggers != nil && !p.DeferredTriggers.equal(p.triggerDeferrals(want)) {
 		return false
 	}
 	if p.FormatVersion >= StructureVersion && !p.structures(want) && p.Executable {

@@ -10,7 +10,7 @@ import (
 )
 
 // DiagnosisVersion covers results/diagnosis_*.json.
-const DiagnosisVersion = 3
+const DiagnosisVersion = 4
 
 // The sides that can run alone.
 const (
@@ -66,7 +66,7 @@ func (d Diagnosis) Complete() bool { return d.Status == "diagnosed" }
 // no say here.
 func (c *Contract) Diagnose(ctx context.Context, s Suite, name string, side Side) (Diagnosis, error) {
 	protect, _ := side.(protectedSource)
-	if protect != nil && (name != SourceOnly || c.Procedure != nil || len(c.Tables) != 0 || protect.ReadonlyApprovalHash() == "") {
+	if protect != nil && (name != SourceOnly || c.HasEffects() || len(c.Tables) != 0 || protect.ReadonlyApprovalHash() == "") {
 		return Diagnosis{}, artifact.ErrInvalid
 	}
 	d := Diagnosis{FormatVersion: DiagnosisVersion, Kind: "single_side_diagnosis", Status: "diagnosis_incomplete", Rules: Rules, StableID: c.StableID, Side: name,
@@ -90,7 +90,7 @@ func (c *Contract) Diagnose(ctx context.Context, s Suite, name string, side Side
 	for _, k := range s.Cases {
 		var list []Outcome
 		for i := 0; i < Repetitions && !stopped; i++ {
-			o, err := side.Run(ctx, Call{k.Arguments, k.Omitted, k.Rows})
+			o, err := side.Run(ctx, k.call())
 			if err != nil {
 				return d, err
 			}
@@ -122,7 +122,7 @@ func (c *Contract) alone(k Case, name string, list []Outcome) string {
 	if reason := c.unusable(k, name, list); reason != "" {
 		return reason
 	}
-	if c.Procedure != nil {
+	if c.HasEffects() {
 		return c.procedureAlone(k, name, list)
 	}
 	all := results(list)

@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	DocumentVersion   = 3
+	DocumentVersion   = 4
 	ProvenanceVersion = 1
 )
 

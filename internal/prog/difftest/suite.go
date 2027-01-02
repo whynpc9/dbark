@@ -39,6 +39,7 @@ type Case struct {
 	Arguments  []any
 	Omitted    []bool
 	Rows       [][][]any // per contract table, full rows
+	DML        []DML
 	Observe    map[string]bool
 	Sets       []string // one order policy per expected result set
 	CountParam string   // source OUTPUT parameter, empty for the statement count
@@ -134,12 +135,14 @@ func (p *parser) parse(text []byte) {
 	top := p.fields(doc.Content[0], "format_version", "object", "cases")
 	version := strconv.Itoa(ScalarCaseVersion)
 	if p.procedure() {
-		version = strconv.Itoa(CaseVersion)
+		version = strconv.Itoa(ProcedureCaseVersion)
+	} else if p.contract.Trigger != nil {
+		version = strconv.Itoa(TriggerCaseVersion)
 	}
 	if v := top["format_version"]; v == nil || v.ShortTag() != "!!int" || v.Value != version {
 		p.fail(v, "unsupported_format_version", "", "use format_version "+version+" for this object kind")
 	}
-	if v := top["object"]; v == nil || !named(v.Value, p.contract.Schema, p.contract.Name) {
+	if v := top["object"]; v == nil || v.ShortTag() != "!!str" || !p.contract.namedObject(v.Value) {
 		p.fail(v, "wrong_object", "", "write the source name of this object")
 	}
 	list := top["cases"]
@@ -183,7 +186,7 @@ func (p *parser) fields(n *yaml.Node, known ...string) map[string]*yaml.Node {
 	out := map[string]*yaml.Node{}
 	for _, kv := range p.pairs(n) {
 		if !slices.Contains(known, kv[0].Value) {
-			if !p.procedure() && procedureFields[kv[0].Value] {
+			if !p.contract.HasEffects() && procedureFields[kv[0].Value] {
 				p.fail(kv[0], "observation_not_supported", kv[0].Value, "scalar functions have return and error only")
 			}
 			p.fail(kv[0], "unknown_field", kv[0].Value, "allowed: "+strings.Join(known, ", "))
@@ -210,12 +213,18 @@ func (p *parser) test(n *yaml.Node) {
 	if f["call"] == nil {
 		p.fail(n, "missing_call", "", "")
 	}
-	p.call(&k, f["call"])
+	if c.Trigger != nil {
+		k.DML = p.dml(c.Trigger, f["call"])
+	} else {
+		p.call(&k, f["call"])
+	}
 	p.fixture(&k, f["fixture"])
 	if f["observe"] == nil {
 		p.fail(n, "missing_observe", "", "declare return, error or both")
 	}
-	if p.procedure() {
+	if c.Trigger != nil {
+		p.triggerObservations(&k, f["observe"])
+	} else if p.procedure() {
 		p.observations(&k, f["observe"])
 	} else {
 		for name, v := range p.fields(f["observe"], Return, Error) {
@@ -248,7 +257,7 @@ func (p *parser) test(n *yaml.Node) {
 	}
 	if v := f["nondeterministic"]; v != nil {
 		for _, kv := range p.pairs(v) {
-			if p.procedure() || kv[0].Value != Return {
+			if c.HasEffects() || kv[0].Value != Return {
 				p.fail(kv[0], "not_maskable", kv[0].Value, "only return can be nondeterministic here")
 			}
 			if kv[1].ShortTag() != "!!str" || !reasonText(kv[1].Value) {

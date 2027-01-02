@@ -20,13 +20,16 @@ func (g *Registry) TransactionTable() TableSpec {
 
 // Both compile and verify require a registered witness and enforce the
 // disjoint names before the adapter can create anything.
-func (g *Registry) validTables(j Job) bool {
-	if routineKind(j.Context) != Procedure {
+func (g *Registry) validTables(j Job, transitive bool) bool {
+	if !validViews(j, transitive) {
+		return false
+	}
+	if routineKind(j.Context) != Procedure && routineKind(j.Context) != Trigger {
 		return true
 	}
 	m := g.TransactionTable()
 	n := 0
-	if j.Context.Target.Name == m.Name {
+	if j.Context.Target.Name == m.Name || j.Context.StableID == m.StableID || slices.ContainsFunc(j.Routines, func(r RoutineSpec) bool { return r.StableID == m.StableID || r.Name == m.Name }) {
 		return false
 	}
 	for _, o := range j.Tables {

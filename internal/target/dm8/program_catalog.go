@@ -18,7 +18,7 @@ import (
 	"github.com/whynpc9/dbark/internal/prog/sandbox"
 )
 
-var plainCreate = regexp.MustCompile(`(?i)^CREATE\s+(FUNCTION|PROCEDURE)\s+`)
+var plainCreate = regexp.MustCompile(`(?i)^CREATE\s+(FUNCTION|PROCEDURE|TRIGGER)\s+`)
 
 func programKind(u deploy.Unit) string {
 	switch u.Kind {
@@ -26,6 +26,8 @@ func programKind(u deploy.Unit) string {
 		return sandbox.Function
 	case inventory.Procedure:
 		return sandbox.Procedure
+	case inventory.Trigger:
+		return sandbox.Trigger
 	}
 	return ""
 }
@@ -120,7 +122,7 @@ func (m *migration) observeProgram(ctx context.Context, u deploy.Unit, s program
 		return 0, errors.Join(load.ErrUnknown, err)
 	}
 	hash, err := sandbox.ReadbackHash(r)
-	if err != nil || !r.Exists || !r.Valid || !r.SourceStored || hash != u.ReadbackHash {
+	if err != nil || !r.Exists || !r.Valid || !r.SourceStored || hash != u.ReadbackHash || u.Kind == inventory.Trigger && (r.Trigger == nil || !r.Trigger.Enabled) {
 		return 0, deploy.ErrConflict
 	}
 	return id, nil // expected
@@ -183,6 +185,17 @@ func (m *migration) requireProgramSteps(ctx context.Context) error {
 func (m *migration) programInventory(ctx context.Context) (map[string]int64, error) {
 	if m.programs == nil {
 		return nil, nil
+	}
+	// A trigger on one of our tables could belong to another owner and
+	// therefore be absent from USER_OBJECTS. Recheck even on verification
+	// or cleanup without the program workspace.
+	var foreign int
+	if err := m.control.QueryRowContext(ctx, `SELECT COUNT(*) FROM ALL_TRIGGERS
+		WHERE TABLE_OWNER=USER AND (OWNER IS NULL OR OWNER<>USER)`).Scan(&foreign); err != nil {
+		return nil, errors.Join(load.ErrUnknown, err)
+	}
+	if foreign != 0 {
+		return nil, deploy.ErrConflict
 	}
 	out := map[string]int64{}
 	pending := false

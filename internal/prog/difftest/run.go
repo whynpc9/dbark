@@ -20,7 +20,7 @@ const Repetitions = 2
 
 // Observed is one result in the private report.
 type Observed struct {
-	Effects   *EffectSummary `json:"procedure,omitempty"`
+	Effects   *EffectSummary `json:"effects,omitempty"`
 	Isolation string         `json:"fixture_isolation,omitempty"` // cleanup record when procedure effects are withheld
 	Kind      string         `json:"kind"`                        // value, null, error, timeout or outside_contract
 	Value     string         `json:"value,omitempty"`
@@ -31,13 +31,14 @@ type Observed struct {
 }
 
 type CaseResult struct {
-	Difference *Difference `json:"difference,omitempty"`
-	Name       string      `json:"name"`
-	File       string      `json:"file"`
-	CaseSHA256 string      `json:"case_sha256"`
-	Verdict    Verdict     `json:"verdict"`
-	Reason     string      `json:"reason,omitempty"`
-	Covers     []string    `json:"covers"`
+	Executed   []StatementCount `json:"executed,omitempty"`
+	Difference *Difference      `json:"difference,omitempty"`
+	Name       string           `json:"name"`
+	File       string           `json:"file"`
+	CaseSHA256 string           `json:"case_sha256"`
+	Verdict    Verdict          `json:"verdict"`
+	Reason     string           `json:"reason,omitempty"`
+	Covers     []string         `json:"covers"`
 	// Masked observations were accepted without comparing their value.
 	Masked []string `json:"masked"`
 	// Source and Target list each execution in order, and within the target
@@ -48,20 +49,21 @@ type CaseResult struct {
 
 // Report is the content of results/test.json. It can hold fixture values.
 type Report struct {
-	CatalogVersion    int      `json:"catalog_version"`
-	PendingStrategies []string `json:"pending_testing_strategies,omitempty"`
-	FormatVersion     int      `json:"format_version"`
-	Status            string   `json:"status"` // tested or test_failed
-	Rules             string   `json:"rules"`
-	StableID          string   `json:"stable_id"`
-	SourceSide        string   `json:"source_side"`
-	ReadonlyApproval  string   `json:"readonly_approval_hash,omitempty"`
-	Twin              string   `json:"twin_registration_hash,omitempty"`
-	Sandbox           string   `json:"sandbox_registration_hash,omitempty"`
-	SourceSHA256      string   `json:"source_sha256"`
-	TargetSHA256      string   `json:"target_sha256"`
-	SuiteHash         string   `json:"test_suite_hash"`
-	ResultHash        string   `json:"test_result_hash"`
+	Trigger           *TriggerEvidence `json:"trigger,omitempty"`
+	CatalogVersion    int              `json:"catalog_version"`
+	PendingStrategies []string         `json:"pending_testing_strategies,omitempty"`
+	FormatVersion     int              `json:"format_version"`
+	Status            string           `json:"status"` // tested or test_failed
+	Rules             string           `json:"rules"`
+	StableID          string           `json:"stable_id"`
+	SourceSide        string           `json:"source_side"`
+	ReadonlyApproval  string           `json:"readonly_approval_hash,omitempty"`
+	Twin              string           `json:"twin_registration_hash,omitempty"`
+	Sandbox           string           `json:"sandbox_registration_hash,omitempty"`
+	SourceSHA256      string           `json:"source_sha256"`
+	TargetSHA256      string           `json:"target_sha256"`
+	SuiteHash         string           `json:"test_suite_hash"`
+	ResultHash        string           `json:"test_result_hash"`
 	// Withheld suppresses values and driver text. Read-only production
 	// reports additionally bind values to keyed digests, even on the target.
 	Withheld bool           `json:"values_withheld,omitempty"`
@@ -80,13 +82,20 @@ func (r Report) Passed() bool { return r.Status == "tested" }
 func (c *Contract) Run(ctx context.Context, s Suite, w Waivers, source, target Side) (Report, error) {
 	r := Report{FormatVersion: ReportVersion, CatalogVersion: disposition.CatalogVersion, Status: "test_failed", Rules: Rules, StableID: c.StableID, SourceSide: SourceTwin,
 		Twin: c.Twin, Sandbox: c.Sandbox, SourceSHA256: c.Outline.SourceSHA256, TargetSHA256: c.TargetSHA256, SuiteHash: s.Hash, Withheld: c.Private, Counts: map[string]int{}, Reasons: []string{}, Cases: []CaseResult{}, Findings: s.Findings}
+	coverage := triggerCoverage{}
+	if c.Trigger != nil {
+		r.Trigger = c.triggerEvidence()
+		if c.Procedure != nil || len(c.Parameters) != 0 || !r.Trigger.Valid() {
+			return Report{}, artifact.ErrInvalid
+		}
+	}
 	protect, _ := source.(protectedSource)
 	if _, wrong := target.(protectedSource); wrong {
 		return Report{}, artifact.ErrInvalid
 	}
 	if protect != nil {
 		r.SourceSide, r.ReadonlyApproval, r.Twin, r.Withheld = ProductionReadonly, protect.ReadonlyApprovalHash(), "", true
-		if c.Procedure != nil || len(c.Tables) != 0 || r.ReadonlyApproval == "" {
+		if c.HasEffects() || len(c.Tables) != 0 || r.ReadonlyApproval == "" {
 			return Report{}, artifact.ErrInvalid
 		}
 	}
@@ -104,7 +113,7 @@ func (c *Contract) Run(ctx context.Context, s Suite, w Waivers, source, target S
 	stopped := false
 	for _, k := range s.Cases {
 		var left, right []Outcome
-		call := Call{k.Arguments, k.Omitted, k.Rows}
+		call := k.call()
 		for range Repetitions {
 			if stopped {
 				break // the session of a runaway function is gone
@@ -130,6 +139,13 @@ func (c *Contract) Run(ctx context.Context, s Suite, w Waivers, source, target S
 		if protect == nil && (c.Review.Basis.Suite == s.Hash || c.Review.Basis.Suite == "") {
 			c.consider(&v, k, left, right)
 		}
+		if c.Trigger != nil && v.Verdict == Equal && left[0].Results[0].Failure == nil {
+			a, b := left[0].Results[0].Procedure, right[0].Results[0].Procedure
+			coverage.record(k.DML, a.Affected, b.Affected)
+			for i, d := range k.DML {
+				v.Executed = append(v.Executed, StatementCount{d.Op, a.Affected[i]})
+			}
+		}
 		if v.Masked == nil {
 			v.Masked = []string{}
 		}
@@ -142,6 +158,9 @@ func (c *Contract) Run(ctx context.Context, s Suite, w Waivers, source, target S
 		}
 	}
 	r.Reasons = c.reasons(r)
+	if c.Trigger != nil {
+		r.Reasons = append(r.Reasons, coverage.reasons(c.Trigger)...)
+	}
 	if len(r.Reasons) == 0 {
 		r.Status = "tested"
 	}
@@ -182,7 +201,7 @@ func (c *Contract) reasons(r Report) []string {
 func (c *Contract) observed(k Case, list []Outcome, protect protectedSource, side string) []Observed {
 	out := []Observed{}
 	failed := func(kind string, f *Failure) Observed {
-		if c.Procedure != nil {
+		if c.HasEffects() {
 			return Observed{Kind: kind, Category: f.Category}
 		}
 		return Observed{Kind: kind, Category: f.Category, Code: f.Code, Message: f.Message}
@@ -192,8 +211,11 @@ func (c *Contract) observed(k Case, list []Outcome, protect protectedSource, sid
 			out = append(out, failed("fixture_refused", o.Setup))
 		}
 		for _, r := range o.Results {
-			if c.Procedure != nil && !r.Timeout {
+			if c.HasEffects() && !r.Timeout {
 				v := Observed{Kind: "procedure"}
+				if c.Trigger != nil {
+					v.Kind = "trigger"
+				}
 				if r.Failure != nil {
 					v.Kind, v.Category = "error", r.Failure.Category
 				}
@@ -223,7 +245,7 @@ func (c *Contract) observed(k Case, list []Outcome, protect protectedSource, sid
 			}
 		}
 	}
-	if c.Private || c.Procedure != nil || protect != nil {
+	if c.Private || c.HasEffects() || protect != nil {
 		for i := range out {
 			if protect != nil && out[i].Kind == "value" {
 				out[i].ValueMAC = protect.ObservationMAC(k.Hash, side, i, out[i].Value)
@@ -244,10 +266,11 @@ func (r *Report) seal() error {
 		Masked           []string
 		Source, Target   []Observed
 		Difference       *Difference
+		Executed         []StatementCount
 	}
 	var cases []result
 	for _, k := range r.Cases {
-		v := result{k.Name, k.CaseSHA256, k.Verdict, k.Reason, k.Masked, nil, nil, k.Difference}
+		v := result{k.Name, k.CaseSHA256, k.Verdict, k.Reason, k.Masked, nil, nil, k.Difference, k.Executed}
 		if (k.Verdict == Equal || k.Verdict == EqualUnderApprovedDiff) && len(k.Masked) == 0 {
 			for _, list := range []struct{ from, to *[]Observed }{{&k.Source, &v.Source}, {&k.Target, &v.Target}} {
 				for _, o := range *list.from {
@@ -262,6 +285,7 @@ func (r *Report) seal() error {
 	r.ResultHash, err = artifact.Hash(struct {
 		FormatVersion, CatalogVersion                    int
 		PendingStrategies                                []string
+		Trigger                                          *TriggerEvidence
 		Status, Rules, StableID, Side, ReadonlyApproval  string
 		Twin, Sandbox, SourceSHA256, TargetSHA256, Suite string
 		Reasons                                          []string
@@ -269,7 +293,7 @@ func (r *Report) seal() error {
 		Coverage                                         Coverage
 		Findings                                         []lint.Finding
 		Withheld                                         bool `json:",omitempty"`
-	}{r.FormatVersion, r.CatalogVersion, r.PendingStrategies, r.Status, r.Rules, r.StableID, r.SourceSide, r.ReadonlyApproval, r.Twin, r.Sandbox, r.SourceSHA256, r.TargetSHA256, r.SuiteHash, r.Reasons, cases, r.Coverage, r.Findings, r.Withheld})
+	}{r.FormatVersion, r.CatalogVersion, r.PendingStrategies, r.Trigger, r.Status, r.Rules, r.StableID, r.SourceSide, r.ReadonlyApproval, r.Twin, r.Sandbox, r.SourceSHA256, r.TargetSHA256, r.SuiteHash, r.Reasons, cases, r.Coverage, r.Findings, r.Withheld})
 	return err
 }
 

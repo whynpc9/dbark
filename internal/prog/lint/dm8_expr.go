@@ -106,6 +106,8 @@ func (p *parser) unary() {
 func (p *parser) primary() {
 	t := p.peek()
 	switch {
+	case p.trigger() && (t.is(":") || p.transitions.when && t.is("NEW", "OLD")):
+		p.transition()
 	case t.kind == number:
 		p.next()
 	case t.kind == str:
@@ -356,7 +358,7 @@ func (p *parser) planned(t token) (callee, bool) {
 			return out, true
 		}
 	}
-	if p.exact(c.Target.Name) == key && contains(c.Source.Features, "self_recursive") {
+	if !p.trigger() && p.exact(c.Target.Name) == key && contains(c.Source.Features, "self_recursive") {
 		return callee{len(c.Target.Parameters), len(c.Target.Parameters)}, true
 	}
 	return callee{}, false

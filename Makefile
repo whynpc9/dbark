@@ -6,7 +6,7 @@ ifneq ($(findstring kingbasees,$(TAGS)),)
 GO := python3 scripts/with-gokb.py go
 endif
 
-.PHONY: build test acceptance integration integration-dm8 integration-transfer integration-recovery integration-evidence integration-resources integration-verify integration-cleanup integration-types integration-transform integration-scope integration-structure integration-generators integration-views integration-prog integration-prog-queue integration-prog-privacy integration-prog-test integration-prog-procedures integration-prog-deploy integration-ownership integration-keyless integration-package integration-kingbasees integration-postgres-kingbasees integration-oceanbase integration-outline cross
+.PHONY: build test acceptance integration integration-dm8 integration-transfer integration-recovery integration-evidence integration-resources integration-verify integration-cleanup integration-types integration-transform integration-scope integration-structure integration-generators integration-views integration-prog integration-prog-queue integration-prog-privacy integration-prog-test integration-prog-procedures integration-prog-triggers integration-prog-deploy integration-ownership integration-keyless integration-package integration-kingbasees integration-postgres-kingbasees integration-oceanbase integration-outline cross
 build:
 	$(GO) build -trimpath -mod=readonly -tags="$(TAGS)" -o bin/ ./cmd/...
 
@@ -108,6 +108,11 @@ integration-prog-procedures:
 	DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -timeout=5m -parallel=1 -v -run '^TestProgramConstraintCodesDM8$$' ./internal/target/dm8
 	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -timeout=10m -parallel=1 -v -run '^TestProcedureSQLServerDM8$$' ./cmd/dbark
 	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -timeout=10m -parallel=1 -v -run '^TestDeployPrograms(Procedures|UntestedWithoutTwin)$$' ./cmd/dbark
+
+# SQL Server and DM8 are disposable loopback fixtures. Keep at most
+# one pair alive and include catalog probes and the data-phase deferral.
+integration-prog-triggers:
+	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -p=1 -parallel=1 -timeout=25m -v -run '^TestTrigger' ./internal/plan ./internal/prog/twin ./internal/target/dm8 ./cmd/dbark
 
 # Five serial fixture pairs for approval replay, DDL recovery and full verification.
 integration-prog-deploy:

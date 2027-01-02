@@ -17,7 +17,7 @@ import (
 const (
 	FormatVersion = 1
 	// Rules changes with the verdict of any unchanged object.
-	Rules = "prog_triage_v1"
+	Rules = "prog_triage_v2"
 	// ExclusionVersion covers prog-exclusions.json.
 	ExclusionVersion = 1
 )
@@ -145,7 +145,7 @@ func Build(inv inventory.Inventory, ex Exclusions) (Triage, error) {
 	for _, o := range inv.Objects {
 		item := Item{StableID: o.StableID, QualifiedName: o.QualifiedName, Kind: o.Kind, Needs: []string{}}
 		item.Verdict, item.Reasons = own(o)
-		for _, d := range o.Dependencies {
+		for _, d := range inv.RuntimeDependencies(o) {
 			if d.Disagrees() {
 				x := Disagreement{Name: d.Name, OnlyIn: "definition", StableID: d.StableID}
 				if d.Catalog {

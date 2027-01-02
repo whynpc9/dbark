@@ -14,8 +14,15 @@ import (
 	"github.com/whynpc9/dbark/internal/prog/difftest"
 )
 
+func (t *programTrial) markerName() string {
+	if t.contract.Trigger != nil {
+		return t.contract.Trigger.Marker
+	}
+	return t.contract.Procedure.Marker
+}
+
 func (t *programTrial) marker() string {
-	return ident(t.box.user) + "." + ident(t.contract.Procedure.Marker)
+	return ident(t.box.user) + "." + ident(t.markerName())
 }
 
 func (t *programTrial) begin(ctx context.Context) (*sql.Tx, error) {
@@ -28,10 +35,11 @@ func (t *programTrial) procedure(ctx context.Context, c difftest.Call) (out diff
 	if err := t.Begin(ctx); err != nil {
 		return out, err
 	}
-	tx, err := t.begin(ctx)
-	if err != nil {
-		return out, err
+	if len(c.Rows) != len(t.contract.Tables) {
+		return out, difftest.ErrObservation
 	}
+	paused := t.seedTriggers(c)
+	var tx *sql.Tx
 	discard := false
 	defer func() {
 		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), difftest.CallTimeout)
@@ -42,8 +50,30 @@ func (t *programTrial) procedure(ctx context.Context, c difftest.Call) (out diff
 				discard = true
 			}
 		}
+		if len(paused) > 0 {
+			// Setup or reactivation failed. Its DDL reply may have
+			// been lost. Reopen the same sandbox before inspecting
+			// and re-enabling the original physical triggers.
+			if e := t.reconnect(clean); e != nil {
+				err = errors.Join(err, e)
+				return
+			}
+			discard = false
+			if e := t.activation(clean, paused, true); e != nil {
+				err = errors.Join(err, e)
+				return
+			}
+		}
 		err = errors.Join(err, t.resetProcedure(clean, discard))
 	}()
+	if len(paused) > 0 {
+		if err := t.activation(ctx, paused, false); err != nil {
+			return out, err
+		}
+	}
+	if tx, err = t.begin(ctx); err != nil {
+		return out, err
+	}
 	setup := func(err error) error {
 		if out.Setup = programFailure(err); out.Setup == nil {
 			if out.Setup = t.warning(); out.Setup == nil {
@@ -69,6 +99,13 @@ func (t *programTrial) procedure(ctx context.Context, c difftest.Call) (out diff
 	if err := tx.Commit(); err != nil {
 		return out, err
 	}
+	tx = nil
+	if len(paused) > 0 {
+		if err := t.activation(ctx, paused, true); err != nil {
+			return out, err
+		}
+		paused = nil
+	}
 	if tx, err = t.begin(ctx); err != nil {
 		return out, err
 	}
@@ -78,7 +115,11 @@ func (t *programTrial) procedure(ctx context.Context, c difftest.Call) (out diff
 	r := difftest.Result{Procedure: e}
 	call, cancel := context.WithTimeout(ctx, difftest.CallTimeout)
 	defer cancel()
-	err = t.invoke(call, tx, v, e)
+	if tr := t.contract.Trigger; tr != nil {
+		err = difftest.ExecuteDML(c.DML, e, func(d difftest.DML) (int64, error) { return t.triggerDML(call, tx, tr, d) })
+	} else {
+		err = t.invoke(call, tx, v, e)
+	}
 	switch {
 	case ctx.Err() == nil && call.Err() != nil:
 		discard = true
@@ -90,7 +131,7 @@ func (t *programTrial) procedure(ctx context.Context, c difftest.Call) (out diff
 		out.Results = []difftest.Result{{Invalid: true}}
 		return out, nil
 	case err == nil:
-	case errors.Is(err, difftest.ErrObservation):
+	case errors.Is(err, difftest.ErrObservation), errors.Is(err, difftest.ErrDML):
 		r.Invalid = true
 	default:
 		if r.Failure = programProcedureFailure(err); r.Failure == nil {
@@ -213,6 +254,9 @@ func (t *programTrial) resetProcedure(ctx context.Context, discard bool) error {
 		if err := t.reconnect(ctx); err != nil {
 			return err
 		}
+	}
+	if err := t.checkTriggers(ctx, nil); err != nil {
+		return err
 	}
 	if _, err := t.box.conn.ExecContext(ctx, "DELETE FROM "+t.marker()); err != nil {
 		return err

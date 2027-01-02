@@ -18,7 +18,7 @@ var ErrNotCompiled = errors.New("the sandbox does not hold this compiled object.
 // the recorded physical object with the exact text and a valid state. It
 // changes nothing, so it can run before and after a test.
 func (g *Registry) Verify(ctx context.Context, t Target, j Job) error {
-	if j.Context.ProfileID != g.ProfileID || !g.validTables(j) {
+	if j.Context.ProfileID != g.ProfileID || !g.validTables(j, true) {
 		return artifact.ErrInvalid
 	}
 	if err := t.Check(ctx, g.Registration); err != nil {
@@ -60,6 +60,11 @@ func (g *Registry) Verify(ctx context.Context, t Target, j Job) error {
 	}
 	for _, r := range j.Routines {
 		if err := check(r.Context, r.SQL); err != nil {
+			return err
+		}
+	}
+	for _, v := range j.Views {
+		if err := g.verifyView(ctx, t, live[v.StableID], v); err != nil {
 			return err
 		}
 	}

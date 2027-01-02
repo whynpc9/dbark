@@ -75,7 +75,7 @@ func TestContextUsesPlannedNames(t *testing.T) {
 	if _, err := Decode(data); err != nil {
 		t.Fatal("cannot read current context", err)
 	}
-	if _, err := Decode([]byte(strings.Replace(string(data), `"format_version": 4`, `"format_version": 3`, 1))); err == nil {
+	if _, err := Decode([]byte(strings.Replace(string(data), `"format_version": 5`, `"format_version": 4`, 1))); err == nil {
 		t.Fatal("accepted another version")
 	}
 	if c.SecretScan.Status != "clean" || c.SecretScan.Limitation == "" || c.Fixtures.Mode != "synthetic_only" || c.Fixtures.Sensitive {
@@ -151,5 +151,37 @@ func TestProcedureNeedsMeasuredCapabilities(t *testing.T) {
 		if err != nil || !strings.Contains(blockers(after), "procedure_capability_not_proven "+key) {
 			t.Error("accepted missing procedure proof", key, err)
 		}
+	}
+}
+
+func TestTriggerContextUsesHostIdentityAndMeasuredProfile(t *testing.T) {
+	in := input(t)
+	in.Inventory.Source.Kind = "sqlserver"
+	in.Inventory.Complete = true
+	in.SourceText = "CREATE TRIGGER dbo.f ON dbo.t AFTER INSERT AS INSERT dbo.t(i) SELECT i FROM inserted"
+	in.Inventory.Environment.NestedTriggers = true
+	in.Inventory.Environment.RecursiveTriggers = true
+	parent := catalog.Key{Schema: "dbo", Name: "t", Kind: "table"}.ID(in.Inventory.Source)
+	in.Plan.Objects[2].StableID = parent
+	o := &in.Object
+	o.Schema, o.Parent, o.Kind, o.NativeKind = "dbo", "t", inventory.Trigger, "sql_trigger"
+	o.Session = &inventory.Session{QuotedIdentifier: true}
+	o.Signature = nil
+	o.Trigger = &inventory.TriggerInfo{TransitionRules: catalog.TriggerTransition, TableID: parent, Timing: "after", Level: "statement", Events: []string{"insert"}}
+	o.Dependencies = []inventory.Dependency{{Schema: "dbo", Name: "t", Kind: "table", StableID: parent, State: inventory.Resolved, Uses: []string{"write"}}}
+	in.Inventory.Objects = []inventory.Object{*o}
+	c, err := Build(*in)
+	if err != nil || len(c.Blockers) != 0 || len(c.Relations) != 1 || c.Target.Header != `CREATE TRIGGER "f" AFTER INSERT ON "T2" FOR EACH ROW` || len(c.Relations[0].Uses) != 2 {
+		t.Fatal(err, c.Target.Header, blockers(c))
+	}
+	delete(in.Profile.Evidence.Observations, "prog_trigger_recursion")
+	c, _ = Build(*in)
+	if !strings.Contains(blockers(c), "trigger_capability_not_proven prog_trigger_recursion") {
+		t.Fatal("missing measurement")
+	}
+	o.Trigger.TableID = "wrong"
+	c, _ = Build(*in)
+	if !strings.Contains(blockers(c), "trigger_parent_unknown") {
+		t.Fatal("wrong host")
 	}
 }

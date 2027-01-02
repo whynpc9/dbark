@@ -1,12 +1,14 @@
 package inventory
 
+import "github.com/whynpc9/dbark/internal/catalog"
+
 const environmentSQL = `
 SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')), DB_NAME(), CONVERT(nvarchar(128),SERVERPROPERTY('ProductVersion')),
     CONVERT(int,SERVERPROPERTY('ProductMajorVersion')), COALESCE(HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION'),0),
     CASE WHEN EXISTS (SELECT 1 FROM sys.database_permissions p JOIN sys.user_token u ON u.principal_id=p.grantee_principal_id
         WHERE p.state='D' AND p.class IN (0,1,3,6) AND p.permission_name='VIEW DEFINITION') THEN 1 ELSE 0 END,
     d.compatibility_level, CONVERT(nvarchar(128),d.collation_name), d.is_recursive_triggers_on, d.is_read_committed_snapshot_on,
-    CONVERT(bit,COALESCE((SELECT CONVERT(int,value_in_use) FROM sys.configurations WHERE name='nested triggers'),1))
+    CONVERT(bit,(SELECT CONVERT(int,value_in_use) FROM sys.configurations WHERE name='nested triggers'))
 FROM sys.databases d WHERE d.database_id=DB_ID()`
 
 // The kinds match internal/catalog, so that both derive the same stable id.
@@ -65,7 +67,7 @@ WHERE t.is_ms_shipped=0`
 
 const dependenciesSQL = `
 SELECT DISTINCT d.referencing_id,LOWER(d.referenced_class_desc),COALESCE(d.referenced_server_name,N''),COALESCE(d.referenced_database_name,N''),
-    COALESCE(d.referenced_schema_name,N''),d.referenced_entity_name,COALESCE(d.referenced_id,0),d.is_caller_dependent,d.is_ambiguous
+    COALESCE(d.referenced_schema_name,N''),d.referenced_entity_name,COALESCE(d.referenced_id,0),d.is_caller_dependent,d.is_ambiguous, ` + catalog.SQLServerTransitionCase + `
 FROM sys.sql_expression_dependencies d WHERE d.referencing_class IN (1,12) AND d.referenced_entity_name IS NOT NULL`
 
 const jobAccessSQL = `

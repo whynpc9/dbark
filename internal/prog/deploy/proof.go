@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	ProofVersion  = 2
+	ProofVersion  = 3
 	ProofFile     = "programs.enc"
 	maxProofBytes = 64 << 20
 )
@@ -85,7 +85,7 @@ func (p *Proof) StepHash(id string) (string, error) {
 	if !ok {
 		return "", artifact.ErrInvalid
 	}
-	return artifact.Hash([]string{"dbark/prog/step/v2", p.IdentityHash, p.Plan.Hash, id, s.SourceHash})
+	return artifact.Hash([]string{"dbark/prog/step/v3", p.IdentityHash, p.Plan.Hash, id, s.SourceHash})
 }
 
 // Store is called once, with the target lock held, before the PENDING

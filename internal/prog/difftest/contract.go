@@ -11,13 +11,15 @@ import (
 
 const (
 	// Scalar cases retain their original, smaller observation contract.
-	ScalarCaseVersion = 1
-	CaseVersion       = 2
+	ScalarCaseVersion    = 1
+	ProcedureCaseVersion = 2
+	CaseVersion          = TriggerCaseVersion
 	// ReportVersion covers results/test.json and the meaning of its hashes.
-	ReportVersion = 3
+	ReportVersion = 4
 	// Rules changes whenever the same observations could get another verdict:
 	// comparison, error categories, nondeterminism and coverage.
-	Rules = "prog_difftest_v3"
+	RulesVersion = 5
+	Rules        = "prog_difftest_v5"
 	// SourceTwin remains the default. The production runner supplies its
 	// own approval hash and protects observations on both sides.
 	SourceTwin         = "source_twin"
@@ -59,7 +61,8 @@ type Contract struct {
 	Name       string
 	Target     string
 	Parameters []Field
-	Procedure  *Procedure // nil for scalar functions
+	Procedure  *Procedure
+	Trigger    *Trigger
 	Review     Review
 	Returns    Field
 	Tables     []Table

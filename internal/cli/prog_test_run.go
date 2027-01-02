@@ -242,7 +242,7 @@ func (c *progCall) execute(ctx context.Context, s *subject, t trial, cfg config.
 func (c *progCall) testResult(s *subject, r difftest.Report) int {
 	v := testResult{s.state(r.Status), r.Coverage.Basis, r.Coverage.Status, r.Coverage.Uncovered, r.Coverage.Defaults, r.Reasons, []caseLine{}, r.Findings,
 		r.SuiteHash, r.ResultHash, workspace.ResultFile("test"), r.SourceSide, r.ReadonlyApproval, nil, r.PendingStrategies}
-	if (s.space.Object.Kind == inventory.Procedure || s.inputs[workspace.InDisposition] != "") && r.Passed() && len(r.PendingStrategies) == 0 && s.space.State.Reached(workspace.Tested) {
+	if (s.space.Object.Kind == inventory.Procedure || s.space.Object.Kind == inventory.Trigger || s.inputs[workspace.InDisposition] != "") && r.Passed() && len(r.PendingStrategies) == 0 && s.space.State.Reached(workspace.Tested) {
 		conditions, err := s.releaseConditions(false)
 		if err != nil {
 			return c.fail(err, Unsafe)
@@ -347,12 +347,24 @@ func (c *progCall) trial(s *subject, namespace string, onTarget bool) (trial, er
 			if err != nil {
 				return err
 			}
+			if k.Trigger != nil && s.space.Object.Trigger.TableID == f.StableID {
+				k.Trigger.Parent = f
+			}
+			if r.Kind == sandbox.View {
+				t.expected.Views = append(t.expected.Views, e.Object)
+				continue
+			}
 			k.Tables = append(k.Tables, f)
 			t.expected.Tables = append(t.expected.Tables, e.Object)
 		}
 		for _, spec := range job.Tables {
 			if !slices.ContainsFunc(t.job.Tables, func(have sandbox.TableSpec) bool { return have.StableID == spec.StableID }) {
 				t.job.Tables = append(t.job.Tables, spec)
+			}
+		}
+		for _, spec := range job.Views {
+			if !slices.ContainsFunc(t.job.Views, func(have sandbox.ViewSpec) bool { return have.StableID == spec.StableID }) {
+				t.job.Views = append(t.job.Views, spec)
 			}
 		}
 		for _, spec := range job.Routines {
@@ -372,6 +384,11 @@ func (c *progCall) trial(s *subject, namespace string, onTarget bool) (trial, er
 		}
 		if err := add(from, job); err != nil {
 			return false, err
+		}
+		if k.Trigger != nil || from.space.Object.Kind == inventory.Trigger {
+			if err := from.triggerMember(k); err != nil {
+				return false, err
+			}
 		}
 		if onTarget && from.dialect.ReadsClock(from.target) {
 			if from == s && from.dialect.ClockFor != nil {
@@ -417,6 +434,9 @@ func (c *progCall) trial(s *subject, namespace string, onTarget bool) (trial, er
 		return slices.ContainsFunc(o.Calls, func(call outline.Call) bool { return difftest.ReadsClock(call, known) }), nil
 	}
 	_, err = follow(s)
+	if err == nil && k.Trigger != nil && (k.Trigger.Parent.StableID == "" || len(k.Trigger.Chain) == 0 || len(k.Tables) == 0) {
+		err = twin.ErrTrigger
+	}
 	return t, err
 }
 
@@ -438,28 +458,34 @@ func (s *subject) outline() (*outline.Outline, error) {
 func (s *subject) contract() (*difftest.Contract, error) {
 	o, sig, target := s.space.Object, s.space.Object.Signature, s.context.Target
 	procedure := o.Kind == inventory.Procedure
-	if sig == nil || (sig.Returns == nil) != procedure || (target.Returns == nil) != procedure || len(sig.Parameters) != len(target.Parameters) {
-		return nil, artifact.ErrInvalid
-	}
 	k := &difftest.Contract{StableID: o.StableID, Schema: o.Schema, Name: o.Name, Target: target.Name, TargetSHA256: s.inputs[workspace.InTarget],
 		Private: s.space.Privacy != nil && s.space.Privacy.Sensitive}
-	if !procedure {
-		k.Returns = difftest.Field{Type: target.Returns.Type, Column: sig.Returns.Column()}
-	}
 	if s.twin != nil {
 		k.Twin = s.twin.Hash
 	}
 	if s.registry != nil {
 		k.Sandbox = s.registry.Hash
 	}
+	var err error
+	k.Outline, err = s.outline()
+	if err != nil {
+		return nil, err
+	}
+	if o.Kind == inventory.Trigger {
+		return k, s.triggerContract(k)
+	}
+	if sig == nil || (sig.Returns == nil) != procedure || (target.Returns == nil) != procedure || len(sig.Parameters) != len(target.Parameters) {
+		return nil, artifact.ErrInvalid
+	}
+	if !procedure {
+		k.Returns = difftest.Field{Type: target.Returns.Type, Column: sig.Returns.Column()}
+	}
 	for i, p := range sig.Parameters {
 		t := target.Parameters[i]
 		k.Parameters = append(k.Parameters, difftest.Field{Source: strings.TrimPrefix(p.Name, "@"), Target: t.Name, Type: t.Type, Column: p.Column(), HasDefault: p.HasDefault, Output: p.Mode == "inout"})
 	}
-	var err error
-	k.Outline, err = s.outline()
-	if err != nil || !procedure {
-		return k, err
+	if !procedure {
+		return k, nil
 	}
 	src, err := s.space.Read(workspace.SourceFile)
 	if err != nil {

@@ -38,6 +38,7 @@ func (t token) is(keys ...string) bool {
 type stop struct{}
 
 type lexer struct {
+	trigger   bool
 	s         string
 	pos       int
 	line, col int
@@ -46,7 +47,7 @@ type lexer struct {
 }
 
 // Longest first. DM8 operators outside this list are refused.
-var symbols = []string{":=", "=>", "||", "<=", ">=", "<>", "!=", "..", "(", ")", ",", ";", ".", "+", "-", "*", "/", "%", "=", "<", ">"}
+var symbols = []string{":=", ":", "=>", "||", "<=", ">=", "<>", "!=", "..", "(", ")", ",", ";", ".", "+", "-", "*", "/", "%", "=", "<", ">"}
 
 func (l *lexer) advance(n int) {
 	for _, r := range l.s[l.pos : l.pos+n] {
@@ -90,6 +91,8 @@ func (l *lexer) tokens() {
 			l.identifier()
 		case r >= '0' && r <= '9':
 			l.number(rest)
+		case r == ':' && !strings.HasPrefix(rest, ":=") && !l.trigger && (len(l.out) < 2 || !l.out[1].is("TRIGGER")):
+			l.fail("unsupported_character")
 		case letter(r):
 			i := 1
 			for i < len(rest) && (letter(rune(rest[i])) || rest[i] >= '0' && rest[i] <= '9' || rest[i] == '$') {

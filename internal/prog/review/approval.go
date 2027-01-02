@@ -18,7 +18,8 @@ import (
 const (
 	// Version 3 binds the verification mode, individual decisions and any
 	// dependency changes caused by an observed fixture rebuild during replay.
-	Version        = 3
+	// Version 4 binds the trigger DML evidence and catalog v3.
+	Version        = 4
 	CatalogVersion = disposition.CatalogVersion
 	Interactive    = "tty"
 	Signed         = "ed25519"
@@ -117,7 +118,7 @@ func (d Decision) message() ([]byte, error) {
 	return json.Marshal(struct {
 		Domain string
 		Decision
-	}{"dbark/prog/approval/v3", d})
+	}{"dbark/prog/approval/v4", d})
 }
 
 func Sign(b Binding, approver, method string, key ed25519.PrivateKey) (Record, error) {

@@ -91,6 +91,14 @@ func (c *progCall) job(s *subject, namespace string) (sandbox.Job, error) {
 			if e.StableID != r.StableID {
 				continue
 			}
+			if r.Kind == sandbox.View {
+				v, err := sandbox.TriggerView(s.builder.plan.Contract, e, namespace)
+				if err != nil {
+					return j, err
+				}
+				j.Views = append(j.Views, v)
+				continue
+			}
 			ddl, err := s.builder.plan.SandboxTable(e, namespace)
 			if err != nil {
 				return j, err
@@ -98,7 +106,7 @@ func (c *progCall) job(s *subject, namespace string) (sandbox.Job, error) {
 			j.Tables = append(j.Tables, sandbox.TableSpec{StableID: r.StableID, Name: r.Name, DDL: ddl})
 		}
 	}
-	if s.context.Target.Kind == sandbox.Procedure {
+	if s.context.Target.Kind == sandbox.Procedure || s.context.Target.Kind == sandbox.Trigger {
 		j.Tables = append(j.Tables, s.registry.TransactionTable())
 	}
 	for _, r := range s.context.Routines {

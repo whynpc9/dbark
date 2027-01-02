@@ -243,7 +243,7 @@ func (c *progCall) replay(s *subject, cfg config.Config, d review.Document) int 
 	}
 	switch d.Test.SourceSide {
 	case difftest.ProductionReadonly:
-		if !review.Digest(d.Test.ReadonlyApproval) || t.contract.Procedure != nil || len(t.contract.Tables) != 0 || cfg.Programs.Twin != nil {
+		if !review.Digest(d.Test.ReadonlyApproval) || t.contract.HasEffects() || len(t.contract.Tables) != 0 || cfg.Programs.Twin != nil {
 			return c.refuseReadonly(readonly.ErrApproval)
 		}
 		t.production, err = s.openReadonly(cfg, d.Test.ReadonlyApproval)

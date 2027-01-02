@@ -164,7 +164,7 @@ func (c *Contract) judge(k Case, source, target []Outcome, clock, approved bool)
 			return skip(reason)
 		}
 	}
-	if c.Procedure != nil {
+	if c.HasEffects() {
 		return c.judgeProcedure(k, source, target)
 	}
 	left, right := results(source), results(target)

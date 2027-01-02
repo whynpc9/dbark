@@ -34,11 +34,12 @@ func TestCLI(t *testing.T) {
 			t.Fatalf("invalid version response: %+v", r)
 		}
 		for name, version := range map[string]int{
-			"prog_workspace": 6, "prog_context": 4, "prog_status": 3, "prog_diagnosis": 3, "prog_samples": 1,
-			"prog_sandbox": 2, "prog_compile": 2, "prog_consents": 1, "prog_scalar_case": 1, "prog_case": 2,
-			"prog_test": 3, "prog_readonly_approval": 1,
-			"prog_review": 3, "prog_approval": 3, "prog_provenance": 1, "prog_disposition": 2, "prog_difference_catalog": 2,
-			"prog_plan": 2, "prog_deployment": 2, "prog_report": 2,
+			"prog_workspace": 6, "prog_context": 5, "prog_status": 3, "prog_diagnosis": 4, "prog_samples": 1,
+			"prog_sandbox": 3, "prog_compile": 3, "prog_consents": 1,
+			"deferred_triggers": 1, "prog_triage": 1, "prog_scalar_case": 1, "prog_procedure_case": 2, "prog_trigger_case": 3,
+			"prog_case": 3, "prog_test": 4, "prog_difftest_rules": 5, "prog_readonly_approval": 1,
+			"prog_review": 4, "prog_approval": 4, "prog_provenance": 1, "prog_disposition": 2, "prog_difference_catalog": 3,
+			"prog_plan": 3, "prog_deployment": 3, "prog_report": 3,
 		} {
 			if got := v.Protocols[name]; got != version {
 				t.Errorf("%s version %d, want %d", name, got, version)

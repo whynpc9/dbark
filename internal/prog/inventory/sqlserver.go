@@ -244,7 +244,7 @@ func (r *reader) readTriggers(ctx context.Context) error {
 			return nil
 		}
 		if o.Trigger == nil {
-			o.Trigger = &TriggerInfo{Timing: "after", Level: "statement", Events: []string{}, Disabled: disabled, NotForReplication: replication}
+			o.Trigger = &TriggerInfo{TransitionRules: catalog.TriggerTransition, Timing: "after", Level: "statement", Events: []string{}, Disabled: disabled, NotForReplication: replication}
 			if instead {
 				o.Trigger.Timing = "instead_of"
 			}
@@ -266,14 +266,14 @@ func (r *reader) readTriggers(ctx context.Context) error {
 
 func (r *reader) readDependencies(ctx context.Context) error {
 	err := r.each(ctx, dependenciesSQL, func(rows *sql.Rows) error {
-		var id, target int
+		var id, target, transition int
 		var class, server, database, schema, name string
 		var caller, ambiguous bool
-		if err := rows.Scan(&id, &class, &server, &database, &schema, &name, &target, &caller, &ambiguous); err != nil {
+		if err := rows.Scan(&id, &class, &server, &database, &schema, &name, &target, &caller, &ambiguous, &transition); err != nil {
 			return err
 		}
 		o := r.objects[id]
-		if o == nil || o.Kind == Trigger && target == 0 && schema == "" && (strings.EqualFold(name, "inserted") || strings.EqualFold(name, "deleted")) {
+		if o == nil || o.Kind == Trigger && o.NativeKind == "sql_trigger" && transition == 1 {
 			return nil
 		}
 		ref := reference{id: target, class: class, caller: caller || ambiguous, catalog: true}
@@ -282,7 +282,20 @@ func (r *reader) readDependencies(ctx context.Context) error {
 				ref.parts = append(ref.parts, part)
 			}
 		}
-		o.merge(r.names.resolve(ref, *o))
+		d := r.names.resolve(ref, *o)
+		if o.Kind == Trigger {
+			// Never repair a missing or ambiguous catalog id by guessing
+			// a same-named local table from the parser's search path.
+			switch {
+			case database != "" || server != "":
+				d.Database, d.Server, d.StableID, d.State = database, server, "", External
+			case caller || ambiguous:
+				d.StableID, d.State = "", Ambiguous
+			case target == 0 || class != "object_or_column":
+				d.StableID, d.State = "", Missing
+			}
+		}
+		o.merge(d)
 		return nil
 	})
 	var denied interface{ SQLErrorNumber() int32 }

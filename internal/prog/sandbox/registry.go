@@ -19,7 +19,7 @@ import (
 )
 
 // RegistryVersion covers the registration and the object records.
-const RegistryVersion = 2
+const RegistryVersion = 3
 
 const (
 	registrationFile = workspace.SandboxDir + "/registration.json"
@@ -68,15 +68,35 @@ const (
 // Record is written before its object is created, and removed after it is
 // dropped. PhysicalID is zero until the server confirmed the object.
 type Record struct {
-	FormatVersion int    `json:"format_version"`
-	RunID         string `json:"run_id"`
-	Sandbox       string `json:"registration_hash"`
-	StableID      string `json:"stable_id"`
-	Kind          string `json:"kind"`
-	Name          string `json:"name"`
-	SQLSHA256     string `json:"sql_sha256"`
-	PhysicalID    int64  `json:"physical_id"`
-	Hash          string `json:"record_hash"`
+	FormatVersion   int    `json:"format_version"`
+	RunID           string `json:"run_id"`
+	Sandbox         string `json:"registration_hash"`
+	StableID        string `json:"stable_id"`
+	Kind            string `json:"kind"`
+	Name            string `json:"name"`
+	SQLSHA256       string `json:"sql_sha256"`
+	PhysicalID      int64  `json:"physical_id"`
+	ViewFingerprint string `json:"view_fingerprint,omitempty"`
+	Hash            string `json:"record_hash"`
+}
+
+func (o Record) supported() bool {
+	if o.FormatVersion < 1 || o.FormatVersion > RegistryVersion || o.Kind != View && o.ViewFingerprint != "" {
+		return false
+	}
+	switch o.Kind {
+	case Table, Function:
+		return true
+	case Procedure:
+		return o.FormatVersion >= 2
+	case Trigger, View:
+		return o.FormatVersion >= 3
+	}
+	return false
+}
+
+func (o Record) confirmed() bool {
+	return o.PhysicalID > 0 && (o.Kind != View || o.ViewFingerprint != "")
 }
 
 func (r Registration) sum() string { r.Hash = ""; h, _ := artifact.Hash(r); return h }
@@ -113,7 +133,7 @@ func Load(r *workspace.Root) (*Registry, error) {
 		}
 		return nil, artifact.ErrInvalid
 	}
-	if g.FormatVersion != 1 && g.FormatVersion != RegistryVersion || g.Hash != g.sum() || g.RunID != r.RunID {
+	if g.FormatVersion < 1 || g.FormatVersion > RegistryVersion || g.Hash != g.sum() || g.RunID != r.RunID {
 		return nil, artifact.ErrInvalid
 	}
 	f, err := g.root.Open(objectsDir)
@@ -127,8 +147,8 @@ func Load(r *workspace.Root) (*Registry, error) {
 	}
 	for _, e := range entries {
 		var o Record
-		if err := g.decode(path.Join(objectsDir, e.Name()), &o); err != nil || o.FormatVersion != 1 && o.FormatVersion != RegistryVersion || o.Hash != o.sum() ||
-			o.RunID != r.RunID || o.Sandbox != g.Hash || e.Name() != o.StableID+".json" || o.Kind != Table && o.Kind != Function && (o.Kind != Procedure || o.FormatVersion < 2) || o.Name == "" {
+		if err := g.decode(path.Join(objectsDir, e.Name()), &o); err != nil || !o.supported() || o.Hash != o.sum() ||
+			o.RunID != r.RunID || o.Sandbox != g.Hash || e.Name() != o.StableID+".json" || o.Name == "" {
 			if errors.Is(err, os.ErrNotExist) {
 				continue // removed by another command since the listing
 			}
@@ -216,10 +236,10 @@ func (g *Registry) Inputs(c progctx.Context) workspace.Inputs {
 	add := func(id string) bool {
 		o, ok := g.Objects[id]
 		list = append(list, id+":"+o.Hash)
-		return ok && o.PhysicalID != 0
+		return ok && o.confirmed()
 	}
 	complete := true
-	if routineKind(c) == Procedure {
+	if routineKind(c) == Procedure || routineKind(c) == Trigger {
 		complete = add(g.TransactionTable().StableID)
 	}
 	for _, r := range c.Relations {
@@ -249,14 +269,14 @@ func (g *Registry) TestDependencies(root inventory.Object, inv inventory.Invento
 	for len(pending) > 0 {
 		o := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
-		for _, d := range o.Dependencies {
+		for _, d := range inv.RuntimeDependencies(o) {
 			id := d.StableID
 			if !progctx.SandboxDependency(o.StableID, d) || seen[id] {
 				continue
 			}
 			seen[id] = true
 			r, ok := g.Objects[id]
-			if !ok || r.PhysicalID == 0 {
+			if !ok || !r.confirmed() {
 				return ""
 			}
 			records = append(records, id+":"+r.Hash)

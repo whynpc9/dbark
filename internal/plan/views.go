@@ -130,7 +130,7 @@ func (c Contract) compileView(o *Entry, byID map[string]*Entry, review config.Vi
 	if slices.Contains(o.Features, "secondary_index") || len(o.PrimaryKey) > 0 {
 		return reject("indexed_view")
 	}
-	if len(o.Features) > 0 {
+	if len(c.dataFeatures(*o)) > 0 {
 		return reject("unsupported_view_feature")
 	}
 	for _, b := range o.Bindings {

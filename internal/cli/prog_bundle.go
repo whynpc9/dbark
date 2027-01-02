@@ -194,8 +194,12 @@ func (s *subject) approvedUnit(trust *review.Trust) (deploy.Unit, error) {
 	}
 	needs := append([]string{}, s.space.Verdict.Needs...)
 	slices.Sort(needs)
-	return deploy.Unit{StableID: r.StableID, Kind: s.space.Kind, Name: d.Context.Target.Name, Needs: needs,
+	u = deploy.Unit{StableID: r.StableID, Kind: s.space.Kind, Name: d.Context.Target.Name, Needs: needs,
 		Conditions:    r.Binding.Conditions(),
 		TargetSQLHash: r.TargetSQLHash, ReviewHash: original.ReviewHash, ApprovalHash: s.inputs[workspace.InApproval],
-		Signer: r.SignerID(), Approver: r.Approver, Method: r.Method, ReadbackHash: h}, nil
+		Signer: r.SignerID(), Approver: r.Approver, Method: r.Method, ReadbackHash: h}
+	if d.Test != nil {
+		u.Trigger = d.Test.Trigger
+	}
+	return u, nil
 }
