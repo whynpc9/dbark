@@ -46,7 +46,8 @@ func TestUUIDKeepsItsWrittenOrder(t *testing.T) {
 }
 
 func TestErrorCategories(t *testing.T) {
-	for n, want := range map[int32]string{8134: difftest.DivideZero, 245: difftest.Conversion, 8115: difftest.Overflow, 512: difftest.Cardinality, 2627: difftest.Constraint,
+	for n, want := range map[int32]string{8134: difftest.DivideZero, 245: difftest.Conversion, 8115: difftest.Overflow, 512: difftest.Cardinality,
+		515: difftest.Constraint, 547: difftest.Constraint, 2601: difftest.Constraint, 2627: difftest.Constraint,
 		229: difftest.Permission, 50000: difftest.UserRaised, 50001: difftest.UserRaised, 207: difftest.OtherError} {
 		if got := category(n); got != want {
 			t.Errorf("%d is %s", n, got)

@@ -418,7 +418,7 @@ func programCategory(code string) string {
 		return difftest.Cardinality
 	case "-7065":
 		return difftest.NoData
-	case "-3306", "-6602":
+	case "-3306", "-6602", "-6604", "-6607", "-6609":
 		return difftest.Constraint
 	case "-15001":
 		return difftest.UserRaised

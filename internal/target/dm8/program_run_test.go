@@ -31,6 +31,8 @@ func TestProgramValuesAreStrict(t *testing.T) {
 
 func TestProgramErrorCategories(t *testing.T) {
 	for code, want := range map[string]string{"-6103": difftest.DivideZero, "-6111": difftest.Conversion, "-6102": difftest.Overflow, "-6108": difftest.Truncation, "-7065": difftest.NoData,
+		"-3306": difftest.Constraint, "-6602": difftest.Constraint, "-6604": difftest.Constraint, "-6607": difftest.Constraint, "-6609": difftest.Constraint,
+		"-6608": difftest.OtherError,
 		"-7046": difftest.Cardinality, "-20001": difftest.UserRaised, "-20999": difftest.UserRaised, "-21000": difftest.OtherError, "-5504": difftest.Permission, "-2007": difftest.OtherError} {
 		if got := programCategory(code); got != want {
 			t.Errorf("%s is %s", code, got)
