@@ -258,6 +258,8 @@ bin/adapter-probe --target oceanbase_mysql --disposable-loopback --dsn-env OB_PR
 
 使用 `CGO_ENABLED=0 go test -count=1 -v ./internal/sqlsyntax` 复核语料，无需数据库。详见[语法裁决](docs/adr/0001-view-subset-v1.md)、[逐条样本](internal/sqlsyntax/testdata/corpus.json)和[候选库及实库对照](evidence/parser/README.md)。
 
+[结构骨架](internal/outline)从 T-SQL 和 PL/pgSQL 的过程、函数及触发器中提取分支、语句、表访问、调用和动态执行点，供后续程序对象评估使用。目前没有命令行入口。分支 id 规则及边界见 [ADR 0002](docs/adr/0002-prog-outline.md)，候选库对照见[实测记录](evidence/outline/README.md)。实库复核使用 `make integration-outline`。
+
 ## 配置
 
 复制 [样例](examples/migration.yaml) 到本地 `migration.yaml`。使用一个 YAML 文档，必填 `format_version: 1`、源和目标类型、各自的凭据引用、目标命名空间。例如

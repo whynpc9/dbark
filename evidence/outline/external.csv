@@ -1,0 +1,8 @@
+source,candidate,objects,candidate_parsed,dbark_complete,both,same_counts
+tsqlparser v0.6.1 testdata,omni,670,644,670,644,644
+tsqlparser v0.6.1 testdata,tsqlparser,670,670,670,670,670
+tsqlparser v0.6.1 testdata,bytebase-antlr,670,619,670,619,619
+PostgreSQL regression suite in omni,omni,535,533,534,533,533
+PostgreSQL regression suite in omni,bytebase-antlr,535,526,534,526,525
+PostgreSQL regression suite in omni,go-pgquery,535,519,534,519,519
+PostgreSQL regression suite in omni,pg_query_go,535,519,534,519,519
