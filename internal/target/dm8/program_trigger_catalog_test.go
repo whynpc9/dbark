@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/prog/sandbox"
 	"github.com/whynpc9/dbark/internal/testkit"
 )
@@ -40,7 +41,38 @@ func TestTriggerCatalogDM8(t *testing.T) {
 	exec(`CREATE TABLE "Base"(ID INT PRIMARY KEY,V INT)`)
 	exec(`CREATE TABLE "Audit"(ID INT,OLD_V INT,NEW_V INT)`)
 	exec(`CREATE TABLE "Calls"(N INT)`)
-	exec(`CREATE VIEW "V" AS SELECT ID,V FROM "Base"`)
+	v := sandbox.ViewSpec{TableSpec: sandbox.TableSpec{Name: "V", DDL: `CREATE VIEW "DBARK_SANDBOX"."V" ("ID", "V") AS SELECT T0."ID", T0."V" FROM "Base" T0`},
+		Columns: []catalog.Column{{Name: "ID", Type: "int"}, {Name: "V", Type: "int"}}, Tables: []string{"Base"}}
+	exec(v.DDL)
+	b := &programBox{endpoint: e, conn: c}
+	physical := sandbox.Physical{Name: "V", Kind: sandbox.View, Valid: true}
+	if err := c.QueryRowContext(ctx, `SELECT OBJECT_ID FROM USER_OBJECTS WHERE OBJECT_NAME='V' AND OBJECT_TYPE='VIEW'`).Scan(&physical.ID); err != nil {
+		t.Fatal("view id", code(err))
+	}
+	hash, err := b.ViewFingerprint(ctx, physical, v)
+	if err != nil || hash == "" {
+		t.Fatal("sandbox view failed readback", code(err))
+	}
+	wrong := v
+	wrong.DDL += " WHERE 1=0"
+	if actual, err := b.ViewFingerprint(ctx, physical, wrong); err == nil && hash == actual {
+		t.Error("view DDL drift")
+	}
+	wrong = v
+	wrong.Tables = []string{"Audit"}
+	if _, err := b.ViewFingerprint(ctx, physical, wrong); err == nil {
+		t.Error("view dependency drift")
+	}
+	wrong = v
+	wrong.Columns = []catalog.Column{{Name: "ID", Type: "bigint"}, {Name: "V", Type: "int"}}
+	if _, err := b.ViewFingerprint(ctx, physical, wrong); err == nil {
+		t.Error("view projection drift")
+	}
+	physical.ID++
+	if _, err := b.ViewFingerprint(ctx, physical, v); err == nil {
+		t.Error("view identity drift")
+	}
+	physical.ID--
 	ddl := `CREATE TRIGGER "RowLog" /*dbark_prog_mark*/ AFTER INSERT OR UPDATE OR DELETE ON "Base" FOR EACH ROW BEGIN
 		INSERT INTO "Audit"(ID,OLD_V,NEW_V) VALUES(:NEW.ID,:OLD.V,:NEW.V);
 	END;`
@@ -99,4 +131,12 @@ func TestTriggerCatalogDM8(t *testing.T) {
 	db.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_SANDBOX."Base")=4 AND (SELECT COUNT(*) FROM DBARK_SANDBOX."Audit")=6 AND (SELECT COUNT(*) FROM DBARK_SANDBOX."Calls")=9`)
 	exec(`TRUNCATE TABLE "Base"`)
 	expect("RowLog", row)
+	exec(`DROP TRIGGER "Instead"`)
+	exec(strings.Replace(v.DDL, "CREATE VIEW", "CREATE OR REPLACE VIEW", 1) + " WHERE 1=0")
+	if err := c.QueryRowContext(ctx, `SELECT OBJECT_ID FROM USER_OBJECTS WHERE OBJECT_NAME='V' AND OBJECT_TYPE='VIEW'`).Scan(&physical.ID); err != nil {
+		t.Fatal("replaced view id", code(err))
+	}
+	if actual, err := b.ViewFingerprint(ctx, physical, v); err != nil || actual == hash {
+		t.Error("server-side view text drift not fingerprinted", code(err))
+	}
 }

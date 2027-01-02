@@ -36,43 +36,10 @@ func viewColumnMatches(got columnShape, want catalog.Column) bool {
 func (m *migration) inspectView(ctx context.Context, p plan.Plan, entry plan.Entry) (verify.ViewShape, error) {
 	out := verify.ViewShape{ID: entry.StableID}
 	o := entry.Physical()
-	var definition string
-	err := m.control.QueryRowContext(ctx, `SELECT O.OBJECT_ID,V.TEXT FROM USER_OBJECTS O
-  JOIN USER_VIEWS V ON V.VIEW_NAME=O.OBJECT_NAME
-  WHERE O.OBJECT_TYPE='VIEW' AND O.STATUS='VALID' AND O.OBJECT_NAME=?
-  AND V.TEXT_LENGTH BETWEEN 1 AND 1048576`, o.Name).Scan(&out.PhysicalID, &definition)
-	if errors.Is(err, sql.ErrNoRows) {
-		return out, nil
-	}
-	if err != nil {
+	id, definition, cols, err := readView(ctx, m.control, o.Name)
+	out.PhysicalID = id
+	if err != nil || id <= 0 || !slices.EqualFunc(cols, o.Columns, viewColumnMatches) {
 		return out, err
-	}
-	if out.PhysicalID <= 0 || definition == "" {
-		return out, nil
-	}
-	rows, err := m.control.QueryContext(ctx, `SELECT COLUMN_NAME,DATA_TYPE,NULLABLE,
- CASE WHEN DATA_TYPE IN ('BINARY','VARBINARY') THEN DATA_LENGTH ELSE CHAR_LENGTH END,
- COALESCE(DATA_PRECISION,0),COALESCE(DATA_SCALE,0),HIDDEN_COLUMN
- FROM USER_TAB_COLS WHERE TABLE_NAME=? ORDER BY COLUMN_ID`, o.Name)
-	if err != nil {
-		return out, err
-	}
-	defer rows.Close()
-	var cols []columnShape
-	for rows.Next() {
-		var col columnShape
-		var hidden string
-		if err := rows.Scan(&col.Name, &col.Type, &col.Nullable, &col.Width, &col.Precision, &col.Scale, &hidden); err != nil {
-			return out, err
-		}
-		col.Hidden = hidden != "NO"
-		cols = append(cols, col)
-	}
-	if err := errors.Join(rows.Close(), rows.Err()); err != nil {
-		return out, err
-	}
-	if !slices.EqualFunc(cols, o.Columns, viewColumnMatches) {
-		return out, nil
 	}
 
 	want := map[objectKey]bool{}
@@ -81,29 +48,9 @@ func (m *migration) inspectView(ctx context.Context, p plan.Plan, entry plan.Ent
 			want[objectKey{strings.ToUpper(other.Kind), other.PhysicalName()}] = true
 		}
 	}
-	deps, err := m.control.QueryContext(ctx, `SELECT DISTINCT REFERENCED_OWNER,REFERENCED_TYPE,REFERENCED_NAME
- FROM USER_DEPENDENCIES WHERE TYPE='VIEW' AND NAME=?`, o.Name)
-	if err != nil {
+	exact, err := viewDependencies(ctx, m.control, m.id.Namespace, o.Name, want, len(entry.Conversion.Dependencies))
+	if err != nil || !exact {
 		return out, err
-	}
-	defer deps.Close()
-	exact := len(want) == len(entry.Conversion.Dependencies)
-	for deps.Next() {
-		var owner string
-		var key objectKey
-		if err := deps.Scan(&owner, &key.kind, &key.name); err != nil {
-			return out, err
-		}
-		if owner != m.id.Namespace || !want[key] {
-			exact = false
-		}
-		delete(want, key)
-	}
-	if err := errors.Join(deps.Close(), deps.Err()); err != nil {
-		return out, err
-	}
-	if !exact || len(want) > 0 {
-		return out, nil
 	}
 	// USER_VIEWS stores the server's normalized text. Bind it after CREATE,
 	// independently of our rendered query, and require both on every restart.
@@ -114,4 +61,73 @@ func (m *migration) inspectView(ctx context.Context, p plan.Plan, entry plan.Ent
 	}{entry.Conversion.SelectHash, artifact.SHA256([]byte(definition)), cols, entry.Conversion.Dependencies})
 	out.Matches = err == nil
 	return out, err
+}
+
+// readView uses the same physical catalog evidence for migration and
+// sandbox views. A missing or invalid view has no verifiable identity.
+func readView(ctx context.Context, conn *sql.Conn, name string) (int64, string, []columnShape, error) {
+	var id int64
+	var definition string
+	err := conn.QueryRowContext(ctx, `SELECT O.OBJECT_ID,V.TEXT FROM USER_OBJECTS O
+  JOIN USER_VIEWS V ON V.VIEW_NAME=O.OBJECT_NAME
+  WHERE O.OBJECT_TYPE='VIEW' AND O.STATUS='VALID' AND O.OBJECT_NAME=?
+  AND V.TEXT_LENGTH BETWEEN 1 AND 1048576`, name).Scan(&id, &definition)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", nil, nil
+	}
+	if err != nil {
+		return 0, "", nil, err
+	}
+	if id <= 0 || definition == "" {
+		return 0, "", nil, nil
+	}
+	rows, err := conn.QueryContext(ctx, `SELECT COLUMN_NAME,DATA_TYPE,NULLABLE,
+ CASE WHEN DATA_TYPE IN ('BINARY','VARBINARY') THEN DATA_LENGTH ELSE CHAR_LENGTH END,
+ COALESCE(DATA_PRECISION,0),COALESCE(DATA_SCALE,0),HIDDEN_COLUMN
+ FROM USER_TAB_COLS WHERE TABLE_NAME=? ORDER BY COLUMN_ID`, name)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	defer rows.Close()
+	var cols []columnShape
+	for rows.Next() {
+		var col columnShape
+		var hidden string
+		if err := rows.Scan(&col.Name, &col.Type, &col.Nullable, &col.Width, &col.Precision, &col.Scale, &hidden); err != nil {
+			return 0, "", nil, err
+		}
+		col.Hidden = hidden != "NO"
+		cols = append(cols, col)
+	}
+	if err := errors.Join(rows.Close(), rows.Err()); err != nil {
+		return 0, "", nil, err
+	}
+	return id, definition, cols, nil
+}
+
+// viewDependencies consumes want, requiring every referenced object once
+// and refusing other owners, kinds and unplanned objects.
+func viewDependencies(ctx context.Context, conn *sql.Conn, namespace, name string, want map[objectKey]bool, count int) (bool, error) {
+	deps, err := conn.QueryContext(ctx, `SELECT DISTINCT REFERENCED_OWNER,REFERENCED_TYPE,REFERENCED_NAME
+ FROM USER_DEPENDENCIES WHERE TYPE='VIEW' AND NAME=?`, name)
+	if err != nil {
+		return false, err
+	}
+	defer deps.Close()
+	exact := len(want) == count
+	for deps.Next() {
+		var owner string
+		var key objectKey
+		if err := deps.Scan(&owner, &key.kind, &key.name); err != nil {
+			return false, err
+		}
+		if owner != namespace || !want[key] {
+			exact = false
+		}
+		delete(want, key)
+	}
+	if err := errors.Join(deps.Close(), deps.Err()); err != nil {
+		return false, err
+	}
+	return exact && len(want) == 0, nil
 }
