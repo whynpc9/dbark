@@ -126,7 +126,11 @@ func Scan(sql string, opts Options) Report {
 		}
 		return strings.Compare(a.Region, b.Region)
 	})
-	findings = slices.Compact(findings)
+	// A dollar-quoted body and its inner SQL can report the same match.
+	// Code and comment sort before the outer string, so keep their region.
+	findings = slices.CompactFunc(findings, func(a, b Finding) bool {
+		return a.Line == b.Line && a.Column == b.Column && a.Category == b.Category && a.Rule == b.Rule
+	})
 	if len(findings) > maxFindings {
 		findings = findings[:maxFindings]
 		r.Truncated = true
@@ -146,13 +150,13 @@ func scanPass(sql string, base int, pg, quotedIdentOff bool, depth int, add func
 			continue
 		}
 		text := sql[reg.bodyStart:reg.bodyEnd]
-		if reg.dollar && depth < 2 {
-			// PL/pgSQL routine bodies live inside dollar-quoted strings.
-			scanPass(text, base+reg.bodyStart, pg, quotedIdentOff, depth+1, add)
-			continue
-		}
+		// Dollar quotes can delimit plain data as well as SQL. Inspect the
+		// literal itself before looking for nested strings and SQL clauses.
 		covered := scanTextRegion(text, base+reg.bodyStart, reg.kind, add)
 		scanTextAssignments(text, base+reg.bodyStart, reg.kind, covered, add)
+		if reg.dollar && depth < 2 {
+			scanPass(text, base+reg.bodyStart, pg, quotedIdentOff, depth+1, add)
+		}
 	}
 	scanSQLClauses(sql, base, regions, add)
 }

@@ -247,6 +247,36 @@ func TestDetectsSuspectedSecretsWithoutLeaking(t *testing.T) {
 	}
 }
 
+func TestDollarQuotedDataAndRoutineBodies(t *testing.T) {
+	const dsn = "postgresql://u:FakeDsnPass41!@localhost/db"
+	const token = "Bearer FakeBearerToken41_0123456789abcdef"
+	for _, tc := range []struct {
+		name, sql, rule, region string
+		line, column            int
+	}{
+		{"tagged data in body", "CREATE FUNCTION public.f() RETURNS text LANGUAGE plpgsql AS $body$\nBEGIN\n  RETURN $dsn$" + dsn + "$dsn$;\nEND;\n$body$;", "dsn_url_credentials", RegionString, 3, 15},
+		{"untagged data in body", "CREATE FUNCTION public.f() RETURNS text AS $body$\n  SELECT $$" + token + "$$;\n$body$ LANGUAGE sql", "bearer_token", RegionString, 2, 12},
+		{"standalone data", "SELECT $data$" + dsn + "$data$;", "dsn_url_credentials", RegionString, 1, 14},
+		{"comment in body", "DO $$\nBEGIN\n  -- " + dsn + "\n  NULL;\nEND;\n$$;", "dsn_url_credentials", RegionComment, 3, 6},
+		{"plain string in body", "DO $$\nBEGIN\n  RAISE NOTICE '" + token + "';\nEND;\n$$;", "bearer_token", RegionString, 3, 17},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := Scan(tc.sql, Options{Dialect: "postgresql"})
+			if !r.ReviewRequired || r.Status != StatusSuspectedSecrets || len(r.Findings) != 1 {
+				t.Fatalf("expected one finding, got %+v", r)
+			}
+			f := r.Findings[0]
+			if f.Rule != tc.rule || f.Region != tc.region || f.Line != tc.line || f.Column != tc.column {
+				t.Fatalf("unexpected finding: %+v", f)
+			}
+			raw, err := json.Marshal(r)
+			if err != nil || strings.Contains(string(raw), "Fake") || strings.Contains(string(raw), "postgresql://") {
+				t.Fatal("expected a report without literal text")
+			}
+		})
+	}
+}
+
 func TestTruncatesExcessiveFindings(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("CREATE FUNCTION dbo.f() RETURNS int AS BEGIN\n")
