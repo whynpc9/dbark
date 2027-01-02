@@ -80,8 +80,9 @@ func TestWaitIsBoundedAndCanBeCancelled(t *testing.T) {
 	if err := s[1].Acquire(ctx, "x", Shared, time.Hour, nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
-	time.AfterFunc(30*time.Millisecond, func() { s[0].Close() })
-	if err := s[1].Acquire(t.Context(), "x", Exclusive, time.Minute, nil); err != nil {
+	// Release only once the second set has encountered contention. This
+	// also keeps a timer from closing the first set during test cleanup.
+	if err := s[1].Acquire(t.Context(), "x", Exclusive, time.Minute, func() { s[0].Release("x") }); err != nil {
 		t.Fatal(err)
 	}
 }
