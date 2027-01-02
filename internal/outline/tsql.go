@@ -27,7 +27,7 @@ var tsqlKinds = map[string]string{
 	"GRANT": "permission", "REVOKE": "permission", "DENY": "permission", "REVERT": "security_context", "SETUSER": "security_context",
 	"BULK": "bulk_insert", "SEND": "service_broker", "RECEIVE": "service_broker", "MOVE": "service_broker", "GET": "service_broker",
 	"END": "service_broker", "USE": "other", "CHECKPOINT": "other", "DBCC": "other", "KILL": "other", "RECONFIGURE": "other",
-	"BACKUP": "other", "RESTORE": "other", "SHUTDOWN": "other", "READTEXT": "other", "WRITETEXT": "text_write", "UPDATETEXT": "text_write",
+	"BACKUP": "other", "RESTORE": "other", "SHUTDOWN": "other", "READTEXT": "text_pointer", "WRITETEXT": "text_pointer", "UPDATETEXT": "text_pointer",
 }
 
 func (b *builder) tsql() {
@@ -331,16 +331,20 @@ func (b *builder) tsqlSimple(a *arm, parent int) {
 		} else if k := b.selectItem(b.find(i, b.pos, "SELECT")+1, b.pos); b.kind(k) == sqlsyntax.TokenVariable && b.assigns(k+1) {
 			b.out.Statements[s].Kind = "select_assign"
 		}
-	case "text_write":
+	case "text_pointer":
 		b.skip(i, b.pos)
 		k := i + 1
 		if b.is(k, "BULK") {
 			k++
 		}
 		// The last part is the column.
+		mode := "write"
+		if key == "READTEXT" {
+			mode = "read"
+		}
 		if name, next := b.name(k, b.pos); len(name) > 1 {
 			name = name[:len(name)-1]
-			b.access(Access{Mode: "write", Op: strings.ToLower(key), Kind: b.relation(name, k, e), Name: name}, k, next, e)
+			b.access(Access{Mode: mode, Op: strings.ToLower(key), Kind: b.relation(name, k, e), Name: name}, k, next, e)
 		} else {
 			b.problem("unrecognized_statement", i, b.pos)
 		}

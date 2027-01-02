@@ -838,7 +838,11 @@ func TestUncommonWrites(t *testing.T) {
 			t.Errorf("%s: %s %v %+v", tt.sql, o.Status, got, o.Problems)
 		}
 	}
-	o := build(t, sqlsyntax.SQLServer, "CREATE PROC p AS SELECT receive FROM t WHERE (receive = 1)")
+	o := build(t, sqlsyntax.SQLServer, "CREATE PROC p AS READTEXT dbo.t.c @p 0 10 HOLDLOCK")
+	if len(o.Accesses) != 1 || o.Accesses[0].Mode != "read" || !slices.Equal(o.Accesses[0].Name, []string{"dbo", "t"}) {
+		t.Errorf("readtext: %+v", o.Accesses)
+	}
+	o = build(t, sqlsyntax.SQLServer, "CREATE PROC p AS SELECT receive FROM t WHERE (receive = 1)")
 	if o.Status != outline.Complete || len(o.Accesses) != 1 || o.Accesses[0].Mode != "read" {
 		t.Errorf("column named receive: %+v", o.Accesses)
 	}
