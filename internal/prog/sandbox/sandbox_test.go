@@ -102,6 +102,50 @@ func codes(r Report) string {
 	return strings.Join(out, " ")
 }
 
+func TestDependenciesFollowAllTestObjects(t *testing.T) {
+	obj := func(id string, deps ...string) inventory.Object {
+		o := inventory.Object{StableID: id}
+		for _, d := range deps {
+			o.Dependencies = append(o.Dependencies, inventory.Dependency{StableID: d})
+		}
+		return o
+	}
+	// A diamond with a shared callee, a table read only by that callee,
+	// and a back edge. Each reachable record counts once, in stable order.
+	inv := inventory.Inventory{}
+	inv.Objects = []inventory.Object{obj("a", "b", "c"), obj("b", "d"), obj("c", "d"), obj("d", "table", "a")}
+	g := &Registry{Objects: map[string]Record{}}
+	for _, id := range []string{"b", "c", "d", "table", "unrelated"} {
+		g.Objects[id] = Record{PhysicalID: 1, Hash: "old"}
+	}
+	digest := func() string { return g.TestDependencies(inv.Objects[0], inv) }
+	want := artifact.SHA256([]byte("b:old\nc:old\nd:old\ntable:old"))
+	if got := digest(); got != want {
+		t.Fatalf("dependency digest %q, want %q", got, want)
+	}
+	inv.Objects[0] = obj("a", "c", "b", "", "a")
+	delete(g.Objects, "unrelated")
+	if digest() != want {
+		t.Error("order, self references or unrelated records changed the digest")
+	}
+	for _, id := range []string{"d", "table"} {
+		old := g.Objects[id]
+		g.Objects[id] = Record{PhysicalID: 2, Hash: "new"}
+		if got := digest(); got == want || got == "" {
+			t.Errorf("replacing %s was not reflected", id)
+		}
+		g.Objects[id] = Record{Hash: "pending"}
+		if digest() != "" {
+			t.Errorf("unconfirmed %s counted", id)
+		}
+		delete(g.Objects, id)
+		if digest() != "" {
+			t.Errorf("missing %s counted", id)
+		}
+		g.Objects[id] = old
+	}
+}
+
 // CREATE succeeded in every case here. Only the catalog decides.
 func TestCompileIsJudgedByReadback(t *testing.T) {
 	for name, c := range map[string]struct {

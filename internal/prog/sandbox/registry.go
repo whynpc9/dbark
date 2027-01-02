@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/progctx"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
 	"github.com/whynpc9/dbark/internal/target/programs"
@@ -228,4 +229,38 @@ func (g *Registry) Inputs(c progctx.Context) workspace.Inputs {
 		in[workspace.InDependencies] = artifact.SHA256([]byte(strings.Join(list, "\n")))
 	}
 	return in
+}
+
+// TestDependencies binds a test to the physical records behind the whole
+// call graph. A compile only needs the direct records in Inputs. Follow
+// the same inventory edges as progctx.Build without opening other workspaces
+// or asking the server, so status and next can check the same evidence.
+func (g *Registry) TestDependencies(root inventory.Object, inv inventory.Inventory) string {
+	if g == nil {
+		return ""
+	}
+	seen := map[string]bool{root.StableID: true}
+	pending := []inventory.Object{root}
+	var records []string
+	for len(pending) > 0 {
+		o := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		for _, d := range o.Dependencies {
+			id := d.StableID
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			r, ok := g.Objects[id]
+			if !ok || r.PhysicalID == 0 {
+				return ""
+			}
+			records = append(records, id+":"+r.Hash)
+			if callee, ok := inv.Find(id); ok {
+				pending = append(pending, callee)
+			}
+		}
+	}
+	slices.Sort(records)
+	return artifact.SHA256([]byte(strings.Join(records, "\n")))
 }

@@ -350,6 +350,28 @@ func TestProgQueueRechecksCompletedCallers(t *testing.T) {
 	}
 }
 
+func TestProgQueueRechecksTransitiveTestDependencies(t *testing.T) {
+	q := startQueue(t, testkit.Build(t, "dbark"), map[string][]string{"a": {"b"}, "b": {"c"}, "c": nil, "unrelated": nil})
+	q.tested(t, "c", "")
+	q.tested(t, "b", "", "c")
+	q.tested(t, "a", "", "b")
+	q.tested(t, "unrelated", "")
+	q.tested(t, "unrelated", "")
+	if got := q.ask(t, 0, "next"); got.Status != "queue_done" {
+		t.Fatalf("an unrelated compile invalidated the queue: %+v", got)
+	}
+
+	// No new record for b yet. A still has its original direct callee,
+	// but a fresh test of a would now execute a different physical c.
+	q.tested(t, "c", "")
+	if got := q.ask(t, 0, "status", "dbo.a").Items[0]; got.State != "compiled" || got.Reason != "test_dependencies_changed" || got.Queue != "waiting" {
+		t.Errorf("indirect caller: %+v", got)
+	}
+	if got := q.ask(t, 0, "next"); got.Name != "[dbo].[b]" || got.Gate != "compile" || got.Reason != "dependencies_changed" {
+		t.Fatalf("direct caller: %+v", got)
+	}
+}
+
 // What a test run depends on counts for the queue as well, although only
 // next and status look at it and neither writes anything down.
 func TestProgQueueFollowsTheTestInputs(t *testing.T) {

@@ -310,6 +310,7 @@ func (s *subject) gather() error {
 
 func (s *subject) digest(overlay workspace.Inputs) error {
 	add := s.registry.Inputs(s.context)
+	add[workspace.InTestDependencies] = s.registry.TestDependencies(s.space.Object, s.root.Inventory)
 	maps.Copy(add, overlay)
 	add[workspace.InProfile], add[workspace.InLintRules], add[workspace.InTestRules] = s.root.ProfileID, s.dialect.Rules, difftest.Rules
 	if s.twin != nil {

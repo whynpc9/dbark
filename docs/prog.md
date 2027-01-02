@@ -294,6 +294,8 @@ cases:
 
 `test_suite_hash` 覆盖全部用例文件，`test_result_hash` 覆盖两端结果、结论、覆盖情况和运行身份。重复执行同一套件得到相同的结果哈希。服务端错误原文和获准不比较的值不计入。
 
+测试证据还绑定调用链里所有例程和表的沙箱记录。假设 A 调用 B，B 调用 C。重新编译 C 后，即使 B 尚未重新编译，A 的旧测试结论也会失效，`status` 显示 `test_dependencies_changed`。此时 `next` 会先安排重新编译 B。无关对象的变化不影响这条链。
+
 ### 单侧诊断
 
 ```sh
@@ -351,7 +353,7 @@ dbark prog test 对象 --config migration.yaml --side source
 
 - **工作区格式兼容**：工作区版本 2 在 `meta.json` 中增加 `holder`（不参与 `manifest_hash`）；版本 3 增加 `privacy`（敏感标记、夹具模式、密钥扫描报告、真实样本批准记录）与受控目录 `samples/`。版本 1 和版本 2 的旧工作区仍可直接读取（包含只读 `peek`、`status`、`next`），读取时直接从 `source.sql` 现场推导 `secret_scan`，不凭空报告干净；下一条提交命令自动将其保存为版本 3 并保留既有 `holder` 与证据。旧版本程序读到版本 3 时退出 7。
 - **上下文**：版本 2 新增 `secret_scan` 与 `fixtures`。版本 3 把字符参数由 `VARCHAR(n CHAR)` 改为 `VARCHAR(3n)`，因为 DM8 程序中按字节计长，原来的类型会拒绝中文。已有工作区会在下一条命令中改写 `context.json`，状态退回并注明 `context_changed`，译文中的参数类型须相应修改。
-- 测试规则 `prog_difftest_v2` 逐用例检查目标端的时间依赖。使用 v1 测试规则得到的 `tested` 会退回 `compiled`，需要重新运行 `prog test`。
+- 测试规则 `prog_difftest_v2` 逐用例检查目标端的时间依赖，并把间接调用的例程和访问的表纳入测试证据。使用 v1 测试规则得到的 `tested` 会退回 `compiled`，需要重新运行 `prog test`。
 
 规则版本是各阶段的输入，规则变化会让已有状态退回。修改判断逻辑时必须同时更新规则版本。
 

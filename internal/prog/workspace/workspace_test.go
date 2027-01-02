@@ -67,7 +67,7 @@ func TestStatesFollowTheInputs(t *testing.T) {
 	all := func(change ...string) Inputs {
 		in := Inputs{}
 		for _, key := range []string{InSource, InOutline, InContext, InTarget, InProfile, InLintRules, InSandbox, InObject, InDependencies,
-			InTests, InTestRules, InTwin} {
+			InTests, InTestRules, InTwin, InTestDependencies} {
 			in[key] = "1"
 		}
 		for _, key := range change {
@@ -120,7 +120,7 @@ func TestStatesFollowTheInputs(t *testing.T) {
 	expect(all(), "tested ")
 	record("compile", true, all())
 	expect(all(), "tested ")
-	for _, key := range []string{InTests, InTestRules, InTwin, InWaivers} {
+	for _, key := range []string{InTests, InTestRules, InTwin, InWaivers, InTestDependencies} {
 		expect(all(key), "compiled "+key+"_changed")
 	}
 	expect(all(InObject), "lint_ok object_changed")

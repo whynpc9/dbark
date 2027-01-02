@@ -50,10 +50,12 @@ const (
 	InSandbox      = "sandbox"      // the registered sandbox and its isolation proof
 	InObject       = "object"       // the physical object left by compile
 	InDependencies = "dependencies" // the physical objects it was compiled against
-	InTests        = "tests"        // every file below tests/
-	InTestRules    = "test_rules"
-	InTwin         = "twin"    // the registered source twin
-	InWaivers      = "waivers" // what a person accepted without a passing case
+
+	InTests            = "tests" // every file below tests/
+	InTestRules        = "test_rules"
+	InTestDependencies = "test_dependencies" // every routine and table that a test can reach
+	InTwin             = "twin"              // the registered source twin
+	InWaivers          = "waivers"           // what a person accepted without a passing case
 )
 
 // Stage is one gate. Its evidence counts only while every input is unchanged
@@ -73,7 +75,7 @@ var (
 var Stages = []Stage{
 	{"lint", LintOK, lintInputs},
 	{"compile", Compiled, compileInputs},
-	{"test", Tested, append(slices.Clone(compileInputs), InTests, InTestRules, InTwin, InWaivers)},
+	{"test", Tested, append(slices.Clone(compileInputs), InTests, InTestRules, InTwin, InWaivers, InTestDependencies)},
 }
 
 // Evidence is the recorded outcome of one stage.
