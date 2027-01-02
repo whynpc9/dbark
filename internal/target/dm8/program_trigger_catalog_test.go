@@ -1,0 +1,102 @@
+//go:build dm8
+
+package dm8
+
+import (
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/whynpc9/dbark/internal/prog/sandbox"
+	"github.com/whynpc9/dbark/internal/testkit"
+)
+
+// These observations are independent of the differential runner and
+// of the profile probe. Exercise actual binds through the TLS gateway.
+func TestTriggerCatalogDM8(t *testing.T) {
+	db := testkit.StartDM8(t)
+	db.PreparePrograms(t)
+	dsn, root := db.Gateway(t)
+	box, _ := db.ProgramURLs(dsn)
+	e, err := parseEndpoint(box, root)
+	if err != nil {
+		t.Fatal("loopback endpoint")
+	}
+	e.compile, e.refused = new(atomic.Bool), new(atomic.Int32)
+	ctx := t.Context()
+	c, err := e.lease(ctx)
+	if err != nil {
+		t.Fatal("sandbox session")
+	}
+	defer c.Close()
+	exec := func(stmt string) {
+		t.Helper()
+		_, err := c.ExecContext(ctx, stmt)
+		if err != nil || e.compile.Swap(false) {
+			t.Fatal("fixture DDL", code(err))
+		}
+	}
+	exec(`CREATE TABLE "Base"(ID INT PRIMARY KEY,V INT)`)
+	exec(`CREATE TABLE "Audit"(ID INT,OLD_V INT,NEW_V INT)`)
+	exec(`CREATE TABLE "Calls"(N INT)`)
+	exec(`CREATE VIEW "V" AS SELECT ID,V FROM "Base"`)
+	ddl := `CREATE TRIGGER "RowLog" /*dbark_prog_mark*/ AFTER INSERT OR UPDATE OR DELETE ON "Base" FOR EACH ROW BEGIN
+		INSERT INTO "Audit"(ID,OLD_V,NEW_V) VALUES(:NEW.ID,:OLD.V,:NEW.V);
+	END;`
+	exec(ddl)
+	exec(`CREATE TRIGGER "Statement" AFTER INSERT ON "Base" FOR EACH STATEMENT BEGIN INSERT INTO "Calls"(N) VALUES(1); END;`)
+	exec(`CREATE TRIGGER "Instead" INSTEAD OF INSERT ON "V" FOR EACH ROW BEGIN INSERT INTO "Base"(ID,V) VALUES(:NEW.ID,:NEW.V); END;`)
+	exec(`CREATE TRIGGER "Recur" AFTER INSERT ON "Calls" FOR EACH ROW WHEN (NEW.N<3) BEGIN INSERT INTO "Calls"(N) VALUES(:NEW.N+1); END;`)
+	if _, err := c.ExecContext(ctx, `CREATE TRIGGER "Bad" INSTEAD OF INSERT ON "Base" FOR EACH ROW BEGIN NULL; END;`); code(err) != -3019 {
+		t.Error("table INSTEAD OF", code(err))
+	}
+	expect := func(name string, want sandbox.TriggerDetails) {
+		t.Helper()
+		got, err := triggerDetails(ctx, c, name)
+		if err != nil || !reflect.DeepEqual(got, &want) {
+			t.Fatalf("trigger metadata %s: %v, code %d", name, got, code(err))
+		}
+	}
+	row := sandbox.TriggerDetails{Table: "Base", Kind: "table", Timing: "after", Level: "row", Events: []string{"delete", "insert", "update"}, Enabled: true}
+	expect("RowLog", row)
+	expect("Statement", sandbox.TriggerDetails{Table: "Base", Kind: "table", Timing: "after", Level: "statement", Events: []string{"insert"}, Enabled: true})
+	expect("Instead", sandbox.TriggerDetails{Table: "V", Kind: "view", Timing: "instead_of", Level: "row", Events: []string{"insert"}, Enabled: true})
+	var stored string
+	if err := c.QueryRowContext(ctx, `SELECT TEXT FROM USER_SOURCE WHERE NAME='RowLog' AND TYPE='TRIG'`).Scan(&stored); err != nil {
+		t.Fatal("stored source", code(err))
+	}
+	before, found := strings.CutSuffix(stored, strings.TrimPrefix(ddl, "CREATE TRIGGER "))
+	if !found || !strings.EqualFold(strings.Join(strings.Fields(before), " "), "CREATE OR REPLACE TRIGGER") {
+		t.Error("stored source or run mark changed", found, len(before))
+	}
+	exec(`ALTER TRIGGER "RowLog" COMPILE`)
+	exec(`ALTER TRIGGER "RowLog" DISABLE`)
+	row.Enabled = false
+	expect("RowLog", row)
+	db.AssertSQL(t, `(SELECT COUNT(*) FROM ALL_OBJECTS WHERE OWNER='DBARK_SANDBOX' AND OBJECT_NAME='RowLog' AND OBJECT_TYPE='TRIGGER' AND STATUS='VALID')=1`)
+	exec(`ALTER TRIGGER "RowLog" ENABLE`)
+	row.Enabled = true
+	expect("RowLog", row)
+	var n int
+	err = c.QueryRowContext(ctx, `SELECT COUNT(DISTINCT REFERENCED_NAME) FROM USER_DEPENDENCIES
+		WHERE NAME='RowLog' AND TYPE='TRIGGER' AND REFERENCED_OWNER=USER AND REFERENCED_NAME IN ('Base','Audit')`).Scan(&n)
+	if err != nil || n != 2 {
+		t.Error("host or side effect missing", code(err))
+	}
+	affected := func(q string, args ...any) {
+		t.Helper()
+		var count int
+		err := c.QueryRowContext(ctx, "BEGIN "+q+"; SELECT SQL%ROWCOUNT AS N; END;", args...).Scan(&count)
+		if err != nil || count != 2 {
+			t.Fatal("direct count includes trigger effects or lost a row", code(err))
+		}
+	}
+	affected(`INSERT INTO "Base"(ID,V) VALUES(CAST(? AS INT),CAST(? AS INT)),(CAST(? AS INT),CAST(? AS INT))`, 1, 1, 2, 2)
+	affected(`UPDATE "Base" SET V=V+CAST(? AS INT)`, 1)
+	db.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_SANDBOX."Audit" WHERE OLD_V+1=NEW_V)=2 AND (SELECT COUNT(*) FROM DBARK_SANDBOX."Calls")=3`)
+	affected(`INSERT INTO "V"(ID,V) VALUES(CAST(? AS INT),CAST(? AS INT)),(CAST(? AS INT),CAST(? AS INT))`, 3, 3, 4, 4)
+	db.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_SANDBOX."Base")=4 AND (SELECT COUNT(*) FROM DBARK_SANDBOX."Audit")=6 AND (SELECT COUNT(*) FROM DBARK_SANDBOX."Calls")=9`)
+	exec(`TRUNCATE TABLE "Base"`)
+	expect("RowLog", row)
+}
