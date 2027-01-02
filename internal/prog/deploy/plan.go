@@ -1,0 +1,206 @@
+// Package deploy binds a program plan to the approved data plan and the
+// exact signatures, catalog contracts and source evidence of one prog run.
+package deploy
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"slices"
+
+	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/prog/inventory"
+	"github.com/whynpc9/dbark/internal/prog/review"
+)
+
+const (
+	PlanVersion = 1
+	AfterFull   = "after_full"
+	Verified    = "migrated_verified"
+	Blocked     = "blocked"
+	Excluded    = "excluded_approved"
+	Moved       = "moved_to_app"
+)
+
+var (
+	ErrEmpty      = errors.New("no approved programs to deploy")
+	ErrDependency = errors.New("a required routine is absent, unapproved or cyclic")
+	ErrConflict   = errors.New("conflicting: a target name or catalog entry does not belong to this deployment")
+	ErrNotReady   = errors.New("the run needs full verification and an exclusive target before deployment")
+	ErrPrivilege  = errors.New("the target account lacks permission to create a function")
+)
+
+// Unit carries no executable SQL. Each use must reopen the signed object.
+type Unit struct {
+	StableID      string   `json:"stable_id"`
+	Kind          string   `json:"kind"`
+	Name          string   `json:"target_name"`
+	Needs         []string `json:"depends_on"`
+	TargetSQLHash string   `json:"target_sql_hash"`
+	ReviewHash    string   `json:"review_hash"`
+	Signer        string   `json:"signer_sha256"`
+	Approver      string   `json:"approver"`
+	Method        string   `json:"approval_method"`
+	ReadbackHash  string   `json:"readback_hash"`
+}
+
+// Object is safe for the public checklist. Never copy agent notes, reasons
+// written by people, values, SQL, or credentials here.
+type Object struct {
+	StableID    string   `json:"stable_id"`
+	Kind        string   `json:"kind"`
+	Final       string   `json:"final_status"`
+	Differences []string `json:"approved_differences"`
+	Pending     []string `json:"pending"`
+	ReviewHash  string   `json:"review_hash,omitempty"`
+}
+
+type Contract struct {
+	FormatVersion  int      `json:"format_version"`
+	Phase          string   `json:"phase"`
+	RunID          string   `json:"prog_run_id"`
+	PlanHash       string   `json:"plan_hash"`
+	InventoryHash  string   `json:"prog_inventory_hash"`
+	TriageHash     string   `json:"triage_hash"`
+	ProfileHash    string   `json:"capability_profile_hash"`
+	TargetIdentity string   `json:"target_identity"`
+	Namespace      string   `json:"namespace"`
+	Units          []Unit   `json:"units"`
+	DAG            []string `json:"dag"`
+	Objects        []Object `json:"objects"`
+}
+
+type Plan struct {
+	Contract
+	Hash string `json:"prog_plan_hash"`
+}
+
+// Build sorts non-semantic order but preserves the exact execution order
+// in the hash. The table plan must already be executable and reserve every
+// function as an independently approved exclusion from data transfer.
+func Build(c Contract, p plan.Plan) (Plan, error) {
+	if len(c.Units) == 0 {
+		return Plan{}, ErrEmpty
+	}
+	if c.FormatVersion != PlanVersion || c.Phase != AfterFull || !p.Executable || p.Verification.Level != "full" ||
+		p.Source.Kind != "sqlserver" || p.Target.Kind != "dm8" || p.Target.Namespace != c.Namespace ||
+		c.ProfileHash != p.Target.ProfileID || c.PlanHash != p.PlanHash || c.RunID == "" ||
+		!review.Digest(c.InventoryHash) || !review.Digest(c.TriageHash) || !review.Digest(c.TargetIdentity) {
+		return Plan{}, artifact.ErrInvalid
+	}
+	entries := map[string]plan.Entry{}
+	names := map[string]bool{}
+	for _, o := range p.Objects {
+		entries[o.StableID] = o
+		if o.Decision != plan.Excluded && o.Names != nil {
+			key, err := plan.DM8ProgramKey(o.PhysicalName())
+			if err == nil {
+				names[key] = true
+			}
+		}
+	}
+	c.Units = slices.Clone(c.Units)
+	slices.SortFunc(c.Units, func(a, b Unit) int { return cmp.Compare(a.StableID, b.StableID) })
+	units := map[string]Unit{}
+	for i := range c.Units {
+		u := &c.Units[i]
+		e, ok := entries[u.StableID]
+		if !ok || u.Kind != inventory.ScalarFunction || e.Kind != "sql_scalar_function" || e.Decision != plan.Excluded ||
+			e.Exclusion == nil || !e.Exclusion.Approved || e.Names == nil || u.Name != e.PhysicalName() ||
+			!review.Digest(u.StableID) || !review.Digest(u.TargetSQLHash) || !review.Digest(u.ReviewHash) ||
+			!review.Digest(u.Signer) || !review.Name(u.Approver) || u.Method != review.Interactive && u.Method != review.Signed ||
+			!review.Digest(u.ReadbackHash) || u.Needs == nil {
+			return Plan{}, artifact.ErrInvalid
+		}
+		key, err := plan.DM8ProgramKey(u.Name)
+		if err != nil || names[key] {
+			return Plan{}, ErrConflict
+		}
+		names[key] = true
+		u.Needs = slices.Clone(u.Needs)
+		slices.Sort(u.Needs)
+		if len(slices.Compact(slices.Clone(u.Needs))) != len(u.Needs) {
+			return Plan{}, ErrDependency
+		}
+		units[u.StableID] = *u
+	}
+	c.Objects = slices.Clone(c.Objects)
+	slices.SortFunc(c.Objects, func(a, b Object) int { return cmp.Compare(a.StableID, b.StableID) })
+	for i, o := range c.Objects {
+		if !review.Digest(o.StableID) || i > 0 && c.Objects[i-1].StableID == o.StableID || o.Pending == nil || o.Differences == nil || len(o.Differences) > 0 {
+			return Plan{}, artifact.ErrInvalid
+		}
+		if u, ok := units[o.StableID]; ok {
+			if u.Kind != o.Kind || u.ReviewHash != o.ReviewHash || o.Final != Blocked {
+				return Plan{}, artifact.ErrInvalid
+			}
+			delete(units, o.StableID)
+		} else if o.Final != Blocked && o.Final != Excluded && o.Final != Moved || o.ReviewHash != "" {
+			return Plan{}, artifact.ErrInvalid
+		}
+	}
+	if len(units) != 0 {
+		return Plan{}, artifact.ErrInvalid
+	}
+	var err error
+	if c.DAG, err = schedule(c.Units); err != nil {
+		return Plan{}, err
+	}
+	h, err := artifact.Hash(c)
+	return Plan{c, h}, err
+}
+
+// Dependencies are edges between programs. Tables are already present
+// through the approved data plan. Stable ids break ties within one wave.
+func schedule(units []Unit) ([]string, error) {
+	remaining := map[string]int{}
+	calls := map[string][]string{}
+	var ready, order []string
+	for _, u := range units {
+		remaining[u.StableID] = len(u.Needs)
+		if len(u.Needs) == 0 {
+			ready = append(ready, u.StableID)
+		}
+		for _, id := range u.Needs {
+			calls[id] = append(calls[id], u.StableID)
+		}
+	}
+	for len(ready) > 0 {
+		slices.Sort(ready)
+		order = append(order, ready...)
+		var next []string
+		for _, id := range ready {
+			for _, caller := range calls[id] {
+				remaining[caller]--
+				if remaining[caller] == 0 {
+					next = append(next, caller)
+				}
+			}
+		}
+		ready = next
+	}
+	if len(order) != len(units) {
+		return nil, ErrDependency
+	}
+	return order, nil
+}
+
+func (p Plan) Encode() ([]byte, error) {
+	data, err := json.MarshalIndent(p, "", "  ")
+	return append(data, '\n'), err
+}
+
+// Check never uses a plan's own hash as authorization. The caller rebuilds
+// want from fresh evidence and supplies the separately approved digest.
+func (want Plan) Check(data []byte, expected string) error {
+	var got Plan
+	if artifact.Decode(data, &got) != nil || got.Hash != expected || expected != want.Hash {
+		return artifact.ErrInvalid
+	}
+	h, err := artifact.Hash(got.Contract)
+	if err != nil || h != expected {
+		return artifact.ErrInvalid
+	}
+	return nil
+}
