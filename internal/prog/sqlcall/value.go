@@ -111,8 +111,8 @@ func Bind(c catalog.Column, v any) any {
 	return t.Format(layouts[c.Type])
 }
 
-// decode reverses project. It shares no code with the decoder of the target.
-func decode(c catalog.Column, raw any) (any, error) {
+// Decode reverses Project. It shares no code with the decoder of the target.
+func Decode(c catalog.Column, raw any) (any, error) {
 	if raw == nil {
 		return nil, nil
 	}
