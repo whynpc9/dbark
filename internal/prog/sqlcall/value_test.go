@@ -1,4 +1,4 @@
-package twin
+package sqlcall
 
 import (
 	"bytes"
@@ -39,7 +39,7 @@ func TestDecodeIsStrict(t *testing.T) {
 func TestUUIDKeepsItsWrittenOrder(t *testing.T) {
 	id := []byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 1, 2, 3, 4, 5, 6, 7, 8}
 	c := catalog.Column{Type: "uniqueidentifier"}
-	back, err := decode(c, bind(c, id))
+	back, err := decode(c, Bind(c, id))
 	if err != nil || !bytes.Equal(back.([]byte), id) {
 		t.Fatal(back, err)
 	}

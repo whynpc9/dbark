@@ -1,4 +1,4 @@
-package twin
+package sqlcall
 
 import (
 	"encoding/binary"
@@ -42,9 +42,9 @@ func declare(c catalog.Column) (string, error) {
 	return "", errValue
 }
 
-// assign converts parameter p to the declared type. Text stays Unicode until
+// Assign converts parameter p to the declared type. Text stays Unicode until
 // the server itself stores it, so that its own code page decides.
-func assign(c catalog.Column, p string) string {
+func Assign(c catalog.Column, p string) string {
 	typ, _ := declare(c)
 	switch c.Type {
 	case "char", "varchar", "nchar", "nvarchar":
@@ -53,8 +53,8 @@ func assign(c catalog.Column, p string) string {
 	return "CONVERT(" + typ + "," + p + ")"
 }
 
-// project returns a form of x that the driver cannot round or reinterpret.
-func project(c catalog.Column, x string) string {
+// Project returns a form of x that the driver cannot round or reinterpret.
+func Project(c catalog.Column, x string) string {
 	switch c.Type {
 	case "tinyint", "smallint", "int", "bigint":
 		return "CONVERT(bigint," + x + ")"
@@ -92,8 +92,8 @@ func project(c catalog.Column, x string) string {
 var layouts = map[string]string{"date": "2006-01-02", "time": "15:04:05.0000000", "datetime": "2006-01-02 15:04:05.0000000", "smalldatetime": "2006-01-02 15:04:05.0000000",
 	"datetime2": "2006-01-02 15:04:05.0000000", "datetimeoffset": "2006-01-02 15:04:05.0000000 -07:00"}
 
-// bind gives the driver a value without a zone or a precision of its own.
-func bind(c catalog.Column, v any) any {
+// Bind gives the driver a value without a zone or a precision of its own.
+func Bind(c catalog.Column, v any) any {
 	// The server would read bytes in its own mixed order.
 	if b, ok := v.([]byte); ok && c.Type == "uniqueidentifier" && len(b) == 16 {
 		return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])

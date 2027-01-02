@@ -19,9 +19,14 @@ var sqlServerKinds = map[string]string{
 	"PC": CLR, "FS": CLR, "FT": CLR, "TA": CLR, "AF": CLR, "X": ExtendedProcedure,
 }
 
+type queryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 type reader struct {
 	Snapshot
-	conn    *sql.Conn
+	conn    queryer
 	names   names
 	objects map[int]*Object // by object_id. Jobs have no id here
 	outline map[int]*outline.Outline
@@ -35,11 +40,21 @@ func inspectSQLServer(ctx context.Context, db *sql.DB, schemas []string) (Result
 		return Result{}, err
 	}
 	defer conn.Close()
+	return inspectOn(ctx, conn, schemas)
+}
+
+// InspectSQLServerTx reads the catalog on the exact transaction about to call
+// a function. A separate connection could reach a different database.
+func InspectSQLServerTx(ctx context.Context, tx *sql.Tx, schemas []string) (Result, error) {
+	return inspectOn(ctx, tx, schemas)
+}
+
+func inspectOn(ctx context.Context, conn queryer, schemas []string) (Result, error) {
 	r := reader{conn: conn, objects: map[int]*Object{}, outline: map[int]*outline.Outline{}, text: map[string]string{}}
 	r.Source = catalog.Source{Kind: "sqlserver", Schemas: slices.Clone(schemas)}
 	var server string
 	var major, visible, denied int
-	err = conn.QueryRowContext(ctx, environmentSQL).Scan(&server, &r.Source.Database, &r.Source.ProductVersion, &major, &visible, &denied,
+	err := conn.QueryRowContext(ctx, environmentSQL).Scan(&server, &r.Source.Database, &r.Source.ProductVersion, &major, &visible, &denied,
 		&r.Environment.CompatibilityLevel, &r.Environment.Collation, &r.Environment.RecursiveTriggers, &r.Environment.SnapshotReads, &r.Environment.NestedTriggers)
 	if err != nil {
 		return Result{}, err
