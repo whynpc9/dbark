@@ -31,6 +31,7 @@ type programFixture struct {
 	fault       testkit.Binary
 	signer, key string
 	plan        deploy.Plan
+	offline     bool
 }
 
 func programSetup(t *testing.T) *programFixture {
@@ -145,6 +146,7 @@ func (f *programFixture) approveDataPlan(t *testing.T) {
 		t.Fatal("invalid approved data plan")
 	}
 	f.hash = m.plan.PlanHash
+	t.Logf("SQL Server %s, plan v%d, DM8 profile %s", m.plan.Source.ProductVersion, m.plan.FormatVersion, m.plan.Target.ProfileID)
 	m.proof = `{"format_version":1,"level":"frozen_writes","epoch":"NEVER_LOG freeze 37","database":"prog35","server_fingerprint":"` + m.plan.Source.ServerFingerprint + `","frozen_at":"2025-01-01T00:00:00Z","writes_stopped":true,"transactions_drained":true,"schema_frozen":true}`
 	writeFile(t, m.file("freeze.json"), []byte(m.proof))
 }
@@ -184,7 +186,11 @@ func (f *programFixture) operator(t *testing.T, code int, args ...string) testki
 }
 
 func (f *programFixture) deployment() []string {
-	return []string{"deploy", "--run-dir", "run", "--expected-prog-plan-hash", f.plan.Hash, "--trusted-signer", f.signer}
+	args := []string{"deploy", "--run-dir", "run", "--expected-prog-plan-hash", f.plan.Hash, "--trusted-signer", f.signer}
+	if f.offline {
+		args = append(args, "--package", "offline")
+	}
+	return args
 }
 
 func (f *programFixture) bundle(t *testing.T) {
