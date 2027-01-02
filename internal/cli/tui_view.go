@@ -123,8 +123,14 @@ func (m *ui) bodyWidth() int {
 	return max(1, m.width)
 }
 
-// Two header rows, tabs, a rule, then a rule and two footer rows.
-func (m *ui) bodyHeight() int { return max(1, m.height-7) }
+// Two header rows, tabs, a rule, then a rule and two footer rows. A prompt
+// adds its answer to the footer.
+func (m *ui) bodyHeight() int {
+	if m.prompt != noPrompt {
+		return max(1, m.height-8)
+	}
+	return max(1, m.height-7)
+}
 
 // rebuild wraps the current tab once per update. Long DDL is only measured
 // again when the content or the width changes.
@@ -136,7 +142,7 @@ func (m *ui) rebuild() {
 		lines = m.setupLines(max(1, m.width))
 		width = max(1, m.width)
 	case m.prompt != noPrompt:
-		lines = m.promptLines(width)
+		lines = m.promptLines()
 	case m.tab == tabObjects:
 		lines = m.cached(tabObjects, width, m.objectLines)
 	case m.tab == tabDDL:
@@ -155,6 +161,11 @@ func (m *ui) rebuild() {
 		m.body = lines
 	default:
 		m.body = wrap(lines, width, exact)
+	}
+	if m.setup {
+		// Arrow keys move between fields, so the focused one sets the position.
+		above := wrap(lines[:setupFields+m.focus+1], width, func(s string, n int) string { return ansi.Wrap(s, n, "") })
+		m.offset = len(above) - m.bodyHeight()
 	}
 	m.offset = max(0, min(m.offset, len(m.body)-m.bodyHeight()))
 }
@@ -188,6 +199,9 @@ func wrap(lines []string, width int, split func(string, int) string) []string {
 	return out
 }
 
+// setupFields is the number of lines above the first field.
+const setupFields = 3
+
 func (m *ui) setupLines(width int) []string {
 	lines := []string{"", bold.Render("Open a migration work directory"), ""}
 	for i, label := range []string{"Configuration", "Work directory", "Freeze evidence", "Package (optional)"} {
@@ -200,30 +214,29 @@ func (m *ui) setupLines(width int) []string {
 	return append(lines, "", faint.Render("Use a new private directory for a new plan. Reuse one to continue where it stopped."))
 }
 
-func (m *ui) promptLines(width int) []string {
-	var lines []string
+func (m *ui) promptLines() []string {
 	switch m.prompt {
 	case promptPlan:
-		lines = []string{bold.Render("Approve this plan and start capture"), "",
+		return []string{bold.Render("Approve this plan and start capture"), "",
 			"plan_hash  " + m.plan.PlanHash, "",
 			"Capture reads the source and seals its data version. Business writes must already be stopped, transactions drained and the schema frozen.", "",
 			"Type at least the first 8 digits, or paste the digest received from the approver."}
 	case promptCapture:
-		lines = []string{bold.Render("Approve this capture"), "",
+		return []string{bold.Render("Approve this capture"), "",
 			"capture_hash  " + m.header.CaptureHash, "",
 			"Nothing is written to the target until the next confirmation.", "",
 			"Type at least the first 8 digits, or paste the digest received from the approver."}
 	case promptWrite:
-		lines = []string{bold.Render("Write to the target and verify"), "",
+		return []string{bold.Render("Write to the target and verify"), "",
 			"target  " + clean(m.plan.Target.Kind) + "  " + bold.Render(clean(m.plan.Target.Namespace)), "",
 			"This creates control tables, business tables and data. The namespace must be empty and used only by this run. Keep the source frozen until verification ends.", "",
 			"Type the target namespace to continue."}
 	case promptResume:
-		lines = []string{bold.Render("Resume writing to the target"), "",
+		return []string{bold.Render("Resume writing to the target"), "",
 			"Confirm that the previous controller has stopped, the source evidence is still valid and the target is still used only by this run. Unresolved chunks are reconciled first.", "",
 			"Type resume to continue."}
 	}
-	return append(lines, "", accent.Render("> ")+m.answer.view(max(1, width-3), true))
+	return nil
 }
 
 func (m *ui) summaryLines() []string {
@@ -301,7 +314,11 @@ func (m *ui) situation() []string {
 		}
 		return []string{bad.Render("Stopped. An artifact, identity or approval does not match."), next}
 	case m.code != OK:
-		return []string{bad.Render(fmt.Sprintf("%s. %s stopped with exit code %d.", status, m.ran, m.code))}
+		line := fmt.Sprintf("%s stopped with exit code %d.", m.ran, m.code)
+		if status != "" {
+			line = status + ". " + line
+		}
+		return []string{bad.Render(line)}
 	case m.last.Status == "WRITES_OPEN":
 		return []string{good.Render("WRITES_OPEN. The target was handed over."), "This run can no longer be resumed or verified."}
 	case m.last.Status == "DATA_LOADED":
@@ -492,7 +509,7 @@ func (m *ui) help() string {
 	case m.setup:
 		return "enter open  tab next field  esc quit"
 	case m.prompt != noPrompt:
-		return "enter confirm  esc cancel"
+		return "enter confirm  esc cancel  up/down scroll"
 	case m.job != nil:
 		return "ctrl+c stop  tab switch view  up/down scroll"
 	case m.hasRun():
@@ -567,9 +584,18 @@ func (m *ui) View() tea.View {
 	if len(m.body) > height {
 		position = fmt.Sprintf("  lines %d-%d of %d", m.offset+1, m.offset+len(body), len(m.body))
 	}
-	rows = append(rows, rule, fit(warn.Render(clean(m.notice))), fit(faint.Render(m.help()+position)))
-	if len(rows) > m.height {
-		rows = rows[:max(1, m.height)]
+	rows = append(rows, rule)
+	if m.prompt != noPrompt {
+		rows = append(rows, fit(accent.Render("> ")+m.answer.view(max(1, m.width-3), true)))
+	}
+	rows = append(rows, fit(warn.Render(clean(m.notice))), fit(faint.Render(m.help()+position)))
+	if extra := len(rows) - max(1, m.height); extra > 0 {
+		// The answer matters more than the header when a prompt is open.
+		if m.prompt != noPrompt {
+			rows = rows[extra:]
+		} else {
+			rows = rows[:len(rows)-extra]
+		}
 	}
 	v.SetContent(strings.Join(rows, "\n"))
 	return v

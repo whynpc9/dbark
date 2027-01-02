@@ -238,7 +238,15 @@ func (m *ui) begin() {
 		m.notice = "configuration, work directory and freeze evidence are required"
 		return
 	}
-	c, err := migrationConfig(m.in.config, m.in.archive)
+	// Status never needs the source. Resume and verify load the configuration
+	// again and check its credential themselves.
+	var c config.Config
+	var err error
+	if m.hasRun() {
+		c, err = config.LoadOffline(m.in.config)
+	} else {
+		c, err = migrationConfig(m.in.config, m.in.archive)
+	}
 	if err != nil {
 		m.notice = err.Error()
 		return
@@ -346,15 +354,16 @@ func (m *ui) key(msg tea.KeyPressMsg) tea.Cmd {
 	if m.prompt != noPrompt {
 		switch key {
 		case "esc":
-			m.prompt, m.notice = noPrompt, ""
+			m.prompt, m.notice, m.offset = noPrompt, "", 0
 		case "enter":
 			return m.confirm()
+		case "up", "down", "pgup", "pgdown":
+			m.scroll(key)
 		default:
 			m.answer.key(msg)
 		}
 		return nil
 	}
-	page := max(1, m.bodyHeight()-1)
 	switch key {
 	case "tab", "right":
 		m.show((m.tab + 1) % tabCount)
@@ -362,18 +371,8 @@ func (m *ui) key(msg tea.KeyPressMsg) tea.Cmd {
 		m.show((m.tab + tabCount - 1) % tabCount)
 	case "1", "2", "3", "4", "5":
 		m.show(int(key[0] - '1'))
-	case "up", "k":
-		m.offset--
-	case "down", "j":
-		m.offset++
-	case "pgup":
-		m.offset -= page
-	case "pgdown", "space":
-		m.offset += page
-	case "home", "g":
-		m.offset = 0
-	case "end", "G":
-		m.offset = len(m.body)
+	default:
+		m.scroll(key)
 	}
 	if m.job != nil {
 		return nil
@@ -401,10 +400,29 @@ func (m *ui) key(msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
+// rebuild keeps the offset within the content.
+func (m *ui) scroll(key string) {
+	page := max(1, m.bodyHeight()-1)
+	switch key {
+	case "up", "k":
+		m.offset--
+	case "down", "j":
+		m.offset++
+	case "pgup":
+		m.offset -= page
+	case "pgdown", "space":
+		m.offset += page
+	case "home", "g":
+		m.offset = 0
+	case "end", "G":
+		m.offset = len(m.body)
+	}
+}
+
 func (m *ui) show(tab int) { m.tab, m.offset = tab, 0 }
 
 func (m *ui) ask(kind promptKind) {
-	m.prompt, m.notice = kind, ""
+	m.prompt, m.notice, m.offset = kind, "", 0
 	m.answer.set("")
 }
 

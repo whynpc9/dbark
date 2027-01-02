@@ -13,6 +13,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/whynpc9/dbark/internal/capture"
 	"github.com/whynpc9/dbark/internal/catalog"
@@ -234,6 +235,53 @@ func TestTUIExistingRun(t *testing.T) {
 	}
 }
 
+// The source may be gone by the time a run is observed. Only resume and verify
+// need its credential, and they check it themselves.
+func TestTUIOpensExistingRunWithoutSource(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "examples", "migration.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	source := doc["source"].(map[string]any)
+	delete(source, "dsn_env")
+	source["dsn_file"] = "missing.dsn"
+	if data, err = yaml.Marshal(doc); err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	path := filepath.Join(work, "migration.yaml")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &stages{t: t, work: work}
+	s.reply(OK, "LOADING", "")
+	in := inputs{config: path, work: work, proof: "freeze.json"}
+	if m := newUI(in, s.run); !m.setup || m.notice == "" {
+		t.Fatal("a new run must require the source credential")
+	}
+	if err := os.Mkdir(in.runDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := newUI(in, s.run)
+	if m.setup {
+		t.Fatal(m.notice)
+	}
+	letter(t, m, 's')
+	if len(s.calls) != 1 || s.calls[0][0] != "status" || m.code != OK {
+		t.Fatal("status was not available", s.calls)
+	}
+	// A command that is refused before it starts reports no status.
+	m.run = runStage
+	letter(t, m, 'v')
+	if out := screen(m); m.code == OK || !strings.Contains(out, "verify stopped with exit code") || strings.Contains(out, ". verify stopped") {
+		t.Fatal(out)
+	}
+}
+
 func TestTUIInterrupt(t *testing.T) {
 	_, m := fixture(t, "orders")
 	release := make(chan struct{})
@@ -304,6 +352,44 @@ func TestTUIEscapesUntrustedText(t *testing.T) {
 	letter(t, m, '2')
 	if !strings.Contains(strings.Join(m.body, ""), "<U+001B>") {
 		t.Fatal("hidden character was not disclosed")
+	}
+}
+
+func TestTUIKeepsInputVisible(t *testing.T) {
+	s, m := fixture(t, "orders")
+	s.reply(Blocked, "PLAN_APPROVAL_REQUIRED", "plan")
+	enter(t, m)
+	letter(t, m, 'G')
+	enter(t, m)
+	m.Update(tea.PasteMsg{Content: "typed"})
+	for _, size := range [][2]int{{120, 40}, {72, 12}, {71, 9}, {40, 6}, {40, 3}} {
+		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		if out := screen(m); !strings.Contains(out, "> typed") {
+			t.Fatalf("%v: answer is hidden\n%s", size, out)
+		}
+	}
+	// The explanation opens at its first line and every line can be reached.
+	m.Update(tea.WindowSizeMsg{Width: 72, Height: 12})
+	out := screen(m)
+	if !strings.Contains(out, "Approve this plan") {
+		t.Fatal(out)
+	}
+	for range len(m.body) {
+		press(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+		out += screen(m)
+	}
+	if !strings.Contains(out, "received from the") || !strings.Contains(screen(m), "> typed") {
+		t.Fatal(out)
+	}
+	m.prompt, m.setup = noPrompt, true
+	for _, size := range [][2]int{{72, 12}, {30, 9}, {20, 9}} {
+		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		for range len(m.fields) {
+			press(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+			if out := screen(m); !strings.Contains(out, "> ") {
+				t.Fatalf("%v: field %d is hidden\n%s", size, m.focus, out)
+			}
+		}
 	}
 }
 
