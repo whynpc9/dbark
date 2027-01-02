@@ -16,6 +16,7 @@ import (
 	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
+	"github.com/whynpc9/dbark/internal/verify"
 )
 
 // The original rows are inserted before any trigger exists. Afterwards
@@ -188,6 +189,21 @@ func (f *programFixture) triggerScenario(t *testing.T, z triggerScenario) {
 		t.Log("killed", m[0], want)
 	}
 	f.compile(t, obj, z.target)
+	if obj == "dbo.tr_count" {
+		duplicate := strings.Replace(text, "{id: 2, old_qty: null", "{id: 1, old_qty: null", 1)
+		f.a.Write(t, obj, "tests/cases.yaml", duplicate)
+		got := f.test(t, 6, obj)
+		r := f.triggerReport(t, obj)
+		if len(r.Cases) != 1 || !slices.Contains(got.Reasons, "multirow_dml_required") || r.Verifiable() || len(r.Cases[0].Executed) > 0 {
+			t.Fatal("a failed multi-row insert satisfied coverage", got)
+		}
+		for _, side := range [][]difftest.Observed{r.Cases[0].Source, r.Cases[0].Target} {
+			if len(side) != difftest.Repetitions || side[0].Category != difftest.Constraint || side[0].Effects == nil {
+				t.Fatal("missing constraint failure or table state", got)
+			}
+		}
+		f.a.Write(t, obj, "tests/cases.yaml", text)
+	}
 	if obj == "dbo.tr_lines" {
 		f.rejectTriggerClaims(t, obj, text)
 	}
@@ -202,6 +218,9 @@ func (f *programFixture) triggerScenario(t *testing.T, z triggerScenario) {
 	}
 	args := f.signArgs(obj, d)
 	if obj == "dbo.tr_count" {
+		for _, side := range []string{"both", "source"} {
+			f.operator(t, 7, "test", obj, "--config", "migration.yaml", "--production-readonly", "--side", side)
+		}
 		f.operator(t, 7, append(args, "--production-readonly")...)
 		f.dm.Admin(t, `ALTER TRIGGER DBARK_SANDBOX."tr_count" DISABLE;`)
 		if out := f.operator(t, 3, args...); !strings.Contains(out.Stderr, "sandbox does not hold this compiled object") {
@@ -261,7 +280,8 @@ func (f *programFixture) triggerDeploy(t *testing.T) {
 	f.loadData(t)
 	args := f.deployment()
 	f.operator(t, 3, args...)
-	if r := f.data.verify(t, 0); !r.ReadyForCutover || r.Programmability != nil {
+	baseline := f.data.verify(t, 0)
+	if !baseline.ReadyForCutover || baseline.Programmability != nil {
 		t.Fatal("data-only full verification")
 	}
 	f.dm.Admin(t, grantPrograms)
@@ -284,6 +304,11 @@ COMMIT;`)
 		f.assertNotReady(t)
 	}
 	f.operator(t, 0, args...)
+	var automatic verify.Report
+	if artifact.Decode([]byte(readFile(t, f.data.file("run/verify.json"))), &automatic) != nil {
+		t.Fatal("missing automatic verification")
+	}
+	f.checkTriggerVerification(t, baseline, automatic)
 	f.dm.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE.DDL_STEPS S JOIN DBA_OBJECTS O ON O.OWNER='DBARK_PROBE' AND O.OBJECT_ID=S.PHYSICAL_ID
  JOIN DBARK_BUSINESS.PROGRAM_IDS P ON P.INITIAL_ID=O.OBJECT_ID AND P.NAME=O.OBJECT_NAME
  WHERE S.STEP_STATE='EXPECTED' AND O.OBJECT_TYPE='TRIGGER' AND O.STATUS='VALID')=5 AND
@@ -291,11 +316,7 @@ COMMIT;`)
 	if err := os.Rename(f.data.file("prog"), f.data.file("removed")); err != nil {
 		t.Fatal(err)
 	}
-	r := f.data.verify(t, 0)
-	if !r.ReadyForCutover || r.Programmability == nil || len(r.Programmability.CompiledOnly) != 0 ||
-		!slices.EqualFunc(r.Programmability.Objects, f.plan.Checklist(true).Objects, func(a, b deploy.Object) bool { return a.StableID == b.StableID && a.Final == b.Final }) {
-		t.Fatal("independent full verification")
-	}
+	f.checkTriggerVerification(t, baseline, f.data.verify(t, 0))
 	if err := os.Rename(f.data.file("removed"), f.data.file("prog")); err != nil {
 		t.Fatal(err)
 	}
@@ -310,6 +331,34 @@ COMMIT;`)
 	t.Log("independent structural verification rejected a disabled VALID trigger")
 	f.pauseAt(t, "after_prog_install", func() { f.dm.Admin(t, `UPDATE DBARK_PROBE."Totals" SET "n"=99 WHERE "id"=1; COMMIT;`) }, 7)
 	f.assertNotReady(t)
+}
+
+// Compare the content and structure evidence for every migrated table,
+// including the complete union of all five trigger observation scopes.
+func (f *programFixture) checkTriggerVerification(t *testing.T, before, after verify.Report) {
+	t.Helper()
+	want, err := artifact.Hash(f.plan.Checklist(true))
+	got, other := artifact.Hash(after.Programmability)
+	if err != nil || other != nil || want != got || !after.ReadyForCutover || after.ScopeReport == nil || !after.ScopeComplete || after.Level != "full" ||
+		!after.Coverage.ExactTargetScope || after.Coverage.Matched != 9 || len(before.Tables) != 9 || len(after.Tables) != len(before.Tables) {
+		t.Fatal("missing full verification of the approved program scope")
+	}
+	checked := map[string]bool{}
+	for i, a := range before.Tables {
+		b := after.Tables[i]
+		if a.ID != b.ID || checked[b.ID] || !b.CaptureMatched || !b.TargetShape.Matches ||
+			len(b.TargetShape.Fingerprint) != 64 || b.TargetShape.Fingerprint != a.TargetShape.Fingerprint ||
+			b.TargetShape.PhysicalID != a.TargetShape.PhysicalID || a.Target == nil || b.Target == nil || b.Source == nil ||
+			b.Target.ExactCount != b.Target.Scanned || len(b.Target.Digest) != 64 || *a.Target != *b.Target || *b.Source != *b.Target {
+			t.Fatal("incomplete or changed per-table verification", i)
+		}
+		checked[b.ID] = true
+	}
+	for _, u := range f.plan.Units {
+		if u.Trigger != nil && (len(u.Trigger.Tables) == 0 || slices.ContainsFunc(u.Trigger.Tables, func(id string) bool { return !checked[id] })) {
+			t.Fatal("unverified trigger scope")
+		}
+	}
 }
 
 func (f *programFixture) rejectOpenTriggerWrites(t *testing.T, args []string) {
