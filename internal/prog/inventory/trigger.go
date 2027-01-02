@@ -67,6 +67,9 @@ func (i Inventory) TriggerBlockers(o Object) []string {
 	}
 	var reasons []string
 	tr := o.Trigger
+	if tr.TransitionRules != catalog.TriggerTransition {
+		reasons = append(reasons, "trigger_transition_rules_changed")
+	}
 	if tr.Disabled || tr.NotForReplication || len(tr.Order) != 0 {
 		reasons = append(reasons, "trigger_activation_not_supported")
 	}

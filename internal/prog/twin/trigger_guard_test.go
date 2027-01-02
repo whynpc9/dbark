@@ -118,6 +118,7 @@ func TestTriggerSourceSettingsSQLServer(t *testing.T) {
 		t.Fatal("identical twin", err)
 	}
 	t.Run("measured DML", func(t *testing.T) { checkTriggerDML(t, lab) })
+	t.Run("transition names", func(t *testing.T) { checkTransitions(t, server) })
 	mismatch := func() {
 		t.Helper()
 		if err := matches(ctx, lab, want); !errors.Is(err, ErrDefinition) {

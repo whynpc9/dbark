@@ -6,6 +6,17 @@ import (
 	"slices"
 )
 
+// SQLServerTransitionCase is used by both catalog readers on the raw
+// sys.sql_expression_dependencies columns, before COALESCE or class folding.
+// The caller must also check that the owner is a SQL Server DML trigger.
+const SQLServerTransitionCase = `CASE WHEN referencing_class=1 AND referenced_class=1 AND referenced_id IS NULL AND referenced_server_name IS NULL
+			AND referenced_database_name IS NULL AND referenced_schema_name IS NULL AND is_caller_dependent=0
+			AND is_ambiguous=0 AND referencing_minor_id=0 AND referenced_minor_id=0
+			AND (referenced_entity_name COLLATE Latin1_General_100_BIN2 LIKE N'[Ii][Nn][Ss][Ee][Rr][Tt][Ee][Dd]'
+				OR referenced_entity_name COLLATE Latin1_General_100_BIN2 LIKE N'[Dd][Ee][Ll][Ee][Tt][Ee][Dd]')
+			AND DATALENGTH(referenced_entity_name)=DATALENGTH(RTRIM(referenced_entity_name))
+			THEN 1 ELSE 0 END`
+
 // Pin the original definition independently of the structural fingerprint.
 // Approved view syntax is collected separately. Catalog edges, including
 // unresolved references, remain authoritative even for a manual rewrite.
@@ -103,12 +114,7 @@ func (s *Snapshot) details(ctx context.Context, conn *sql.Conn, byID map[int]Key
 		CASE WHEN referenced_class=1 AND referenced_database_name IS NULL AND referenced_server_name IS NULL
 			AND is_caller_dependent=0 THEN COALESCE(referenced_id,0) ELSE 0 END,
 		referenced_minor_id, is_ambiguous,
-		CASE WHEN referenced_class=1 AND referenced_id IS NULL AND referenced_server_name IS NULL
-			AND referenced_database_name IS NULL AND referenced_schema_name IS NULL AND is_caller_dependent=0
-			AND is_ambiguous=0 AND referencing_minor_id=0 AND referenced_minor_id=0
-			AND UPPER(referenced_entity_name COLLATE Latin1_General_100_BIN2) IN (N'INSERTED',N'DELETED')
-			AND DATALENGTH(referenced_entity_name)=DATALENGTH(RTRIM(referenced_entity_name))
-			THEN 1 ELSE 0 END
+		`+SQLServerTransitionCase+`
 		FROM sys.sql_expression_dependencies WHERE referencing_class=1`, func(r *sql.Rows) error {
 		var id, from, target, to, transition int
 		var ambiguous bool

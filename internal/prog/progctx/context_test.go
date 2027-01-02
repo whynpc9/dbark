@@ -167,7 +167,7 @@ func TestTriggerContextUsesHostIdentityAndMeasuredProfile(t *testing.T) {
 	o.Schema, o.Parent, o.Kind, o.NativeKind = "dbo", "t", inventory.Trigger, "sql_trigger"
 	o.Session = &inventory.Session{QuotedIdentifier: true}
 	o.Signature = nil
-	o.Trigger = &inventory.TriggerInfo{TableID: parent, Timing: "after", Level: "statement", Events: []string{"insert"}}
+	o.Trigger = &inventory.TriggerInfo{TransitionRules: catalog.TriggerTransition, TableID: parent, Timing: "after", Level: "statement", Events: []string{"insert"}}
 	o.Dependencies = []inventory.Dependency{{Schema: "dbo", Name: "t", Kind: "table", StableID: parent, State: inventory.Resolved, Uses: []string{"write"}}}
 	in.Inventory.Objects = []inventory.Object{*o}
 	c, err := Build(*in)

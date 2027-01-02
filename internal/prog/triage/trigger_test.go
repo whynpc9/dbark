@@ -13,7 +13,7 @@ func TestTriggerDependencyOrder(t *testing.T) {
 	trigger := func(name, parent, write string) inventory.Object {
 		return object(name, inventory.Trigger, func(o *inventory.Object) {
 			o.Parent = parent
-			o.Trigger = &inventory.TriggerInfo{TableID: table(parent), Level: "statement", Timing: "after", Events: []string{"insert"}}
+			o.Trigger = &inventory.TriggerInfo{TransitionRules: catalog.TriggerTransition, TableID: table(parent), Level: "statement", Timing: "after", Events: []string{"insert"}}
 		}, depends(inventory.Dependency{Schema: "dbo", Name: write, Kind: "table", StableID: table(write), State: inventory.Resolved, Catalog: true, Parsed: true, Uses: []string{"write"}}))
 	}
 	a, b := trigger("a", "A", "B"), trigger("b", "B", "C")

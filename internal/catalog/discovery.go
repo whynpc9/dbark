@@ -45,7 +45,7 @@ const AmbiguousFunction = "ambiguous_function"
 
 // TriggerTransition is a SQL Server DML trigger's local INSERTED or
 // DELETED pseudo-table. It does not authorize an unresolved expression.
-const TriggerTransition = "trigger_transition"
+const TriggerTransition = "trigger_transition_v1"
 
 // Dependencies are catalog bindings, never fragments of a SQL definition.
 // Zero ordinals identify whole objects. Unbound or cross-database names
