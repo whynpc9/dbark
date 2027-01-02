@@ -1,0 +1,113 @@
+package workspace
+
+import (
+	"slices"
+	"time"
+)
+
+type State string
+
+// The order of the first eight states is the order of the gates. This
+// version can reach compiled. Later stages add their evidence to Stages.
+const (
+	Pending             State = "pending"
+	Drafting            State = "drafting"
+	LintOK              State = "lint_ok"
+	Compiled            State = "compiled"
+	Tested              State = "tested"
+	Approved            State = "approved"
+	Deployed            State = "deployed"
+	VerifiedAfterDeploy State = "verified_after_deploy"
+
+	Blocked    State = "blocked"
+	NeedsHuman State = "needs_human"
+	Excluded   State = "excluded"
+)
+
+// Inputs are digests of everything a stage depends on. A missing one is the
+// empty string and only equals another missing one.
+type Inputs map[string]string
+
+const (
+	InSource       = "source"
+	InOutline      = "outline"
+	InContext      = "context"
+	InTarget       = "target"
+	InDisposition  = "disposition"
+	InProfile      = "profile"
+	InLintRules    = "lint_rules"
+	InSandbox      = "sandbox"      // the registered sandbox and its isolation proof
+	InObject       = "object"       // the physical object left by compile
+	InDependencies = "dependencies" // the physical objects it was compiled against
+)
+
+// Stage is one gate. Its evidence counts only while every input is unchanged
+// and all earlier stages still pass.
+type Stage struct {
+	Name   string
+	State  State
+	Inputs []string
+}
+
+var lintInputs = []string{InSource, InOutline, InContext, InTarget, InDisposition, InProfile, InLintRules}
+
+// Stages is ordered. A new gate appends its entry and its input names.
+var Stages = []Stage{
+	{"lint", LintOK, lintInputs},
+	{"compile", Compiled, append(slices.Clone(lintInputs), InSandbox, InObject, InDependencies)},
+}
+
+// Evidence is the recorded outcome of one stage.
+type Evidence struct {
+	Passed bool      `json:"passed"`
+	Inputs Inputs    `json:"inputs"`
+	Result string    `json:"result_file"`
+	At     time.Time `json:"at"`
+}
+
+func stage(name string) Stage {
+	return Stages[slices.IndexFunc(Stages, func(s Stage) bool { return s.Name == name })]
+}
+
+func (s Stage) bind(current Inputs) Inputs {
+	out := Inputs{}
+	for _, key := range s.Inputs {
+		out[key] = current[key]
+	}
+	return out
+}
+
+// changed names the first input that differs, or is empty.
+func (s Stage) changed(e Evidence, current Inputs) string {
+	for _, key := range s.Inputs {
+		if got, ok := e.Inputs[key]; !ok || got != current[key] {
+			return key
+		}
+	}
+	return ""
+}
+
+// derive computes the state from evidence and current inputs. Nothing can
+// assert a state directly.
+func derive(evidence map[string]Evidence, current Inputs) (State, string) {
+	if current[InTarget] == "" {
+		return Pending, "no_target"
+	}
+	state, reason := Drafting, "lint_not_run"
+	for i, s := range Stages {
+		e, ok := evidence[s.Name]
+		if !ok {
+			return state, s.Name + "_not_run"
+		}
+		if key := s.changed(e, current); key != "" {
+			return state, key + "_changed"
+		}
+		if !e.Passed {
+			return state, s.Name + "_failed"
+		}
+		if state, reason = s.State, ""; i+1 < len(Stages) {
+			reason = Stages[i+1].Name + "_not_run"
+		}
+	}
+	return state, reason
+}

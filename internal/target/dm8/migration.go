@@ -93,22 +93,8 @@ func openMigration(ctx context.Context, c config.Target, report profile.Report, 
 		return nil, load.ErrConflict
 	}
 	env := report.Profile.Environment
-	info, ok := debug.ReadBuildInfo()
-	if !ok || !Driver.Linked(info) || dm.GetDriverVersion() != "8.1.4.200" ||
-		env.Driver != Driver || env.OS != runtime.GOOS || env.Arch != runtime.GOARCH || env.Toolchain != runtime.Version() ||
-		!report.Tested("tls_verify") || !report.Tested("strong_read_route") ||
-		!report.Tested("namespace_guard") || !report.Tested("controller_mutex") ||
-		env.Settings["transport"] != "verified TLS gateway on loopback" {
-		return nil, artifact.ErrInvalid
-	}
-	disabled := false
-	for _, v := range info.Settings {
-		if v.Key == "CGO_ENABLED" && v.Value == "0" {
-			disabled = true
-		}
-	}
-	if !disabled {
-		return nil, artifact.ErrInvalid
+	if err := runtimeMatches(report); err != nil {
+		return nil, err
 	}
 	db := e.pool()
 	control, err := db.Conn(ctx)
@@ -122,6 +108,29 @@ func openMigration(ctx context.Context, c config.Target, report profile.Report, 
 		return nil, err
 	}
 	return m, nil
+}
+
+// runtimeMatches requires the driver, toolchain and transport of the profile.
+func runtimeMatches(report profile.Report) error {
+	env := report.Profile.Environment
+	info, ok := debug.ReadBuildInfo()
+	if !ok || !Driver.Linked(info) || dm.GetDriverVersion() != "8.1.4.200" ||
+		env.Driver != Driver || env.OS != runtime.GOOS || env.Arch != runtime.GOARCH || env.Toolchain != runtime.Version() ||
+		!report.Tested("tls_verify") || !report.Tested("strong_read_route") ||
+		!report.Tested("namespace_guard") || !report.Tested("controller_mutex") ||
+		env.Settings["transport"] != "verified TLS gateway on loopback" {
+		return artifact.ErrInvalid
+	}
+	disabled := false
+	for _, v := range info.Settings {
+		if v.Key == "CGO_ENABLED" && v.Value == "0" {
+			disabled = true
+		}
+	}
+	if !disabled {
+		return artifact.ErrInvalid
+	}
+	return nil
 }
 
 func (m *migration) identify(ctx context.Context, env profile.Environment, guarded bool) error {

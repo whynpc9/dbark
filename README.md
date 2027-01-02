@@ -262,6 +262,10 @@ bin/adapter-probe --target oceanbase_mysql --disposable-loopback --dsn-env OB_PR
 - 不提供这两个引用时，原有检查和退出码不变，档案标记为 `restricted`，只能用于表迁移，不能用于后续的程序编译和测试。已有的旧档案同样如此，无须重新生成即可继续迁移。
 - 函数清单保存在同目录的 `functions.json`，请与 `profile.json` 和 `evidence.json` 一起保留。[能力矩阵、判断方法和兼容规则](evidence/programmability/README.md)
 
+## 程序迁移工作流
+
+`dbark prog` 盘点 SQL Server 的存储过程、函数和触发器，判断哪些可以交给编码代理，并检查代理写出的目标 SQL。当前只有标量函数能走到 DM8 沙箱编译。编译通过不代表结果与源端一致，结果测试、审批和部署尚未实现。[步骤、文件格式与限制](docs/prog.md)
+
 ## 视图转换与验收
 
 `policy.views` 使用 `view_subset_v1`。SQL Server → DM8 对单层普通视图按目录绑定名称、展开星号并检查运算类型，按依赖顺序渲染。需选用含 `view_subset_v1` 实测证据的 DM8 档案，并为装载账号授予 `CREATE VIEW`。装载首行前先在目标编译查询，基础表就绪后再建视图。默认 `verification.views` 为 `result_validated`。只验编译须在审批前显式设置为 `compiled`。
@@ -330,6 +334,7 @@ make integration-types       # 核心类型边界、精度与原生值回读
 make integration-transform   # 逐列批准、停写期漂移、损失报告和目标篡改
 make integration-scope       # 目录权限、同名表、长名称、依赖和审批范围
 make integration-views       # 视图绑定、人工覆盖、预检、发布恢复和结果分级
+make integration-prog        # 程序盘点、分诊、静态检查、沙箱编译与清理
 make integration-structure   # 整数键、约束、生成列、外键恢复与结构篡改
 make integration-generators  # 自增值、序列预留、续接中断和首次插入
 make integration-ownership   # 控制器失锁、所有权和 DDL 中断恢复

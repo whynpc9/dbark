@@ -9,7 +9,14 @@ import (
 	"github.com/whynpc9/dbark/internal/capture"
 	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/load"
+	"github.com/whynpc9/dbark/internal/outline"
 	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/prog/inventory"
+	"github.com/whynpc9/dbark/internal/prog/lint"
+	"github.com/whynpc9/dbark/internal/prog/progctx"
+	"github.com/whynpc9/dbark/internal/prog/sandbox"
+	"github.com/whynpc9/dbark/internal/prog/triage"
+	"github.com/whynpc9/dbark/internal/prog/workspace"
 	"github.com/whynpc9/dbark/internal/spool"
 	"github.com/whynpc9/dbark/internal/verify"
 )
@@ -57,7 +64,9 @@ func versionInfo(verbose bool) versionResult {
 	}
 	if verbose {
 		v.Build = b
-		v.Protocols = map[string]int{"cli": 1, "config": 1, "inventory": catalog.FormatVersion, "plan": plan.FormatVersion, "capture": capture.FormatVersion, "package": spool.Version, "run": load.FormatVersion, "recovery": load.RecoveryVersion, "canonical": 2, "postgresql_canonical": 3, "postgresql_inventory": catalog.PostgresStructureVersion, "postgresql_plan": plan.PostgresStructureVersion, "cross_plan": plan.CrossVersion, "oceanbase_plan": plan.OceanBaseVersion, "verify": verify.FormatVersion}
+		v.Protocols = map[string]int{"cli": 1, "config": 1, "inventory": catalog.FormatVersion, "plan": plan.FormatVersion, "capture": capture.FormatVersion, "package": spool.Version, "run": load.FormatVersion, "recovery": load.RecoveryVersion, "canonical": 2, "postgresql_canonical": 3, "postgresql_inventory": catalog.PostgresStructureVersion, "postgresql_plan": plan.PostgresStructureVersion, "cross_plan": plan.CrossVersion, "oceanbase_plan": plan.OceanBaseVersion, "verify": verify.FormatVersion,
+			"outline": outline.FormatVersion, "prog_inventory": inventory.FormatVersion, "prog_triage": triage.FormatVersion, "prog_exclusions": triage.ExclusionVersion,
+			"prog_workspace": workspace.FormatVersion, "prog_context": progctx.FormatVersion, "prog_lint": lint.ReportVersion, "prog_compile": sandbox.CompileVersion, "prog_sandbox": sandbox.RegistryVersion}
 	}
 	return v
 }

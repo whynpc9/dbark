@@ -79,6 +79,16 @@ func (e endpoint) session(c *sql.Conn) programs.Session {
 	}
 }
 
+func programDialect() programs.Dialect {
+	return programs.DM8(func(err error) string {
+		// Positive codes come from the driver, such as a lost connection.
+		if c := code(err); c < 0 {
+			return strconv.Itoa(int(c))
+		}
+		return ""
+	})
+}
+
 func (f *fixture) programs(ctx context.Context, r *profile.Report) {
 	if f.test == nil {
 		return
@@ -95,14 +105,7 @@ func (f *fixture) programs(ctx context.Context, r *profile.Report) {
 		return
 	}
 	defer business.Close()
-	dialect := programs.DM8(func(err error) string {
-		// Positive codes come from the driver, such as a lost connection.
-		if c := code(err); c < 0 {
-			return strconv.Itoa(int(c))
-		}
-		return ""
-	})
-	dialect.Probe(ctx, r, programs.Accounts{
+	programDialect().Probe(ctx, r, programs.Accounts{
 		Control: programs.Guarded(f.checkGuard, programs.Conn(f.control)), Sandbox: f.test.sandbox.session(sandbox), Business: f.test.business.session(business),
 		Migration: programs.Object{Namespace: f.endpoint.user}, BusinessObject: programs.Object{Namespace: f.test.business.user, Table: businessWitness},
 	}, "DBK_"+rand.Text()[:16])
