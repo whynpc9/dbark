@@ -2,6 +2,7 @@
 
 import io
 import json
+import shutil
 import tarfile
 import tempfile
 import unittest
@@ -16,6 +17,79 @@ def base_record():
 
 
 class QualificationTest(unittest.TestCase):
+    def test_packaged_skills_use_the_checked_binary_and_only_listed_files(self):
+        record = base_record()
+        del record["probes"]
+        for lock in ("go.mod", "go.sum"):
+            record["sha256"][lock] = release.digest((release.ROOT / lock).read_bytes())
+        with tempfile.TemporaryDirectory() as d:
+            binaries = Path(d)
+            for name in release.BINARIES:
+                data = name.encode()
+                (binaries / name).write_bytes(data)
+                record["sha256"][name] = release.digest(data)
+            original = release.read
+
+            def read(path):
+                return record if path.name == "base.json" else original(path)
+
+            with (
+                patch.object(release, "read", side_effect=read),
+                patch.object(release, "identity", return_value=record),
+                patch.object(release, "support", return_value={"routes": {}}),
+                patch.object(release, "inventory", return_value={}),
+                patch.object(release, "run", return_value=b'{"status":"config_valid"}'),
+            ):
+                files = release.package_files("base", binaries)
+        manifest = json.loads(files["skills/manifest.json"])
+        self.assertEqual(manifest["dbark_version"], release.VERSION)
+        self.assertEqual(manifest["dbark_sha256"], release.digest(files["bin/dbark"]))
+        self.assertEqual(
+            {Path(p).parent.name for p in files if p.endswith("/SKILL.md")},
+            set(release.SKILLS),
+        )
+        self.assertIn("docs/prog-skills.md", files)
+        self.assertFalse(any("benchmarks/" in p for p in files))
+        for p, checksum in manifest["sha256"].items():
+            self.assertEqual(checksum, release.digest(files[p]))
+            self.assertIn(f"{checksum}  {p}\n".encode(), files["SHA256SUMS"])
+
+    def test_skill_bundle_rejects_stale_or_unverified_references(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            for folder in ("skills", "evidence/programmability/dm8"):
+                shutil.copytree(release.ROOT / folder, root / folder)
+            entry = root / "skills/dbark-prog/SKILL.md"
+            card = root / "skills/dbark-prog-translate/references/tsql-to-dm8.md"
+            extra = entry.parent / "notes.md"
+            extra.write_text("private")
+            profile = release.read(root / "evidence/programmability/dm8/profile.json")
+            with patch.object(release, "ROOT", root):
+                self.assertNotIn(
+                    "skills/dbark-prog/notes.md", release.skill_files("a" * 64)
+                )
+                for path, old, new in (
+                    (entry, release.VERSION, "dev"),
+                    (entry, "name: dbark-prog", "name: other"),
+                    (entry, "../dbark-prog-test/", "../unlisted/"),
+                    (card, release.VERSION, "v0"),
+                    (card, profile["profile_id"], "0" * 64),
+                    (card, "| tested |", "| unknown |"),
+                    (card, "P/prog_language", "P/prog_unknown"),
+                    (card, "][probe]", "][missing]"),
+                ):
+                    with self.subTest(old=old):
+                        text = path.read_text()
+                        self.assertIn(old, text)
+                        path.write_text(text.replace(old, new))
+                        with self.assertRaises(ValueError):
+                            release.skill_files("a" * 64)
+                        path.write_text(text)
+                entry.unlink()
+                entry.symlink_to(extra)
+                with self.assertRaises(ValueError):
+                    release.skill_files("a" * 64)
+
     def test_six_independent_results_and_two_included_routes(self):
         for edition, (_, target, _) in release.EDITIONS.items():
             with self.subTest(edition=edition):

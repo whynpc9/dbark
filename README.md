@@ -266,6 +266,8 @@ bin/adapter-probe --target oceanbase_mysql --disposable-loopback --dsn-env OB_PR
 
 `dbark prog` 盘点 SQL Server 的存储过程、函数和触发器，判断哪些可以交给编码代理，并检查代理写出的目标 SQL。标量函数、[存储过程](docs/prog-procedures.md)和[受限 DML 触发器](docs/prog-triggers.md)可在 DM8 沙箱编译，默认与操作员提供的源端测试库逐用例对比结果。没有测试库时，操作员可对符合条件的纯函数[逐个批准生产源只读测试](docs/prog-readonly.md)，要求源数据库已经只读。多个代理可以用 `prog next` 分头领取对象，中断后用 `prog status` 接着做。操作员逐项审阅、批准和打包后，可在数据运行通过全量校验且仍未向应用开放时部署程序。触发器须以双端实测的多行 DML 验证，排在函数和过程之后。过程和触发器只在隔离的双端测试环境中执行。部署会登记到同一运行的 DDL 账本，完成后再次全量校验。明确批准为 `compiled_only` 的程序在切换清单中单列“未经差分测试”。见[程序工作流](docs/prog.md)和[审批、部署与中断恢复](docs/prog-deploy.md)。
 
+[五个 Agent Skills 和离线操作说明](docs/prog-skills.md)随候选包交付。可以用本地模型，也可以由人按同一流程编写和验证。SQL Server → DM8 的[知识卡](skills/dbark-prog-translate/references/tsql-to-dm8.md)逐条区分文档与实测依据。代理表现另看[独立基准](benchmarks/programmability/README.md)。
+
 ## 视图转换与验收
 
 `policy.views` 使用 `view_subset_v1`。SQL Server → DM8 对单层普通视图按目录绑定名称、展开星号并检查运算类型，按依赖顺序渲染。需选用含 `view_subset_v1` 实测证据的 DM8 档案，并为装载账号授予 `CREATE VIEW`。装载首行前先在目标编译查询，基础表就绪后再建视图。默认 `verification.views` 为 `result_validated`。只验编译须在审批前显式设置为 `compiled`。
