@@ -101,9 +101,11 @@ func open[T any](root *os.Root, name, kind string, owned func(string) bool, data
 }
 
 // ReadOwned reads a file that dbark replaces as a whole. It tries again,
-// because another command can do that in the middle of the checks.
+// because another command can do that in the middle of the checks. The pause
+// covers a slow unlink, during which the name leads to a file without links.
 func ReadOwned(root *os.Root, name string) (text []byte, err error) {
-	for range 20 {
+	for i := range 20 {
+		time.Sleep(time.Duration(i) * time.Millisecond)
 		if text, err = artifact.ReadPrivateAt(root, name, catalog.MaxBytes); err == nil || errors.Is(err, os.ErrNotExist) {
 			break
 		}
