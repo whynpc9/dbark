@@ -134,6 +134,17 @@ func (b *builder) level(i, j int, e env, q *query) {
 		case "UNION", "EXCEPT", "INTERSECT":
 			q.clause = ""
 			i++
+		case "EXPLAIN", "PREPARE":
+			k := b.wrapped(i, j)
+			if !b.pg() || !start || k == i {
+				i = b.reference(i, j, e, q)
+				continue
+			}
+			if b.is(k, "CREATE") {
+				e.ddl = true
+				b.ddl(k, j, e)
+			}
+			i, first = k, k
 		case "INSERT", "UPDATE", "DELETE", "MERGE":
 			if !start && (b.pg() || b.is(i-1, "THEN", "FOR", "ON") || b.is(i+1, "JOIN", "UNION")) ||
 				!b.pg() && t.Key == "UPDATE" && b.is(i+1, "(") { // the trigger function

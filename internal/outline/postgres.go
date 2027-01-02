@@ -103,7 +103,8 @@ func (b *builder) embed(i int) bool {
 		start := t.Start + (len(raw)-len(t.Text))/2
 		at = func(n int) int { return start + n }
 	case sqlsyntax.TokenString:
-		// Each doubled quote shifts the rest by one byte.
+		// Each doubled quote shifts the rest by one byte. The closing quote
+		// gives the offset after the last byte.
 		offsets := make([]int, 0, len(t.Text)+1)
 		for k := 1; k < len(raw); k++ {
 			offsets = append(offsets, t.Start+k)
@@ -117,7 +118,7 @@ func (b *builder) embed(i int) bool {
 	}
 	b.pos = len(b.toks)
 	for _, t := range b.lex(t.Text) {
-		t.Start, t.End = at(t.Start), at(t.End-1)+1
+		t.Start, t.End = at(t.Start), at(t.End)
 		b.toks = append(b.toks, t)
 	}
 	b.end = len(b.toks)
@@ -179,6 +180,33 @@ func (b *builder) sqlBody() {
 	if atomic {
 		b.problem("unclosed_block", start, start+1)
 	}
+}
+
+// wrapped returns the start of the command inside EXPLAIN or PREPARE, or i.
+// EXPLAIN ANALYZE runs it. Plain EXPLAIN does not, but an extra entry can be
+// dismissed and a missing one cannot. Both words are also valid names.
+func (b *builder) wrapped(i, j int) int {
+	k := i + 1
+	if b.is(i, "PREPARE") {
+		if _, k = b.name(k, j); b.is(k, "(") {
+			k = b.group(k, j)
+		}
+		if !b.is(k, "AS") {
+			return i
+		}
+		k++
+	} else if b.is(k, "(") {
+		k = b.group(k, j)
+	} else {
+		for b.is(k, "ANALYZE", "ANALYSE", "VERBOSE") {
+			k++
+		}
+	}
+	if k < j && (b.is(k, "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES", "TABLE", "WITH", "EXECUTE", "DECLARE", "CREATE", "REFRESH") ||
+		b.is(k, "(") && k > i+1) {
+		return k
+	}
+	return i
 }
 
 // sqlStatement records one SQL command in [i, j).

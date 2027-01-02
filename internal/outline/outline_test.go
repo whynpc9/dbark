@@ -628,3 +628,43 @@ func TestConstantText(t *testing.T) {
 		}
 	}
 }
+
+// EXPLAIN ANALYZE runs the command it wraps.
+func TestWrappedCommands(t *testing.T) {
+	for sql, want := range map[string]string{
+		"EXPLAIN ANALYZE INSERT INTO t VALUES (1);":                               "insert",
+		"EXPLAIN (ANALYZE, BUFFERS) UPDATE t SET a = 1;":                          "update",
+		"EXPLAIN ANALYZE VERBOSE DELETE FROM t;":                                  "delete",
+		"EXPLAIN ANALYZE MERGE INTO t USING u ON a = b WHEN MATCHED THEN DELETE;": "merge",
+		"EXPLAIN ANALYZE CREATE TABLE t AS SELECT 1;":                             "create",
+		"EXPLAIN (ANALYZE) WITH d AS (DELETE FROM t RETURNING 1) SELECT 1;":       "delete",
+		"PREPARE p (int) AS DELETE FROM t WHERE a = $1;":                          "delete",
+		"RETURN QUERY EXPLAIN ANALYZE DELETE FROM t;":                             "delete",
+		"FOR r IN EXPLAIN ANALYZE DELETE FROM t LOOP NULL; END LOOP;":             "delete",
+	} {
+		o := build(t, sqlsyntax.PostgreSQL, "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$BEGIN "+sql+" END$$")
+		if !slices.ContainsFunc(o.Accesses, func(a outline.Access) bool {
+			return a.Mode != "read" && a.Op == want && slices.Equal(a.Name, []string{"t"})
+		}) || len(o.Calls) != 0 {
+			t.Errorf("%s: %s %+v %+v", sql, o.Status, o.Accesses, o.Calls)
+		}
+	}
+	o := build(t, sqlsyntax.PostgreSQL, "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$BEGIN PERFORM explain(1); END$$")
+	if len(o.Calls) != 1 || len(o.Accesses) != 0 {
+		t.Errorf("function named explain: %+v", o.Calls)
+	}
+}
+
+func TestQuotedBodyOffsets(t *testing.T) {
+	sql := "CREATE FUNCTION f() RETURNS text LANGUAGE plpgsql AS 'BEGIN RETURN ''it''''s''; END'"
+	o := build(t, sqlsyntax.PostgreSQL, sql)
+	for _, s := range o.Statements {
+		if s.Kind == "return" {
+			if got := sql[s.At.Start:s.At.End]; got != "RETURN ''it''''s''" {
+				t.Fatal(got)
+			}
+			return
+		}
+	}
+	t.Fatal("no return statement")
+}
