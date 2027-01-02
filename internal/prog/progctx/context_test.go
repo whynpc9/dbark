@@ -70,12 +70,35 @@ func TestContextUsesPlannedNames(t *testing.T) {
 	if text, _ := again.Encode(); string(text) != string(data) {
 		t.Fatal("not deterministic")
 	}
-	if _, err := Decode([]byte(strings.Replace(string(data), `"format_version": 1`, `"format_version": 2`, 1))); err == nil {
+	if _, err := Decode([]byte(strings.Replace(string(data), `"format_version": 2`, `"format_version": 3`, 1))); err == nil {
 		t.Fatal("accepted another version")
+	}
+	if c.SecretScan.Status != "clean" || c.SecretScan.Limitation == "" || c.Fixtures.Mode != "synthetic_only" || c.Fixtures.Sensitive {
+		t.Fatalf("unexpected default privacy fields: %+v %+v", c.SecretScan, c.Fixtures)
 	}
 	c.Platform.Functions = []string{strings.Repeat("x", MaxBytes)}
 	if _, err := c.Encode(); err != ErrTooLarge {
 		t.Fatal("no limit", err)
+	}
+}
+
+func TestContextFlagsSecretsWithoutLeaking(t *testing.T) {
+	in := input(t)
+	in.Inventory.Source.Kind = "sqlserver"
+	in.SourceText = "CREATE FUNCTION dbo.f() RETURNS int AS BEGIN\n  DECLARE @u varchar(200) = 'sqlserver://u:CtxFakePass41!@127.0.0.1:1433'\n  RETURN 1\nEND"
+	c, err := Build(*in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SecretScan.Status != "suspected_secrets" || !c.SecretScan.ReviewRequired || len(c.SecretScan.Findings) != 1 {
+		t.Fatalf("expected secret finding: %+v", c.SecretScan)
+	}
+	data, err := c.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "CtxFakePass41!") {
+		t.Fatal("context.json leaked secret literal")
 	}
 }
 

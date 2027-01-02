@@ -24,8 +24,16 @@ const (
 	Excluded   State = "excluded"
 )
 
-// SourceChanged is the reason of a workspace that init has to refresh.
-const SourceChanged = "source_changed"
+// SourceChanged and PlanChanged are reasons of a workspace that init has to refresh.
+const (
+	SourceChanged = "source_changed"
+	PlanChanged   = "plan_changed"
+)
+
+// NeedsInitReason reports whether a pending reason requires running workspace init.
+func NeedsInitReason(reason string) bool {
+	return reason == SourceChanged || reason == PlanChanged
+}
 
 // Inputs are digests of everything a stage depends on. A missing one is the
 // empty string and only equals another missing one.

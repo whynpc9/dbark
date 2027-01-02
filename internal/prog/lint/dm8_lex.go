@@ -125,7 +125,7 @@ func (l *lexer) emit(k kind, key, text string, n int) {
 // visible refuses characters that make text look different from what it is.
 func (l *lexer) visible(text string) {
 	for i, r := range text {
-		if r < ' ' && r != '\t' && r != '\n' && r != '\r' || r == 0x7F || r >= 0x80 && r < 0xA0 || r >= 0x200B && r <= 0x200F ||
+		if r < ' ' && r != '\t' && r != '\n' && r != '\r' || r == 0x7F || r >= 0x80 && r < 0xA0 || r == 0x061C || r >= 0x200B && r <= 0x200F ||
 			r >= 0x2028 && r <= 0x202E || r >= 0x2060 && r <= 0x206F || r == 0xFEFF {
 			l.advance(i)
 			l.fail("invisible_character")
@@ -148,6 +148,9 @@ func (l *lexer) lineComment(rest string) {
 func (l *lexer) blockComment(rest string) {
 	if strings.HasPrefix(rest, "/*+") {
 		l.fail("optimizer_hint")
+	}
+	if strings.HasPrefix(rest, "/*!") {
+		l.fail("conditional_comment")
 	}
 	n := strings.Index(rest[2:], "*/")
 	if n < 0 {

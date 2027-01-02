@@ -17,6 +17,7 @@ import (
 	"github.com/whynpc9/dbark/internal/prog/lint"
 	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/progctx"
+	"github.com/whynpc9/dbark/internal/prog/samples"
 	"github.com/whynpc9/dbark/internal/prog/sandbox"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
 )
@@ -26,21 +27,22 @@ var progCommands = map[string]struct {
 	usage string
 	run   func(*progCall) int
 }{
-	"inspect":         {"--config FILE", progInspect},
-	"triage":          {"", progTriage},
-	"exclude":         {"OBJECT --reason TEXT [--move-to-app TEXT]", progExclude},
-	"workspace init":  {"[OBJECT ...] --config FILE [--plan FILE --expected-plan-hash SHA256]", progWorkspaceInit},
-	"context":         {"OBJECT", progContext},
-	"lint":            {"OBJECT", progLint},
-	"compile":         {"OBJECT --config FILE", progCompile},
-	"sandbox init":    {"--config FILE", progSandboxInit},
-	"sandbox cleanup": {"--config FILE [--yes --expected-cleanup-hash SHA256]", progSandboxCleanup},
-	"next":            {"[OBJECT] [--as NAME]", progNext},
-	"release":         {"OBJECT --claim TOKEN | OBJECT --force CLAIM_ID", progRelease},
-	"status":          {"[OBJECT ...] [--limit N]", progStatus},
+	"inspect":          {"--config FILE", progInspect},
+	"triage":           {"", progTriage},
+	"exclude":          {"OBJECT --reason TEXT [--move-to-app TEXT]", progExclude},
+	"workspace init":   {"[OBJECT ...] --config FILE [--plan FILE --expected-plan-hash SHA256]", progWorkspaceInit},
+	"workspace sample": {"OBJECT --config FILE --reason TEXT [--table NAME ...] [--limit N]", progWorkspaceSample},
+	"context":          {"OBJECT", progContext},
+	"lint":             {"OBJECT", progLint},
+	"compile":          {"OBJECT --config FILE", progCompile},
+	"sandbox init":     {"--config FILE", progSandboxInit},
+	"sandbox cleanup":  {"--config FILE [--yes --expected-cleanup-hash SHA256]", progSandboxCleanup},
+	"next":             {"[OBJECT] [--as NAME]", progNext},
+	"release":          {"OBJECT --claim TOKEN | OBJECT --force CLAIM_ID", progRelease},
+	"status":           {"[OBJECT ...] [--limit N]", progStatus},
 }
 
-const progUsage = "usage: dbark prog inspect | triage | exclude | workspace init | context | lint | compile | sandbox init | sandbox cleanup | next | release | status [--dir DIR] [--wait DURATION] [--json]"
+const progUsage = "usage: dbark prog inspect | triage | exclude | workspace init | workspace sample | context | lint | compile | sandbox init | sandbox cleanup | next | release | status [--dir DIR] [--wait DURATION] [--json]"
 
 // progCall is one invocation: its streams, common flags and object names.
 type progCall struct {
@@ -78,7 +80,7 @@ func prog(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		defer c.unlock()
 		return cmd.run(c)
 	}
-	if name == "exclude" {
+	if name == "exclude" || name == "workspace sample" {
 		// It waits for a person. An interrupt must end it at once.
 		return run(context.Background(), args, stdout, stderr)
 	}
@@ -132,7 +134,8 @@ func (c *progCall) fail(err error, fallback int) int {
 		code int
 	}{
 		{workspace.ErrAmbiguous, Usage}, {workspace.ErrNotInspected, Blocked}, {workspace.ErrNotTriaged, Blocked}, {workspace.ErrNotBound, Blocked},
-		{workspace.ErrNoWorkspace, Blocked}, {workspace.ErrStale, Blocked}, {progctx.ErrTooLarge, Blocked}, {inventory.ErrUnsupportedSource, Blocked},
+		{workspace.ErrNoWorkspace, Blocked}, {workspace.ErrStale, Blocked}, {workspace.ErrSensitivePermissions, Unsafe}, {progctx.ErrTooLarge, Blocked}, {inventory.ErrUnsupportedSource, Blocked},
+		{samples.ErrNoRelations, Blocked}, {samples.ErrLimit, Blocked},
 		{sandbox.ErrBreached, Unsafe}, {sandbox.ErrUnknown, Unknown}, {sandbox.ErrNotAdmitted, Blocked}, {sandbox.ErrInUse, Blocked},
 		{sandbox.ErrForeign, Blocked}, {sandbox.ErrDependency, Blocked}, {sandbox.ErrUnproven, Blocked},
 	} {
@@ -249,13 +252,14 @@ func (s *subject) refresh() error {
 	if err != nil {
 		return err
 	}
-	if artifact.SHA256(source) == s.space.Object.Definition.SHA256 {
-		draft, built, err := s.builder.draft(s.space.Object, string(source))
+	if artifact.SHA256(source) == s.space.Object.Definition.SHA256 && !s.space.SamplesStale() {
+		draft, built, err := s.builder.draft(s.space.Object, string(source), s.space.ActiveSampleApproval())
 		if err != nil {
 			return err
 		}
 		if s.peek {
 			overlay = draft.Overlay()
+			s.space.SetSecretScan(built.SecretScan)
 		} else if err := s.space.Derive(draft); err != nil {
 			return err
 		}

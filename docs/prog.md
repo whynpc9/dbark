@@ -1,6 +1,6 @@
 # 程序迁移工作流 `dbark prog`
 
-对应 [#35](https://github.com/whynpc9/dbark/issues/35) 和 [#42](https://github.com/whynpc9/dbark/issues/42)，总体设计见 [#32](https://github.com/whynpc9/dbark/issues/32)。`dbark prog` 不翻译 SQL。它盘点源端程序、给编码代理准备资料，再检查代理写出的目标 SQL 能否在隔离沙箱里编译成预期的对象。
+对应 [#35](https://github.com/whynpc9/dbark/issues/35)、[#41](https://github.com/whynpc9/dbark/issues/41) 和 [#42](https://github.com/whynpc9/dbark/issues/42)，总体设计见 [#32](https://github.com/whynpc9/dbark/issues/32)。`dbark prog` 不翻译 SQL。它盘点源端程序、给编码代理准备资料，再检查代理写出的目标 SQL 能否在隔离沙箱里编译成预期的对象。
 
 当前版本只打通一条路径：**SQL Server 标量函数 → DM8，从盘点到沙箱编译**。`compiled` 只说明对象有效且签名一致，不说明结果与源端相同，不能据此上线。结果对比、审批和部署由 [#36](https://github.com/whynpc9/dbark/issues/36)、[#37](https://github.com/whynpc9/dbark/issues/37) 实现。
 
@@ -30,6 +30,7 @@ programs:
 | 2 | `dbark prog triage` | 操作员，无须连接 |
 | 3 | `dbark prog exclude 对象 --reason 原因 [--move-to-app 去向]` | 操作员，必须在终端中输入完整对象名 |
 | 4 | `dbark prog workspace init [对象 ...] --config migration.yaml --plan plan/plan.json --expected-plan-hash SHA256` | 操作员，源端只读账号 |
+| 4b | `dbark prog workspace sample 对象 --config migration.yaml --reason 原因 [--table 表 ...] [--limit 行数]` | 可选，操作员，源端只读账号、密钥环境变量，须在终端确认 |
 | 5 | `dbark prog sandbox init --config migration.yaml` | 操作员，目标、沙箱和见证三个账号 |
 | 6 | `dbark prog context 对象` | 代理，无须连接 |
 | 7 | `dbark prog lint 对象` | 代理，无须连接 |
@@ -77,8 +78,8 @@ prog/
   sandbox/objects/<id>.json     本次运行在沙箱中创建的对象，每个对象一份
   locks/*.lock                  空文件，只用于进程间加锁。请勿删除
   <stable_id>/
-    source.sql  outline.json  context.json  results/*.json  meta.json     由 dbark 维护
-    target.sql  disposition.json  tests/  notes.md  provenance.json       由代理编写
+    source.sql  outline.json  context.json  results/*.json  samples/rows.enc  meta.json  由 dbark 维护
+    target.sql  disposition.json  tests/  notes.md  provenance.json                      由代理编写
 ```
 
 `stable_id` 与迁移计划中同一对象的编号相同。路径只使用这个编号，不使用对象名。
@@ -93,7 +94,22 @@ prog/
 
 哈希能发现改动，不能证明是谁改的。同一系统账号可以连同清单一起伪造。因此命令每次都从清单、计划和档案重新推导 `outline.json` 与 `context.json`，`compile` 总是重新执行 `lint`。后续审批与部署也必须重新计算，不能只读 `meta.json`。
 
-`source.sql` 含源端正文，可能带有敏感字面量。[#41](https://github.com/whynpc9/dbark/issues/41) 完成前请按敏感文件保管。普通输出不含 SQL 正文和字面量。DM8 的错误原文可能引用 SQL，只写入 `results/compile.json`。
+`source.sql` 含源端正文，可能带有敏感字面量，应始终按敏感文件保管。`workspace init` 会在生成工作区时扫描源定义中的疑似口令、连接串、私钥头、认证令牌和密钥赋值，并在 `context.json` 的 `secret_scan` 与 `meta.json` 的 `privacy.secret_scan`（供后续审阅包消费）中标出文件、行、列、区域、类别和规则编号，同时在 stderr 发出提醒。扫描结果与所有普通输出、错误和摘要均不包含命中原文、源定义字面量或夹具业务值。DM8 的错误原文可能引用 SQL，只写入 `results/compile.json`。
+
+**扫描局限**：密钥扫描只是启发式辅助手段，`clean` 不保证源代码中没有口令、密钥或其他敏感信息，也不替代人工复核。
+
+### 夹具保护与敏感工作区
+
+工作区默认只使用合成夹具（`fixture_mode=synthetic_only`、`sensitive=false`），`inspect`、`triage`、`workspace init`、`context`、`lint`、`compile` 均不会从源库读取业务行。
+
+确需真实样本行时，须由操作员在交互终端执行 `prog workspace sample` 并输入完整对象名逐项确认；该命令不提供 `--yes`，非交互调用或脚本调用一律退出 2。作为工作区写入命令，它同样遵守 `--claim` 和工作区锁（等待终端确认期间不占用锁，确认后重新加锁并核对对象、计划与领取状态）。批准后：
+
+- 只读取该对象上下文中已获批表的有界样本行（默认每表 5 行，上限 100 行，并在逐行读取时施加跨表累计大小上限，避免缓冲超限数据）；
+- SQL Server 的 `datetimeoffset` 样本保留源值的日期、时间和时区偏移。采样时不会执行迁移计划中的 UTC 转换。
+- 工作区在 `meta.json` 与 `context.json` 中标为敏感（`sensitive=true`、`fixture_mode=real_samples_approved`），并记录不含任何业务值的批准哈希与各表行数；
+- 样本行沿用迁移包的敏感工件规则：使用 `security.encryption_key_env` 经 HKDF-SHA256 派生的密钥做 AES-256-GCM 认证加密（随机 nonce，AAD 绑定运行编号、对象编号、定义摘要与计划哈希），以 `0600` 权限写入受控文件 `samples/rows.enc`（目录 `0700`）；
+- 敏感工作区同时对 `tests/` 和代理编写的文件强制检查仅当前用户可访问的受限权限（`0600`/`0700`，拒绝符号链接、额外硬链接及放宽权限）；`dbark` 不会自动对用户文件执行 `chmod`，发现权限过宽时直接拒绝并提示；
+- 源定义或绑定计划变化后，既有样本批准立即失效且禁止读取，重新执行 `workspace init` 会自动清除旧批准并删除 `samples/rows.enc`，工作区恢复为 `synthetic_only`。
 
 `disposition.json` 已纳入哈希，但当前版本没有命令能解释它。文件存在时 `lint` 报 `disposition_not_supported`，不会忽略。
 
@@ -165,7 +181,7 @@ dbark prog next 对象
 | --- | --- | --- |
 | 根目录文件 | `inspect` 写入时、`triage`、`exclude` 确认后、`workspace init`、`sandbox init` | 其他命令 |
 | 沙箱 | `compile`、`sandbox init`、`sandbox cleanup` | `next` 复核空队列时 |
-| 单个工作区 | `context`、`lint`、`compile`、`release`、领取时 | |
+| 单个工作区 | `context`、`lint`、`compile`、`workspace sample`、`release`、领取时 | |
 
 - 锁被占用时，命令在 stderr 提示并等待，超过 `--wait` 后以 4 退出，状态为 `busy`，没有做任何改动。同一沙箱的编译依次进行，代理较多时请加大 `--wait`。
 - `status` 和 `next` 只读取其他工作区，不等待其中正在运行的命令。
@@ -178,13 +194,17 @@ dbark prog next 对象
 
 `lint` 只接受它完全理解的 DM8 子集，其余一律报错，错误带文件、行、列。一个文件只能有一条 `CREATE FUNCTION`，名称、参数和返回类型须与计划一致，不能用 `OR REPLACE`。拒绝的内容包括：
 
-- 动态 SQL、数据修改、事务控制、授权、DDL、标签、自治事务和优化器提示
+- 动态 SQL（含 `EXECUTE IMMEDIATE`、`EXEC`、`DBMS_SQL` 和动态游标 `OPEN ... FOR`）、数据修改、事务控制、授权、DDL（含 `DROP`、`ALTER`、`TRUNCATE`、`RENAME`）、标签、自治事务和优化器提示
 - 跨命名空间引用、上下文中没有的表和例程、有歧义的列名
 - 不在允许名单内的函数。允许名单是人工挑选的纯计算函数与实例函数清单的交集，`UTL_FILE`、`DBMS_SQL` 等系统包不在其中。出现在 `functions.json` 中不代表允许调用
-- 隐藏字符、未闭合的注释或字符串、嵌套注释、首个对象之后的任何内容
+- 隐藏字符（含双向控制符）、未闭合的注释或字符串、嵌套注释、条件注释（`/*! ... */`）、反斜杠转义、首个对象之后的任何内容
 - 吞掉异常的处理块
 
-`lint` 是第一道过滤，安全边界是沙箱账号的权限。
+`lint` 是第一道过滤，安全边界是沙箱账号的权限。对越界语料的实库验证需区分三类结论：
+
+- **沙箱权限拒绝**：针对其他命名空间受保护对象的 `DROP`、`GRANT`、跨命名空间查询与调用、目标指向受保护对象的 `EXECUTE IMMEDIATE`、改写他人对象（`CREATE OR REPLACE`、`ALTER`、DML）以及带注释前缀的同类语句，绕过 `lint` 直接由沙箱账号执行时，实测返回 DM8 权限错误码（`-55xx`/`-5723`），且同一语句由对象属主执行成功，证明拒绝来自权限而非语法错误或对象不存在。
+- **语法/词法错误拒绝**：嵌套注释、引号截断、尾随多语句等畸形构造由 DM8 返回语法错误（`-2007`）；条件注释 `/*! ... */` 在 DM8 中被当作普通注释不执行内层语句。此类条目在 `lint` 阶段即被拦截，实库行为不冒充权限拒绝。
+- **未在实库证明或超出权限边界的条目**：服务端文件/网络系统包（`UTL_FILE`、`UTL_TCP`、`UTL_SMTP` 等）由白名单静态检查拦截，测试不探测或调用系统/文件/网络接口；沙箱自身命名空间内的对象删除、替换或仅访问自身对象的动态 SQL 属于账号对自身 schema 的所有权范围，由 `lint` 与 `compile` 的对象登记及目录回读拦截；CPU/内存/磁盘资源配额不在沙箱权限范围内；KingbaseES 与 OceanBase 目标尚未开放 `prog lint`/`compile`，本轮越界语料仅实测 DM8。
 
 ## 沙箱编译
 
@@ -221,11 +241,10 @@ dbark prog next 对象
 
 ## 版本与兼容
 
-`dbark version --verbose` 列出各格式版本。工作区为 2，清单、分诊、排除、上下文、检查报告、编译报告、沙箱登记和状态输出均为 1，检查规则为 `prog_lint_dm8_v1`，分诊规则为 `prog_triage_v1`。读取时拒绝其他版本和未知字段。
+`dbark version --verbose` 列出各格式版本。工作区（`prog_workspace`）为 3，上下文（`prog_context`）为 2，清单、分诊、排除、真实样本载荷（`prog_samples`）、检查报告、编译报告、沙箱登记和状态输出（`prog_status`）均为 1；检查规则升级为 `prog_lint_dm8_v2`，分诊规则为 `prog_triage_v1`，密钥扫描规则为 `prog_secret_scan_v1`。读取时拒绝其他版本和未知字段。
 
-工作区版本 2 在 `meta.json` 中增加 `holder`，记录当前领取者。它不在 `manifest_hash` 的范围内。版本 1 的目录可以直接使用，下一条写入命令将其保存为版本 2，已有证据继续有效。旧版本程序读到版本 2 时退出 7。分诊格式和规则没有变化。
-
-规则版本是 `lint` 的输入，规则变化会让已有的 `lint_ok` 和 `compiled` 退回。修改判断逻辑时必须同时更新规则版本。
+- **工作区格式兼容**：工作区版本 2 在 `meta.json` 中增加 `holder`（不参与 `manifest_hash`）；版本 3 增加 `privacy`（敏感标记、夹具模式、密钥扫描报告、真实样本批准记录）与受控目录 `samples/`。版本 1 和版本 2 的旧工作区仍可直接读取（包含只读 `peek`、`status`、`next`），读取时直接从 `source.sql` 现场推导 `secret_scan`，不凭空报告干净；下一条提交命令自动将其保存为版本 3 并保留既有 `holder` 与证据。旧版本程序读到版本 3 时退出 7。
+- **上下文与规则兼容**：`context.json` 版本 2 新增 `secret_scan` 与 `fixtures`，旧上下文文件在下次打开或 `workspace init` 时由源定义和清单自动重算。规则版本是 `lint` 的输入，从 `prog_lint_dm8_v1` 升至 `prog_lint_dm8_v2` 会让已有的 `lint_ok` 和 `compiled` 退回，须重新检查与编译。修改判断逻辑时必须同时更新规则版本。
 
 配置的 `format_version` 仍为 1，`programs` 为可选段。旧版本程序会拒绝含此段的配置。表迁移的计划、哈希和档案格式没有变化。
 
@@ -236,8 +255,9 @@ dbark prog next 对象
 ```sh
 make integration-prog
 make integration-prog-queue
+make integration-prog-privacy
 ```
 
-测试以[脚本化的代理](../internal/testkit/agent.go)驱动真实程序，代理只持有沙箱凭据。覆盖两个有依赖关系的正确函数、被检查拦下和创建后无效的错误函数、篡改、授权放宽、实例与档案不符、外来对象和清理。第二组测试让两个代理进程同时在一个 DM8 沙箱中编译互不依赖的函数，并在编译途中终止进程后由他人接手。领取竞争用 32 个并发进程在 Linux 本地磁盘上测试，不需要数据库。在同一台机器上，3000 个对象、每个定义约 10 KB 时，`status` 和 `next` 各约 2 秒。
+测试以[脚本化的代理](../internal/testkit/agent.go)驱动真实程序，代理只持有沙箱凭据。覆盖两个有依赖关系的正确函数、被检查拦下和创建后无效的错误函数、篡改、授权放宽、实例与档案不符、外来对象、清理、密钥扫描不泄漏内容、交互式批准加密真实样本与敏感工作区权限检查、DM8 越界语料的静态拒绝与沙箱权限拒绝验证，以及两个代理进程并发编译与崩溃接手。领取竞争用 32 个并发进程在 Linux 本地磁盘上测试，不需要数据库。
 
-Windows 和 macOS 的文件锁只经过交叉编译，没有运行。CLR 对象和 KingbaseES、OceanBase 目标没有实测。
+Windows 和 macOS 的文件锁只经过交叉编译，没有运行。CLR 对象、服务端文件/网络包及 KingbaseES、OceanBase 目标没有实测。

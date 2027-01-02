@@ -15,11 +15,13 @@ import (
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/profile"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
+	"github.com/whynpc9/dbark/internal/prog/samples"
+	"github.com/whynpc9/dbark/internal/prog/secretscan"
 	"github.com/whynpc9/dbark/internal/prog/triage"
 )
 
 const (
-	FormatVersion = 1
+	FormatVersion = 2
 	// MaxBytes keeps the context readable for a model in one piece.
 	MaxBytes = 256 << 10
 )
@@ -92,20 +94,35 @@ type SourceInfo struct {
 	Trigger     *inventory.TriggerInfo `json:"trigger,omitempty"`
 }
 
+// FixturePolicy tells the agent and downstream review bundles whether the
+// workspace uses synthetic fixtures only or approved encrypted real samples.
+// Business values never appear here.
+type FixturePolicy struct {
+	Mode                string                 `json:"mode"`
+	Sensitive           bool                   `json:"sensitive"`
+	RealSamplesApproved bool                   `json:"real_samples_approved"`
+	ApprovalHash        string                 `json:"approval_hash,omitempty"`
+	EncryptedFile       string                 `json:"encrypted_file,omitempty"`
+	Tables              []samples.TableSummary `json:"tables,omitempty"`
+	Notice              string                 `json:"notice"`
+}
+
 type Context struct {
-	FormatVersion int            `json:"format_version"`
-	StableID      string         `json:"stable_id"`
-	ObjectDigest  string         `json:"object_digest"`
-	PlanHash      string         `json:"plan_hash"`
-	ProfileID     string         `json:"profile_id"`
-	LintRules     string         `json:"lint_rules"`
-	Verdict       triage.Verdict `json:"verdict"`
-	Reasons       []string       `json:"verdict_reasons"`
-	Source        SourceInfo     `json:"source"`
-	Target        Target         `json:"target"`
-	Relations     []Relation     `json:"relations"`
-	Routines      []Routine      `json:"routines"`
-	Platform      Platform       `json:"platform"`
+	FormatVersion int               `json:"format_version"`
+	StableID      string            `json:"stable_id"`
+	ObjectDigest  string            `json:"object_digest"`
+	PlanHash      string            `json:"plan_hash"`
+	ProfileID     string            `json:"profile_id"`
+	LintRules     string            `json:"lint_rules"`
+	Verdict       triage.Verdict    `json:"verdict"`
+	Reasons       []string          `json:"verdict_reasons"`
+	SecretScan    secretscan.Report `json:"secret_scan"`
+	Fixtures      FixturePolicy     `json:"fixtures"`
+	Source        SourceInfo        `json:"source"`
+	Target        Target            `json:"target"`
+	Relations     []Relation        `json:"relations"`
+	Routines      []Routine         `json:"routines"`
+	Platform      Platform          `json:"platform"`
 	// Blockers stop lint and compile. Each names what the plan, the target
 	// types or this version of dbark cannot provide.
 	Blockers []Blocker `json:"blockers"`
@@ -117,11 +134,13 @@ type Blocker struct {
 }
 
 type Input struct {
-	Object    inventory.Object
-	Verdict   triage.Item
-	Inventory inventory.Inventory
-	Plan      plan.Plan
-	Profile   profile.Report
+	Object         inventory.Object
+	Verdict        triage.Item
+	Inventory      inventory.Inventory
+	Plan           plan.Plan
+	Profile        profile.Report
+	SourceText     string
+	SampleApproval *samples.Approval
 	// Dialect rules come from the target's lint package.
 	LintRules string
 	Functions []string
@@ -136,8 +155,33 @@ func Build(in Input) (Context, error) {
 		return Context{}, err
 	}
 	o := in.Object
+	quotedOff := o.Session != nil && !o.Session.QuotedIdentifier
+	scan := secretscan.Scan(in.SourceText, secretscan.Options{
+		Dialect:             in.Inventory.Source.Kind,
+		QuotedIdentifierOff: quotedOff,
+	})
+	fixtures := FixturePolicy{
+		Mode:   samples.ModeSynthetic,
+		Notice: samples.DefaultNotice,
+	}
+	if in.SampleApproval != nil {
+		ap := *in.SampleApproval
+		if ap.Verify() != nil || ap.StableID != o.StableID || ap.ObjectDigest != digest || ap.PlanHash != in.Plan.PlanHash {
+			return Context{}, artifact.ErrInvalid
+		}
+		fixtures = FixturePolicy{
+			Mode:                samples.ModeRealApproved,
+			Sensitive:           true,
+			RealSamplesApproved: true,
+			ApprovalHash:        ap.ApprovalHash,
+			EncryptedFile:       samples.File,
+			Tables:              slices.Clone(ap.Tables),
+			Notice:              samples.SensitiveNotice,
+		}
+	}
 	c := Context{FormatVersion: FormatVersion, StableID: o.StableID, ObjectDigest: digest, PlanHash: in.Plan.PlanHash, ProfileID: in.Profile.Profile.ID,
 		LintRules: in.LintRules, Verdict: in.Verdict.Verdict, Reasons: in.Verdict.Reasons,
+		SecretScan: scan, Fixtures: fixtures,
 		Source: SourceInfo{Dialect: in.Inventory.Source.Kind, Name: o.QualifiedName, Session: o.Session, Security: o.Security, Volatility: o.Volatility,
 			Environment: in.Inventory.Environment, Features: o.Fingerprint.Features, Trigger: o.Trigger},
 		Relations: []Relation{}, Routines: []Routine{}, Blockers: []Blocker{}}

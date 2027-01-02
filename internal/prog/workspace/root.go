@@ -43,7 +43,7 @@ var (
 	ErrNotTriaged   = errors.New("the inventory is not triaged. Run prog triage first")
 	ErrNotBound     = errors.New("no plan is bound. Run prog workspace init first")
 	ErrNoWorkspace  = errors.New("the object has no workspace. Run prog workspace init first")
-	ErrStale        = errors.New("the source object changed after this workspace was made. Run prog workspace init again")
+	ErrStale        = errors.New("the source object or bound plan changed after this workspace was made. Run prog workspace init again")
 	ErrAmbiguous    = errors.New("the name matches no object or more than one. Use the stable_id")
 )
 

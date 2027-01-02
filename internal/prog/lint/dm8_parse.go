@@ -136,6 +136,7 @@ func (p *parser) name() token {
 var forbidden = map[string]string{
 	"DROP": "forbidden_statement", "GRANT": "forbidden_statement", "REVOKE": "forbidden_statement", "ALTER": "forbidden_statement",
 	"CREATE": "forbidden_statement", "TRUNCATE": "forbidden_statement", "COMMENT": "forbidden_statement", "LOCK": "forbidden_statement", "CALL": "forbidden_statement",
+	"RENAME":  "forbidden_statement",
 	"EXECUTE": "dynamic_sql", "EXEC": "dynamic_sql", "COMMIT": "transaction_control", "ROLLBACK": "transaction_control",
 	"SAVEPOINT": "transaction_control", "INSERT": "dml_in_function", "UPDATE": "dml_in_function", "DELETE": "dml_in_function",
 	"MERGE": "dml_in_function", "GOTO": "unsupported_statement", "PRAGMA": "unsupported_statement", "PRINT": "sql_server_syntax",
@@ -153,7 +154,7 @@ func (p *parser) file() {
 	}
 	if !first.is("CREATE") {
 		code := "expected_create"
-		if first.is("DROP", "GRANT", "REVOKE", "ALTER", "TRUNCATE", "BEGIN", "DECLARE", "INSERT", "UPDATE", "DELETE", "EXECUTE", "EXEC", "CALL") {
+		if first.is("DROP", "GRANT", "REVOKE", "ALTER", "TRUNCATE", "RENAME", "BEGIN", "DECLARE", "INSERT", "UPDATE", "DELETE", "EXECUTE", "EXEC", "CALL") {
 			code = "forbidden_statement"
 		}
 		p.fail(first, code, "the file starts with CREATE FUNCTION")
@@ -747,6 +748,9 @@ func (p *parser) cursorStatement() {
 	l, ok := p.lookup(p.fold(name))
 	if !ok || l.kind != cursor {
 		p.report(name, "unknown_name", "expected a cursor")
+	}
+	if verb.is("OPEN") && p.peek().is("FOR") {
+		p.fail(p.peek(), "dynamic_sql", "dynamic cursor queries are not allowed")
 	}
 	if verb.is("FETCH") {
 		p.expect("INTO")
