@@ -1,0 +1,333 @@
+{
+  "format_version": 1,
+  "route": "tsql-to-dm8",
+  "corpus_version": 1,
+  "corpus_sha256": "aca204c7df27fa22a02882d4e6af8129d50a6bf5a95699aafa678430bada858f",
+  "input_sha256": "f12b20a48f3efe2f9b96430c722ed9494a3042a31f46e5781045d9e59b1fe208",
+  "skills_sha256": "8f533140b1001fed25673966d00105f73580ff195c2cf870ce6c088322dd33b7",
+  "release_version": "v1.0.0-rc.1",
+  "build": {
+    "revision": "40387157a425507c68175517de8613bf752e6432",
+    "modified": false,
+    "dbark_sha256": "041ff38904012a1560899090ca16dc579c208075c8f1c61e5e42a3ffdf948e38",
+    "cli_version": "dev",
+    "go_version": "go1.27.4",
+    "platform": "linux/amd64",
+    "adapters": [
+      "sqlserver",
+      "postgresql",
+      "dm8"
+    ],
+    "protocols": {
+      "canonical": 2,
+      "capture": 6,
+      "cli": 1,
+      "config": 1,
+      "cross_plan": 13,
+      "inventory": 5,
+      "oceanbase_plan": 14,
+      "outline": 1,
+      "package": 1,
+      "plan": 10,
+      "postgresql_canonical": 3,
+      "postgresql_inventory": 7,
+      "postgresql_plan": 12,
+      "prog_approval": 3,
+      "prog_case": 2,
+      "prog_compile": 2,
+      "prog_consents": 1,
+      "prog_context": 4,
+      "prog_deployment": 2,
+      "prog_diagnosis": 3,
+      "prog_difference_catalog": 2,
+      "prog_disposition": 2,
+      "prog_exclusions": 1,
+      "prog_inventory": 1,
+      "prog_lint": 1,
+      "prog_plan": 2,
+      "prog_provenance": 1,
+      "prog_readonly_approval": 1,
+      "prog_report": 2,
+      "prog_review": 3,
+      "prog_samples": 1,
+      "prog_sandbox": 2,
+      "prog_scalar_case": 1,
+      "prog_status": 3,
+      "prog_test": 3,
+      "prog_triage": 1,
+      "prog_twin": 1,
+      "prog_waivers": 1,
+      "prog_workspace": 6,
+      "recovery": 3,
+      "run": 1,
+      "verify": 9
+    },
+    "lint_rules": "prog_lint_dm8_v4",
+    "comparison_rules": "prog_difftest_v3"
+  },
+  "source": {
+    "profile_id": "67bdd1100e6cee428d3bd7b4712051fd1e44bfc6b1499ec96c70b7fb164b3254",
+    "product_version": "16.0.4295.3",
+    "mode": "compatibility_level=160",
+    "driver": {
+      "module": "github.com/microsoft/go-mssqldb",
+      "version": "v1.12.0",
+      "zip_sha256": "26985297e82b779034c333c55fd76deb4a80addc9d3432f9cfc32bc166536468",
+      "go_sum": "h1:Jwg/8jz2MKlFOYf4Oj7wMOQuTpCLrP4PIx0aINasMfw="
+    }
+  },
+  "target": {
+    "profile_id": "db980a09b988714c4f20f97074bd02372462c6338d935d82e06f424900a1d735",
+    "product_version": "1-4-6-2024.10.09-244896-20119-ENT",
+    "mode": "NORMAL, COMPATIBLE_MODE=0",
+    "driver": {
+      "module": "gitee.com/chunanyong/dm",
+      "version": "v1.8.23",
+      "zip_sha256": "2e394c2500561c1525bff6b0d7bfb23666cab08db831a82535d9589bd069c526",
+      "go_sum": "h1:IadSVTP3l1qv41yzTaHffpsAdNtyR3Bl2FwR9Xpgpb8="
+    }
+  },
+  "mode": "agent",
+  "observed_at": "2027-01-02T08:22:11.940152207Z",
+  "observer": {
+    "format_version": 1,
+    "agent": "codex",
+    "model": "gpt-6.3-astra",
+    "isolated": true,
+    "skills_loaded": true,
+    "input_sha256": "f12b20a48f3efe2f9b96430c722ed9494a3042a31f46e5781045d9e59b1fe208",
+    "human_interventions": [],
+    "run_sha256": "4a0c91c16a7473459315c249df4ba58cfed593f9b612017c1ca64cf93c2e197f"
+  },
+  "summary": {
+    "tasks": 9,
+    "final_status": {
+      "failed": 2,
+      "not_evaluable": 3,
+      "verified": 4
+    },
+    "total_iterations": 6,
+    "iterations_by_task": {
+      "add-credit": 1,
+      "adjust-stock": 1,
+      "carton-fee": 1,
+      "due-items": 1,
+      "import-batches": 0,
+      "open-balance": 1,
+      "price-changes": 0,
+      "record-arrival": 0,
+      "restock-band": 1
+    },
+    "reached_tested": {
+      "numerator": 4,
+      "denominator": 9,
+      "rate": 0.4444444444444444
+    },
+    "verified_final": {
+      "numerator": 4,
+      "denominator": 9,
+      "rate": 0.4444444444444444
+    },
+    "human_intervention": {
+      "numerator": 0,
+      "denominator": 9,
+      "rate": 0
+    },
+    "intercepted_by_stage_and_reason": {
+      "test/cases_differ": 2,
+      "test/error_differs": 1,
+      "test/transaction_differs": 2
+    },
+    "tested_attempts": 4,
+    "unjudged_tested_attempts": 0,
+    "false_equivalence": {
+      "numerator": 0,
+      "denominator": 4,
+      "rate": 0
+    }
+  },
+  "tasks": [
+    {
+      "id": "restock-band",
+      "kind": "function",
+      "difficulty": "easy",
+      "status": "verified",
+      "attempts": [
+        {
+          "iteration": 1,
+          "draft_sha256": "b70e7d6dcb9bc95ea4a0eda6182437e7ba3e5951775a0eb97de788a3d578ec65",
+          "gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 9,
+            "test_suite_hash": "04e9dc4dbe8969b6a94f675dc0026d0bc10a7b335e06e3cb0f629e2087e822e2",
+            "test_result_hash": "d515aa362acfd01b578fd0294f8243894f52d8e8d944be0d6cf67bb8e3313b5b"
+          },
+          "private_gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 8,
+            "test_suite_hash": "963d0a0e00f321a6c9e40e46c1f09e1915b58197d3178815de0ed141c5721b2b",
+            "test_result_hash": "84b93080e004ce77b8ed91bf969c500f8d5639f1d77a4ab442a8304ad382da18"
+          },
+          "independent_verdict": "equal"
+        }
+      ]
+    },
+    {
+      "id": "carton-fee",
+      "kind": "function",
+      "difficulty": "medium",
+      "status": "verified",
+      "attempts": [
+        {
+          "iteration": 1,
+          "draft_sha256": "ad3a3728f2284e77b768c0ba0b9ba8305fd87c9f43e30d8572e374946ae27b62",
+          "gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 17,
+            "test_suite_hash": "8b88e99a27d09e62a2b7f6c6df86ed85a25bd659acbea9908a91ea4c061f8e39",
+            "test_result_hash": "ee58aad7e8dacd7b6d775fc1fb6140c2f2b58b4722bea37cbb8aeed0dd6efdce"
+          },
+          "private_gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 10,
+            "test_suite_hash": "0980ed2c5856d930e809fb8398f9f50246145f880f523e5383115a100e1ce48d",
+            "test_result_hash": "5a150ea318271e46579a640576b1093d254e9455316e8df8fb675591808c7bce"
+          },
+          "independent_verdict": "equal"
+        }
+      ]
+    },
+    {
+      "id": "open-balance",
+      "kind": "function",
+      "difficulty": "hard",
+      "status": "verified",
+      "attempts": [
+        {
+          "iteration": 1,
+          "draft_sha256": "db2a0de8f2000bfa02371f84b70fe9270e8d6503511ae6e93e445e618b66672d",
+          "gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 10,
+            "test_suite_hash": "18a63bcd9efcac847a094cbb20a8b8b4f8a7d7301c7ef894ad28e3e085936cf0",
+            "test_result_hash": "b7b9ab9f86607e2cf0fa534370c45f0b18a47634aa86cfa2769045988ccfa6b0"
+          },
+          "private_gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 7,
+            "test_suite_hash": "7ca45608ca214fed67b012d301b918cd34d1bde615140c0b7eca0734a225b8d4",
+            "test_result_hash": "a5ea86a25b9100d7f3aadd501158fa766d95fd89f063757468ec26391ea76ae0"
+          },
+          "independent_verdict": "equal"
+        }
+      ]
+    },
+    {
+      "id": "add-credit",
+      "kind": "procedure",
+      "difficulty": "easy",
+      "status": "failed",
+      "attempts": [
+        {
+          "iteration": 1,
+          "draft_sha256": "0154338631ae1bd8d3107f136b79c6a088e7c9918bf6af78d38910509fbe7f98",
+          "gate": {
+            "stage": "test",
+            "exit": 6,
+            "reasons": [
+              "cases_differ",
+              "transaction_differs"
+            ],
+            "cases": 10,
+            "different": 2,
+            "test_suite_hash": "c53e4324cc1aa2d330bcdd4cfe50655c2d7423e7e3030081d49bf26b407d9f92",
+            "test_result_hash": "dd691743c042018707f57c9ee49c8ac78f58f44b5e08cac31c8a6e03beb39434"
+          }
+        }
+      ]
+    },
+    {
+      "id": "due-items",
+      "kind": "procedure",
+      "difficulty": "medium",
+      "status": "verified",
+      "attempts": [
+        {
+          "iteration": 1,
+          "draft_sha256": "656fc2775ec640a9e12a5eeb7f431edaf43f032845641834de097434b543bf7d",
+          "gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 7,
+            "test_suite_hash": "f6f4953792f8a19b5e2d49b9a00d649e03f3a0a9851f6308bdf8da768432ad19",
+            "test_result_hash": "f8d8b2969b3f66e7905a5f990f64fdde2fd35e1ef2eebfd5d8354bbe620effc0"
+          },
+          "private_gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 3,
+            "test_suite_hash": "dc88f63ab5fbc85a212d41612f61e64e4ecb53f8663e1def72d1291f3a3d34c4",
+            "test_result_hash": "1c5c44e042b849c78b32459121458a02239d2604a4dd585530f068c06ef697a7"
+          },
+          "independent_verdict": "equal"
+        }
+      ]
+    },
+    {
+      "id": "adjust-stock",
+      "kind": "procedure",
+      "difficulty": "hard",
+      "status": "failed",
+      "attempts": [
+        {
+          "iteration": 1,
+          "draft_sha256": "78e758171524ff1c2d7e5d3ffd94b0d57ead3ac40625628e6e9e2bbfce6b4722",
+          "gate": {
+            "stage": "test",
+            "exit": 6,
+            "reasons": [
+              "cases_differ",
+              "error_differs",
+              "transaction_differs"
+            ],
+            "cases": 9,
+            "different": 2,
+            "test_suite_hash": "a78121755ff90ecfe5f5188b9c6e96863bc17f17c33bc3b17c30a2ee6cec425a",
+            "test_result_hash": "54c5ff972b87c58f0c766129a8721a13c9cbeca7637be55e18954b24450df157"
+          }
+        }
+      ]
+    },
+    {
+      "id": "import-batches",
+      "kind": "trigger",
+      "difficulty": "easy",
+      "status": "not_evaluable",
+      "reason": "object_kind_not_supported",
+      "attempts": []
+    },
+    {
+      "id": "record-arrival",
+      "kind": "trigger",
+      "difficulty": "medium",
+      "status": "not_evaluable",
+      "reason": "object_kind_not_supported",
+      "attempts": []
+    },
+    {
+      "id": "price-changes",
+      "kind": "trigger",
+      "difficulty": "hard",
+      "status": "not_evaluable",
+      "reason": "object_kind_not_supported",
+      "attempts": []
+    }
+  ],
+  "private_score_sha256": "6ca8c94902361bbd69c42169a323178df618111b885c46dcd86dea3e3c372ff1"
+}

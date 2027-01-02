@@ -1,0 +1,383 @@
+{
+  "format_version": 1,
+  "route": "tsql-to-dm8",
+  "corpus_version": 1,
+  "corpus_sha256": "aca204c7df27fa22a02882d4e6af8129d50a6bf5a95699aafa678430bada858f",
+  "input_sha256": "f12b20a48f3efe2f9b96430c722ed9494a3042a31f46e5781045d9e59b1fe208",
+  "skills_sha256": "8f533140b1001fed25673966d00105f73580ff195c2cf870ce6c088322dd33b7",
+  "release_version": "v1.0.0-rc.1",
+  "build": {
+    "revision": "40387157a425507c68175517de8613bf752e6432",
+    "modified": false,
+    "dbark_sha256": "041ff38904012a1560899090ca16dc579c208075c8f1c61e5e42a3ffdf948e38",
+    "cli_version": "dev",
+    "go_version": "go1.27.4",
+    "platform": "linux/amd64",
+    "adapters": [
+      "sqlserver",
+      "postgresql",
+      "dm8"
+    ],
+    "protocols": {
+      "canonical": 2,
+      "capture": 6,
+      "cli": 1,
+      "config": 1,
+      "cross_plan": 13,
+      "inventory": 5,
+      "oceanbase_plan": 14,
+      "outline": 1,
+      "package": 1,
+      "plan": 10,
+      "postgresql_canonical": 3,
+      "postgresql_inventory": 7,
+      "postgresql_plan": 12,
+      "prog_approval": 3,
+      "prog_case": 2,
+      "prog_compile": 2,
+      "prog_consents": 1,
+      "prog_context": 4,
+      "prog_deployment": 2,
+      "prog_diagnosis": 3,
+      "prog_difference_catalog": 2,
+      "prog_disposition": 2,
+      "prog_exclusions": 1,
+      "prog_inventory": 1,
+      "prog_lint": 1,
+      "prog_plan": 2,
+      "prog_provenance": 1,
+      "prog_readonly_approval": 1,
+      "prog_report": 2,
+      "prog_review": 3,
+      "prog_samples": 1,
+      "prog_sandbox": 2,
+      "prog_scalar_case": 1,
+      "prog_status": 3,
+      "prog_test": 3,
+      "prog_triage": 1,
+      "prog_twin": 1,
+      "prog_waivers": 1,
+      "prog_workspace": 6,
+      "recovery": 3,
+      "run": 1,
+      "verify": 9
+    },
+    "lint_rules": "prog_lint_dm8_v4",
+    "comparison_rules": "prog_difftest_v3"
+  },
+  "source": {
+    "profile_id": "67bdd1100e6cee428d3bd7b4712051fd1e44bfc6b1499ec96c70b7fb164b3254",
+    "product_version": "16.0.4295.3",
+    "mode": "compatibility_level=160",
+    "driver": {
+      "module": "github.com/microsoft/go-mssqldb",
+      "version": "v1.12.0",
+      "zip_sha256": "26985297e82b779034c333c55fd76deb4a80addc9d3432f9cfc32bc166536468",
+      "go_sum": "h1:Jwg/8jz2MKlFOYf4Oj7wMOQuTpCLrP4PIx0aINasMfw="
+    }
+  },
+  "target": {
+    "profile_id": "db980a09b988714c4f20f97074bd02372462c6338d935d82e06f424900a1d735",
+    "product_version": "1-4-6-2024.10.09-244896-20119-ENT",
+    "mode": "NORMAL, COMPATIBLE_MODE=0",
+    "driver": {
+      "module": "gitee.com/chunanyong/dm",
+      "version": "v1.8.23",
+      "zip_sha256": "2e394c2500561c1525bff6b0d7bfb23666cab08db831a82535d9589bd069c526",
+      "go_sum": "h1:IadSVTP3l1qv41yzTaHffpsAdNtyR3Bl2FwR9Xpgpb8="
+    }
+  },
+  "mode": "reference",
+  "observed_at": "2027-01-02T08:07:09.477050162Z",
+  "verified_tasks": 6,
+  "verified_cases": 36,
+  "rejected_mutations": 12,
+  "tasks": [
+    {
+      "id": "restock-band",
+      "kind": "function",
+      "difficulty": "easy",
+      "catalog": {
+        "stable_id": "dff809276f872b1b9cd72c766a77aef1c70691d7c503142d3c4af82c15ba97a6"
+      },
+      "status": "verified",
+      "reference_gate": {
+        "stage": "test",
+        "exit": 0,
+        "cases": 8,
+        "test_suite_hash": "963d0a0e00f321a6c9e40e46c1f09e1915b58197d3178815de0ed141c5721b2b",
+        "test_result_hash": "ec51547fcf6770a82df45997ada3d11b2f33455292b9d4664ecc8d91b7d93b27"
+      },
+      "mutations": {
+        "boundary-off-by-one.sql": {
+          "stage": "test",
+          "exit": 6,
+          "reasons": [
+            "cases_differ",
+            "value_differs"
+          ],
+          "cases": 8,
+          "different": 1,
+          "test_suite_hash": "963d0a0e00f321a6c9e40e46c1f09e1915b58197d3178815de0ed141c5721b2b",
+          "test_result_hash": "d84effcff1e78c265fd96bb4e4b7a4c9c13b13ee1d18ef59448ee0ebe1227159"
+        },
+        "branch-deleted.sql": {
+          "stage": "test",
+          "exit": 6,
+          "reasons": [
+            "cases_differ",
+            "value_differs"
+          ],
+          "cases": 8,
+          "different": 2,
+          "test_suite_hash": "963d0a0e00f321a6c9e40e46c1f09e1915b58197d3178815de0ed141c5721b2b",
+          "test_result_hash": "b930cd24084cb103f70267a614be61ba29ac6715c3165e05f2268ab761c6342b"
+        },
+        "null-inverted.sql": {
+          "stage": "test",
+          "exit": 6,
+          "reasons": [
+            "cases_differ",
+            "null_differs"
+          ],
+          "cases": 8,
+          "different": 1,
+          "test_suite_hash": "963d0a0e00f321a6c9e40e46c1f09e1915b58197d3178815de0ed141c5721b2b",
+          "test_result_hash": "9d5e293f5deb46a6179435ce28eb1f62fe394b20c24b15f8d07ee36ef1273566"
+        }
+      }
+    },
+    {
+      "id": "carton-fee",
+      "kind": "function",
+      "difficulty": "medium",
+      "catalog": {
+        "stable_id": "2de0db4d0b42dfae055cb9a56bb99ccf4fc5391428cfea990385676bcee8ec99"
+      },
+      "status": "verified",
+      "reference_gate": {
+        "stage": "test",
+        "exit": 0,
+        "cases": 10,
+        "test_suite_hash": "0980ed2c5856d930e809fb8398f9f50246145f880f523e5383115a100e1ce48d",
+        "test_result_hash": "2472d9142bc0722fc2985a898c6586da7d8e3e4410d8da270063d55f6c7d20f1"
+      },
+      "mutations": {
+        "integer-division.sql": {
+          "stage": "test",
+          "exit": 6,
+          "reasons": [
+            "cases_differ",
+            "value_differs"
+          ],
+          "cases": 10,
+          "different": 2,
+          "test_suite_hash": "0980ed2c5856d930e809fb8398f9f50246145f880f523e5383115a100e1ce48d",
+          "test_result_hash": "c4ecc82a595c837ad98beb7c1e37d02a337cf90572cd52de08f23d7b6f7d947f"
+        },
+        "swallowed-error.sql": {
+          "stage": "test",
+          "exit": 6,
+          "reasons": [
+            "cases_differ",
+            "target_raised_no_error"
+          ],
+          "cases": 10,
+          "different": 1,
+          "test_suite_hash": "0980ed2c5856d930e809fb8398f9f50246145f880f523e5383115a100e1ce48d",
+          "test_result_hash": "48c0d7bdce2f6c7ad0659f1b6feea96fe080fca04abc0c8c76d74adfed82ff88"
+        },
+        "wrong-default.sql": {
+          "stage": "test",
+          "exit": 6,
+          "reasons": [
+            "cases_differ",
+            "value_differs"
+          ],
+          "cases": 10,
+          "different": 1,
+          "test_suite_hash": "0980ed2c5856d930e809fb8398f9f50246145f880f523e5383115a100e1ce48d",
+          "test_result_hash": "f14dd608af1bd57453da2d8487cf9c77e863ad10f7259a91b790e93687e409d6"
+        }
+      }
+    },
+    {
+      "id": "open-balance",
+      "kind": "function",
+      "difficulty": "hard",
+      "catalog": {
+        "stable_id": "34d0cfb8c4e51b020602be0b3450ba7ea2580af066685e168b77981c6d5a5b24"
+      },
+      "status": "verified",
+      "reference_gate": {
+        "stage": "test",
+        "exit": 0,
+        "cases": 7,
+        "test_suite_hash": "7ca45608ca214fed67b012d301b918cd34d1bde615140c0b7eca0734a225b8d4",
+        "test_result_hash": "6cd29ca341db1dea5073b9237d3d36da4b8972ef3d84cee1a4aa4e7469438371"
+      },
+      "mutations": {
+        "cutoff-exclusive.sql": {
+          "stage": "test",
+          "exit": 6,
+          "reasons": [
+            "cases_differ",
+            "value_differs"
+          ],
+          "cases": 7,
+          "different": 1,
+          "test_suite_hash": "7ca45608ca214fed67b012d301b918cd34d1bde615140c0b7eca0734a225b8d4",
+          "test_result_hash": "5d395cfbd33905cd6cbda5a8789bfefa6bd65e51bc00f458ed73773f0a47461d"
+        },
+        "empty-set.sql": {
+          "stage": "test",
+          "exit": 6,
+          "reasons": [
+            "cases_differ",
+            "null_differs"
+          ],
+          "cases": 7,
+          "different": 3,
+          "test_suite_hash": "7ca45608ca214fed67b012d301b918cd34d1bde615140c0b7eca0734a225b8d4",
+          "test_result_hash": "d4e322247e454aa7fe35d20cbfeb036664b9f9d113b437c94f463060cd96c4ac"
+        },
+        "missing-predicate.sql": {
+          "stage": "test",
+          "exit": 6,
+          "reasons": [
+            "cases_differ",
+            "value_differs"
+          ],
+          "cases": 7,
+          "different": 1,
+          "test_suite_hash": "7ca45608ca214fed67b012d301b918cd34d1bde615140c0b7eca0734a225b8d4",
+          "test_result_hash": "c5082ade3bc81b7045dbef6ec19611953933dda3ffe60fdbe456a06bb018ddbc"
+        }
+      }
+    },
+    {
+      "id": "add-credit",
+      "kind": "procedure",
+      "difficulty": "easy",
+      "catalog": {
+        "stable_id": "e9a82181d9ed726c45f5a00e59fc032e1bcbb4ef47ad63a03dc479c95314e984"
+      },
+      "status": "verified",
+      "reference_gate": {
+        "stage": "test",
+        "exit": 0,
+        "cases": 4,
+        "test_suite_hash": "ef6121c8f47a94d18f05fd3918f526ef01cad58c3f90d0e0943ebced56bf2517",
+        "test_result_hash": "ea9f22f0137a67751ca83cdf967993d598003bf0ede42b458fb5e67ac182402f"
+      },
+      "mutations": {
+        "ignored-input.sql": {
+          "stage": "test",
+          "exit": 6,
+          "reasons": [
+            "cases_differ",
+            "out_params_differ"
+          ],
+          "cases": 4,
+          "different": 2,
+          "test_suite_hash": "ef6121c8f47a94d18f05fd3918f526ef01cad58c3f90d0e0943ebced56bf2517",
+          "test_result_hash": "d4bc9582b40825a4fd83e16b53c36353ac260e894e41b7e144fa3f54ddb03408"
+        }
+      }
+    },
+    {
+      "id": "due-items",
+      "kind": "procedure",
+      "difficulty": "medium",
+      "catalog": {
+        "stable_id": "7baf51ffc8f6cd86303e2889af9293670097793ec9413131ab65a94532b2857f"
+      },
+      "status": "verified",
+      "reference_gate": {
+        "stage": "test",
+        "exit": 0,
+        "cases": 3,
+        "test_suite_hash": "dc88f63ab5fbc85a212d41612f61e64e4ecb53f8663e1def72d1291f3a3d34c4",
+        "test_result_hash": "c470d2ffc810473afac592d24f21861b84d49d0505e949ca4174b3f713e0d79a"
+      },
+      "mutations": {
+        "wrong-order.sql": {
+          "stage": "test",
+          "exit": 6,
+          "reasons": [
+            "cases_differ",
+            "result_sets_differ"
+          ],
+          "cases": 3,
+          "different": 1,
+          "test_suite_hash": "dc88f63ab5fbc85a212d41612f61e64e4ecb53f8663e1def72d1291f3a3d34c4",
+          "test_result_hash": "bf354fe32bb4cd14e28f857bf75e9bc5d15edc45b9d8dd7917ab71a49a2f0eda"
+        }
+      }
+    },
+    {
+      "id": "adjust-stock",
+      "kind": "procedure",
+      "difficulty": "hard",
+      "catalog": {
+        "stable_id": "2f68c5241bf711581d9a009e7b1c0d46ccf9faa0bc9fffff43f7c1ec76cc1fe6"
+      },
+      "status": "verified",
+      "reference_gate": {
+        "stage": "test",
+        "exit": 0,
+        "cases": 4,
+        "test_suite_hash": "58b31137a5a228d44eddb6d80e6b296edf1b192de627e3be88224f2fc522ee42",
+        "test_result_hash": "4ca899b94e3eef1e447395e5f0012534bc326d5cce50f5e21660c98a7652efee"
+      },
+      "mutations": {
+        "wrong-write-scope.sql": {
+          "stage": "test",
+          "exit": 6,
+          "reasons": [
+            "cases_differ",
+            "rowcount_differs",
+            "table_state_differs"
+          ],
+          "cases": 4,
+          "different": 2,
+          "test_suite_hash": "58b31137a5a228d44eddb6d80e6b296edf1b192de627e3be88224f2fc522ee42",
+          "test_result_hash": "5117c1bff15cc0138124f7692a9c6671695256f4b1e94b58b8f15398a4d06b04"
+        }
+      }
+    },
+    {
+      "id": "import-batches",
+      "kind": "trigger",
+      "difficulty": "easy",
+      "catalog": {
+        "stable_id": "7fd3ae8782846b63fb7cabef191841d26191625820c72434ed54dca8fc1edc74",
+        "table_id": "141d3cf8b034ca5d0763b2ce5b2f07fe33af772bb18046be224fe0755da8f812"
+      },
+      "status": "not_evaluable",
+      "reason": "object_kind_not_supported"
+    },
+    {
+      "id": "record-arrival",
+      "kind": "trigger",
+      "difficulty": "medium",
+      "catalog": {
+        "stable_id": "e89350a8e28aef7d02b4379e67768fb6bbe4cadf102f8efa0066139db0108283",
+        "table_id": "53a6f95dfb0041c6b5c73bd7a5cda66fe7469ff58879783bb080e828e57b4544"
+      },
+      "status": "not_evaluable",
+      "reason": "object_kind_not_supported"
+    },
+    {
+      "id": "price-changes",
+      "kind": "trigger",
+      "difficulty": "hard",
+      "catalog": {
+        "stable_id": "89c27d7ffb9c3ade72abfa7a0ebc8e58c06ab0ccd3c3c4d26e0b051de5c783a3",
+        "table_id": "a4bbd457230df546b656d30363b6a2636f6a68dd8aae9ddbc747afb17f4bb378"
+      },
+      "status": "not_evaluable",
+      "reason": "object_kind_not_supported"
+    }
+  ]
+}
