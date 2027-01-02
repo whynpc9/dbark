@@ -390,7 +390,7 @@ ALTER VIEW dbo.v_net AS SELECT dbo.fn_total(id) AS net FROM dbo.Orders`)
 func TestPrereqPriorExclusionsSQLServerDM8(t *testing.T) {
 	prev := os.Getenv("DBARK_VERIFY_V8_ROOT")
 	if prev == "" || os.Getenv("DBARK_INTEGRATION") != "1" || os.Getenv("DBARK_DM8_INTEGRATION") != "1" {
-		t.Skip("set DBARK_VERIFY_V8_ROOT to a build from 48393ec")
+		t.Skip("set DBARK_VERIFY_V8_ROOT to a v8 verification build, e.g. 8075cb7")
 	}
 	dest := testkit.StartDM8(t)
 	dsn, ca := dest.Gateway(t)

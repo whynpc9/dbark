@@ -12,11 +12,46 @@ import (
 	"testing"
 
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/load"
+	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/prog/bundle"
 	"github.com/whynpc9/dbark/internal/prog/deploy"
+	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/structure"
 	"github.com/whynpc9/dbark/internal/testkit"
 )
+
+func TestPrerequisiteViewDependency(t *testing.T) {
+	var p plan.Plan
+	o := plan.Entry{Object: catalog.Object{StableID: "id", Name: "f"}, Names: &plan.NameMap{Name: "prefix_f"}}
+	check := func(kind, target string) {
+		t.Helper()
+		o.Kind = kind
+		got, ok := viewDependencyKey(p, o)
+		if ok != (target != "") || ok && got != (objectKey{target, "prefix_f"}) {
+			t.Fatal("wrong physical dependency", kind, got)
+		}
+	}
+	check("table", "TABLE")
+	check("view", "VIEW")
+	check("sql_scalar_function", "")
+	const kind = "sql_scalar_function"
+	u := bundle.Function{StableID: o.StableID, Kind: inventory.ScalarFunction, Name: o.PhysicalName()}
+	p.Prerequisites = &bundle.Prerequisites{}
+	p.Prerequisites.Units = []bundle.Function{u}
+	check(kind, "FUNCTION")
+	check(inventory.ScalarFunction, "")
+	for _, change := range []func(*bundle.Function){
+		func(f *bundle.Function) { f.StableID = "other" },
+		func(f *bundle.Function) { f.Name = o.Name },
+		func(f *bundle.Function) { f.Kind = inventory.Procedure },
+	} {
+		p.Prerequisites.Units[0] = u
+		change(&p.Prerequisites.Units[0])
+		check(kind, "")
+	}
+}
 
 func TestPrerequisiteJournal(t *testing.T) {
 	step := func(id, name string) initialStep {
