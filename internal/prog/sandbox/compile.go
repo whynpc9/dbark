@@ -13,12 +13,12 @@ import (
 )
 
 // CompileVersion covers the report format and the meaning of a pass.
-const CompileVersion = 2
+const CompileVersion = 3
 
 // Physical is one object that the server lists in the sandbox namespace.
 type Physical struct {
 	Name  string
-	Kind  string // Table, Function, Procedure or the server's own word
+	Kind  string // table, view, function, procedure, trigger or a server-specific kind
 	ID    int64
 	Valid bool
 }
@@ -39,12 +39,13 @@ type Dependency struct {
 
 // Readback is what the catalog says after CREATE returned.
 type Readback struct {
-	Exists       bool         `json:"exists"`
-	Valid        bool         `json:"valid"`
-	Returns      *Argument    `json:"returns,omitempty"`
-	Arguments    []Argument   `json:"arguments"`
-	Dependencies []Dependency `json:"dependencies"`
-	SourceStored bool         `json:"source_matches"`
+	Exists       bool            `json:"exists"`
+	Valid        bool            `json:"valid"`
+	Returns      *Argument       `json:"returns,omitempty"`
+	Arguments    []Argument      `json:"arguments"`
+	Dependencies []Dependency    `json:"dependencies"`
+	SourceStored bool            `json:"source_matches"`
+	Trigger      *TriggerDetails `json:"trigger,omitempty"`
 }
 
 // Diagnostic is a server error about one object. Message can quote the SQL,
@@ -175,7 +176,7 @@ func (g *Registry) Compile(ctx context.Context, t Target, j Job) (Report, error)
 	c := j.Context
 	r := Report{FormatVersion: CompileVersion, Status: "compile_failed", StableID: c.StableID, Registration: g.Hash, TargetSHA256: sum,
 		Findings: []lint.Finding{}, Diagnostics: []Diagnostic{}}
-	if c.ProfileID != g.ProfileID || !g.validTables(j) {
+	if c.ProfileID != g.ProfileID || !g.validTables(j, false) {
 		return r, artifact.ErrInvalid
 	}
 	if err := t.Check(ctx, g.Registration); err != nil {
@@ -205,6 +206,12 @@ func (g *Registry) Compile(ctx context.Context, t Target, j Job) (Report, error)
 	}
 	for _, spec := range j.Tables {
 		if err := g.table(ctx, t, live, spec); err != nil {
+			return r, err
+		}
+	}
+	for i := range j.Views {
+		v := &j.Views[i]
+		if err := g.relation(ctx, t, live, v.TableSpec, v); err != nil {
 			return r, err
 		}
 	}
@@ -281,8 +288,8 @@ func (g *Registry) Compile(ctx context.Context, t Target, j Job) (Report, error)
 }
 
 func routineKind(c progctx.Context) string {
-	if c.Target.Kind == Procedure {
-		return Procedure
+	if c.Target.Kind == Procedure || c.Target.Kind == Trigger {
+		return c.Target.Kind
 	}
 	return Function
 }
@@ -297,8 +304,17 @@ func judge(c progctx.Context, namespace string, b Readback) []string {
 		out = append(out, "stored_source_differs")
 	}
 	same := c.Target.Returns != nil && b.Returns != nil && b.Returns.Type == c.Target.Returns.Type
-	if routineKind(c) == Procedure {
+	switch routineKind(c) {
+	case Procedure:
 		same = c.Target.Returns == nil && b.Returns == nil
+	case Trigger:
+		same = c.Target.Returns == nil && b.Returns == nil && len(c.Target.Parameters) == 0
+		if !matchesTrigger(c, namespace, b.Trigger, b.Dependencies) {
+			out = append(out, "trigger_binding_differs")
+		}
+	}
+	if routineKind(c) != Trigger && b.Trigger != nil {
+		out = append(out, "unexpected_trigger")
 	}
 	same = same && len(b.Arguments) == len(c.Target.Parameters)
 	for i := 0; same && i < len(b.Arguments); i++ {
@@ -323,16 +339,33 @@ func judge(c progctx.Context, namespace string, b Readback) []string {
 // table keeps an identical table. A changed definition replaces it, which
 // changes the dependencies of every routine compiled against the old one.
 func (g *Registry) table(ctx context.Context, t Target, live map[string]Physical, spec TableSpec) error {
+	return g.relation(ctx, t, live, spec, nil)
+}
+
+func (g *Registry) relation(ctx context.Context, t Target, live map[string]Physical, spec TableSpec, v *ViewSpec) error {
+	kind := Table
+	if v != nil {
+		kind = View
+		if _, ok := t.(ViewInspector); !ok {
+			return ErrDependency
+		}
+	}
 	sum := artifact.SHA256([]byte(spec.DDL))
 	if p, ok := live[spec.StableID]; ok {
+		if p.Kind != kind || p.Name != spec.Name {
+			return ErrDependency
+		}
 		if g.Objects[spec.StableID].SQLSHA256 == sum {
+			if v != nil {
+				return g.verifyView(ctx, t, p, *v)
+			}
 			return nil
 		}
 		if err := g.drop(ctx, t, spec.StableID, p); err != nil {
 			return err
 		}
 	}
-	record, err := g.put(Record{StableID: spec.StableID, Kind: Table, Name: spec.Name, SQLSHA256: sum})
+	record, err := g.put(Record{StableID: spec.StableID, Kind: kind, Name: spec.Name, SQLSHA256: sum})
 	if err != nil {
 		return err
 	}
@@ -347,11 +380,17 @@ func (g *Registry) table(ctx context.Context, t Target, live map[string]Physical
 	if err != nil {
 		return errors.Join(ErrUnknown, err)
 	}
-	i := slices.IndexFunc(list, func(p Physical) bool { return p.Name == spec.Name && p.Kind == Table })
+	i := slices.IndexFunc(list, func(p Physical) bool { return p.Name == spec.Name && p.Kind == kind })
 	if i < 0 {
 		return errors.Join(artifact.ErrInvalid, g.forget(spec.StableID))
 	}
 	record.PhysicalID = list[i].ID
+	if v != nil {
+		record.ViewFingerprint, err = t.(ViewInspector).ViewFingerprint(ctx, list[i], *v)
+		if err != nil || record.ViewFingerprint == "" {
+			return errors.Join(ErrDependency, err)
+		}
+	}
 	live[spec.StableID] = list[i]
 	_, err = g.put(record)
 	return err
@@ -381,7 +420,7 @@ type Inventory struct {
 	Unregistered []Removal `json:"unregistered"`
 }
 
-// Preview lists the registered objects that exist, routines first.
+// Preview lists objects in safe drop order. Remove triggers before their hosts.
 func (g *Registry) Preview(ctx context.Context, t Target) (Inventory, error) {
 	inv := Inventory{RunID: g.RunID, Registration: g.Hash, Objects: []Removal{}, Unregistered: []Removal{}}
 	if err := t.Check(ctx, g.Registration); err != nil {
@@ -397,9 +436,13 @@ func (g *Registry) Preview(ctx context.Context, t Target) (Inventory, error) {
 	for _, p := range foreign {
 		inv.Unregistered = append(inv.Unregistered, Removal{"", p.Kind, p.Name, p.ID})
 	}
+	rank := map[string]int{Trigger: 1, Function: 2, Procedure: 3, View: 4, Table: 5}
 	order := func(a, b Removal) int {
+		if rank[a.Kind] != rank[b.Kind] {
+			return rank[a.Kind] - rank[b.Kind]
+		}
 		if a.Kind != b.Kind {
-			return strings.Compare(a.Kind, b.Kind) // function before table
+			return strings.Compare(a.Kind, b.Kind)
 		}
 		return strings.Compare(a.Name, b.Name)
 	}
@@ -411,7 +454,7 @@ func (g *Registry) Preview(ctx context.Context, t Target) (Inventory, error) {
 // Remove drops exactly what a confirmed preview listed.
 func (g *Registry) Remove(ctx context.Context, t Target, inv Inventory) error {
 	for _, r := range inv.Objects {
-		if o, ok := g.Objects[r.StableID]; !ok || o.PhysicalID != r.PhysicalID || o.Name != r.Name {
+		if o, ok := g.Objects[r.StableID]; !ok || o.PhysicalID != r.PhysicalID || o.Name != r.Name || o.Kind != r.Kind {
 			return artifact.ErrInvalid
 		}
 		if err := g.drop(ctx, t, r.StableID, Physical{Name: r.Name, Kind: r.Kind, ID: r.PhysicalID}); err != nil {

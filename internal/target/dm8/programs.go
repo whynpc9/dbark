@@ -234,9 +234,20 @@ func (b *programBox) Create(ctx context.Context, stmt string) (bool, error) { re
 func ident(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
 
 func (b *programBox) Drop(ctx context.Context, o sandbox.Physical) error {
-	verb := map[string]string{sandbox.Table: "TABLE", sandbox.Function: "FUNCTION", sandbox.Procedure: "PROCEDURE"}[o.Kind]
+	verb := map[string]string{sandbox.Table: "TABLE", sandbox.Function: "FUNCTION", sandbox.Procedure: "PROCEDURE", sandbox.View: "VIEW", sandbox.Trigger: "TRIGGER"}[o.Kind]
 	if verb == "" {
 		return artifact.ErrInvalid
+	}
+	// DROP TABLE/VIEW can silently remove attached objects. Require
+	// explicit removal of each registered trigger first.
+	if o.Kind == sandbox.Table || o.Kind == sandbox.View {
+		var n int
+		if err := b.conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM USER_TRIGGERS WHERE TABLE_OWNER=USER AND TABLE_NAME=?", o.Name).Scan(&n); err != nil {
+			return err
+		}
+		if n != 0 {
+			return sandbox.ErrDependency
+		}
 	}
 	_, err := b.exec(ctx, "DROP "+verb+" "+ident(b.user)+"."+ident(o.Name))
 	return err
@@ -244,7 +255,7 @@ func (b *programBox) Drop(ctx context.Context, o sandbox.Physical) error {
 
 // Diagnose returns nil if the object compiles now.
 func (b *programBox) Diagnose(ctx context.Context, o sandbox.Physical) (*sandbox.Diagnostic, error) {
-	if o.Kind != sandbox.Function && o.Kind != sandbox.Procedure {
+	if o.Kind != sandbox.Function && o.Kind != sandbox.Procedure && o.Kind != sandbox.Trigger {
 		return nil, artifact.ErrInvalid
 	}
 	_, err := b.exec(ctx, "ALTER "+strings.ToUpper(o.Kind)+" "+ident(b.user)+"."+ident(o.Name)+" COMPILE")
@@ -277,7 +288,7 @@ func (b *programBox) Readback(ctx context.Context, o sandbox.Physical, sent stri
 
 func readRoutine(ctx context.Context, conn *sql.Conn, o sandbox.Physical, sourceHash string) (sandbox.Readback, error) {
 	r := sandbox.Readback{Arguments: []sandbox.Argument{}, Dependencies: []sandbox.Dependency{}}
-	if o.Kind != sandbox.Function && o.Kind != sandbox.Procedure {
+	if o.Kind != sandbox.Function && o.Kind != sandbox.Procedure && o.Kind != sandbox.Trigger {
 		return r, artifact.ErrInvalid
 	}
 	kind := strings.ToUpper(o.Kind)
@@ -290,41 +301,12 @@ func readRoutine(ctx context.Context, conn *sql.Conn, o sandbox.Physical, source
 		return r, err
 	}
 	r.Exists, r.Valid = true, status == "VALID"
-	rows, err := conn.QueryContext(ctx, `SELECT COALESCE(ARGUMENT_NAME,' '),POSITION,DATA_TYPE,IN_OUT,COALESCE(DATA_LENGTH,0),COALESCE(DATA_SCALE,0)
-		FROM USER_ARGUMENTS WHERE OBJECT_NAME=? ORDER BY POSITION`, o.Name)
+	if o.Kind == sandbox.Trigger {
+		r.Trigger, err = triggerDetails(ctx, conn, o.Name)
+	} else {
+		err = readRoutineArguments(ctx, conn, o, &r)
+	}
 	if err != nil {
-		return r, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var a sandbox.Argument
-		var kind string
-		var position, length, scale int
-		if err := rows.Scan(&a.Name, &position, &kind, &a.Mode, &length, &scale); err != nil {
-			return r, err
-		}
-		a.Type, a.Mode = argumentType(kind, length, scale), strings.ToLower(a.Mode)
-		if a.Mode == "in/out" {
-			a.Mode = "inout"
-		}
-		// DM8 numbers procedures from zero. Functions reserve zero for
-		// their return value.
-		if position == 0 && o.Kind == sandbox.Function {
-			if r.Returns != nil {
-				return r, artifact.ErrInvalid
-			}
-			r.Returns = &sandbox.Argument{Type: a.Type, Mode: a.Mode}
-			continue
-		}
-		if o.Kind == sandbox.Function {
-			position--
-		}
-		if position != len(r.Arguments) {
-			return r, artifact.ErrInvalid
-		}
-		r.Arguments = append(r.Arguments, a)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return r, err
 	}
 	deps, err := conn.QueryContext(ctx, "SELECT COALESCE(REFERENCED_OWNER,' '),REFERENCED_NAME FROM USER_DEPENDENCIES WHERE NAME=? AND TYPE=?", o.Name, kind)
@@ -347,11 +329,56 @@ func readRoutine(ctx context.Context, conn *sql.Conn, o sandbox.Physical, source
 		return r, err
 	}
 	var stored string
-	if err := conn.QueryRowContext(ctx, "SELECT TEXT FROM USER_SOURCE WHERE NAME=?", o.Name).Scan(&stored); err != nil {
+	query := "SELECT TEXT FROM USER_SOURCE WHERE NAME=?"
+	if o.Kind == sandbox.Trigger {
+		query += " AND TYPE='TRIG'"
+	}
+	if err := conn.QueryRowContext(ctx, query, o.Name).Scan(&stored); err != nil {
 		return r, err
 	}
 	r.SourceStored = afterRoutine(stored, kind) != "" && artifact.SHA256([]byte(afterRoutine(stored, kind))) == sourceHash
 	return r, nil
+}
+
+func readRoutineArguments(ctx context.Context, conn *sql.Conn, o sandbox.Physical, r *sandbox.Readback) error {
+	rows, err := conn.QueryContext(ctx, `SELECT COALESCE(ARGUMENT_NAME,' '),POSITION,DATA_TYPE,IN_OUT,COALESCE(DATA_LENGTH,0),COALESCE(DATA_SCALE,0)
+		FROM USER_ARGUMENTS WHERE OBJECT_NAME=? ORDER BY POSITION`, o.Name)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a sandbox.Argument
+		var kind string
+		var position, length, scale int
+		if err := rows.Scan(&a.Name, &position, &kind, &a.Mode, &length, &scale); err != nil {
+			return err
+		}
+		a.Type, a.Mode = argumentType(kind, length, scale), strings.ToLower(a.Mode)
+		if a.Mode == "in/out" {
+			a.Mode = "inout"
+		}
+		// DM8 numbers procedures from zero. Functions reserve zero for
+		// their return value.
+		if position == 0 && o.Kind == sandbox.Function {
+			if r.Returns != nil {
+				return artifact.ErrInvalid
+			}
+			r.Returns = &sandbox.Argument{Type: a.Type, Mode: a.Mode}
+			continue
+		}
+		if o.Kind == sandbox.Function {
+			position--
+		}
+		if position != len(r.Arguments) {
+			return artifact.ErrInvalid
+		}
+		r.Arguments = append(r.Arguments, a)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	return nil
 }
 
 // argumentType writes a catalog type like the plan does. The catalog gives a
@@ -373,7 +400,7 @@ func argumentType(kind string, length, scale int) string {
 	return kind
 }
 
-var routineHeader = regexp.MustCompile(`(?is)^\s*CREATE(?:\s+OR\s+REPLACE)?\s+(FUNCTION|PROCEDURE)\s*(.*)$`)
+var routineHeader = regexp.MustCompile(`(?is)^\s*CREATE(?:\s+OR\s+REPLACE)?\s+(FUNCTION|PROCEDURE|TRIGGER)\s*(.*)$`)
 
 // afterRoutine is the text from the name on. The server stores CREATE OR
 // REPLACE whatever was sent, and trims the end.

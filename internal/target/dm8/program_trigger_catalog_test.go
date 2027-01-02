@@ -3,12 +3,14 @@
 package dm8
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/whynpc9/dbark/internal/catalog"
+	"github.com/whynpc9/dbark/internal/prog/difftest"
 	"github.com/whynpc9/dbark/internal/prog/sandbox"
 	"github.com/whynpc9/dbark/internal/testkit"
 )
@@ -44,7 +46,7 @@ func TestTriggerCatalogDM8(t *testing.T) {
 	v := sandbox.ViewSpec{TableSpec: sandbox.TableSpec{Name: "V", DDL: `CREATE VIEW "DBARK_SANDBOX"."V" ("ID", "V") AS SELECT T0."ID", T0."V" FROM "Base" T0`},
 		Columns: []catalog.Column{{Name: "ID", Type: "int"}, {Name: "V", Type: "int"}}, Tables: []string{"Base"}}
 	exec(v.DDL)
-	b := &programBox{endpoint: e, conn: c}
+	b := &programBox{endpoint: e, conn: c, run: e.session(c)}
 	physical := sandbox.Physical{Name: "V", Kind: sandbox.View, Valid: true}
 	if err := c.QueryRowContext(ctx, `SELECT OBJECT_ID FROM USER_OBJECTS WHERE OBJECT_NAME='V' AND OBJECT_TYPE='VIEW'`).Scan(&physical.ID); err != nil {
 		t.Fatal("view id", code(err))
@@ -94,6 +96,17 @@ func TestTriggerCatalogDM8(t *testing.T) {
 	expect("RowLog", row)
 	expect("Statement", sandbox.TriggerDetails{Table: "Base", Kind: "table", Timing: "after", Level: "statement", Events: []string{"insert"}, Enabled: true})
 	expect("Instead", sandbox.TriggerDetails{Table: "V", Kind: "view", Timing: "instead_of", Level: "row", Events: []string{"insert"}, Enabled: true})
+	var trig = sandbox.Physical{Name: "RowLog", Kind: sandbox.Trigger, Valid: true}
+	if err := c.QueryRowContext(ctx, `SELECT OBJECT_ID FROM USER_OBJECTS WHERE OBJECT_NAME='RowLog' AND OBJECT_TYPE='TRIGGER'`).Scan(&trig.ID); err != nil {
+		t.Fatal("trigger id", code(err))
+	}
+	bind, err := b.Readback(ctx, trig, ddl)
+	if err != nil || !reflect.DeepEqual(bind.Trigger, &row) || !bind.SourceStored || !bind.Valid || len(bind.Dependencies) < 2 {
+		t.Fatal("trigger readback", code(err))
+	}
+	if err := b.Drop(ctx, physical); !errors.Is(err, sandbox.ErrDependency) {
+		t.Fatal("unregistered cascade")
+	}
 	var stored string
 	if err := c.QueryRowContext(ctx, `SELECT TEXT FROM USER_SOURCE WHERE NAME='RowLog' AND TYPE='TRIG'`).Scan(&stored); err != nil {
 		t.Fatal("stored source", code(err))
@@ -129,6 +142,7 @@ func TestTriggerCatalogDM8(t *testing.T) {
 	db.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_SANDBOX."Audit" WHERE OLD_V+1=NEW_V)=2 AND (SELECT COUNT(*) FROM DBARK_SANDBOX."Calls")=3`)
 	affected(`INSERT INTO "V"(ID,V) VALUES(CAST(? AS INT),CAST(? AS INT)),(CAST(? AS INT),CAST(? AS INT))`, 3, 3, 4, 4)
 	db.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_SANDBOX."Base")=4 AND (SELECT COUNT(*) FROM DBARK_SANDBOX."Audit")=6 AND (SELECT COUNT(*) FROM DBARK_SANDBOX."Calls")=9`)
+	checkTriggerDML(t, b)
 	exec(`TRUNCATE TABLE "Base"`)
 	expect("RowLog", row)
 	exec(`DROP TRIGGER "Instead"`)
@@ -138,5 +152,36 @@ func TestTriggerCatalogDM8(t *testing.T) {
 	}
 	if actual, err := b.ViewFingerprint(ctx, physical, v); err != nil || actual == hash {
 		t.Error("server-side view text drift not fingerprinted", code(err))
+	}
+}
+
+func checkTriggerDML(t *testing.T, b *programBox) {
+	t.Helper()
+	ctx := t.Context()
+	tx, err := b.conn.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal("DML transaction", code(err))
+	}
+	defer tx.Rollback()
+	field := func(name string, n int) difftest.Field {
+		return difftest.Field{Source: name, Target: name, Type: "INT", Column: catalog.Column{Name: name, Ordinal: n, Type: "int", MaxBytes: 4, Precision: 10, Nullable: true}}
+	}
+	tr := &difftest.Trigger{Parent: difftest.Table{StableID: "view", Target: "V", Columns: []difftest.Field{field("ID", 1), field("V", 2)}}, Events: []string{"insert", "update", "delete"}}
+	trial := &programTrial{box: b}
+	run := func(d difftest.DML, want int64) {
+		t.Helper()
+		if n, err := trial.triggerDML(ctx, tx, tr, d); err != nil || n != want {
+			t.Fatal("measured DML", n, code(err), errors.Is(err, difftest.ErrDML))
+		}
+	}
+	run(difftest.DML{Op: "insert", Rows: [][]any{{int64(5), nil}, {int64(6), nil}}, Affected: 2}, 2)
+	tr.Parent.Target = "Base"
+	d := difftest.DML{Op: "update", Set: []difftest.Assignment{{Column: 1, Value: int64(8)}}, Where: []difftest.Assignment{{Column: 1, Value: nil}}, Affected: 99}
+	run(d, 2)
+	run(d, 0)
+	run(difftest.DML{Op: "delete", Where: []difftest.Assignment{{Column: 1, Value: int64(8)}}}, 2)
+	d.Set[0].Value = "not-an-int"
+	if _, err := trial.triggerDML(ctx, tx, tr, d); !errors.Is(err, difftest.ErrDML) {
+		t.Fatal("input conversion classified as trigger failure")
 	}
 }
