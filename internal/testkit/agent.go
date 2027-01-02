@@ -31,11 +31,11 @@ type Task struct {
 	State  string `json:"state"`
 }
 
-// Next asks for work under a name. The returned agent holds the object, if
-// there was one, and passes its token to the gates.
-func (a Agent) Next(t testing.TB, name string) (Agent, Task, Output) {
+// Next asks for work under a name, or for one object. The returned agent
+// holds what it got and passes the token to the gates.
+func (a Agent) Next(t testing.TB, name string, object ...string) (Agent, Task, Output) {
 	t.Helper()
-	out := a.CLI(t, "next", "--as", name)
+	out := a.CLI(t, append([]string{"next", "--as", name}, object...)...)
 	var task Task
 	if out.Stdout != "" && json.Unmarshal([]byte(out.Stdout), &task) != nil {
 		t.Fatalf("next: %+v", out)

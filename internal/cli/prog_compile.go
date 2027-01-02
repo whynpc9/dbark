@@ -103,7 +103,7 @@ func (c *progCall) job(s *subject, namespace string) (sandbox.Job, error) {
 			return j, sandbox.ErrDependency
 		}
 		// Another agent may hold the routine. Look at it without writing.
-		need, err := s.builder.peek(s.registry, r.StableID)
+		need, err := s.builder.peek(s.registry, s.twin, r.StableID)
 		if err != nil {
 			return j, err
 		}

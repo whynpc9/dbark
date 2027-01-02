@@ -246,15 +246,25 @@ func (c *progCall) load(s *subject, name string) error {
 	if s.registry, err = sandbox.Load(s.root); err != nil && !errors.Is(err, sandbox.ErrNotAdmitted) {
 		return err
 	}
-	if reg, err := twin.Load(s.root); err == nil {
-		s.twin = &reg
-	} else if !errors.Is(err, twin.ErrNotRegistered) {
+	if s.twin, err = loadTwin(s.root); err != nil {
 		return err
 	}
 	if err := s.refresh(); err != nil {
 		return err
 	}
 	return s.space.Workable()
+}
+
+// loadTwin returns nil without a registered twin.
+func loadTwin(root *workspace.Root) (*twin.Registration, error) {
+	reg, err := twin.Load(root)
+	if errors.Is(err, twin.ErrNotRegistered) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &reg, nil
 }
 
 // refresh recomputes the owned inputs. A source that changed since the

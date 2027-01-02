@@ -25,8 +25,10 @@ func TestPlaces(t *testing.T) {
 		entry("caller_invalid", 1, workspace.Pending, "invalid"),
 		entry("caller_held_done", 1, workspace.Pending, "held_done"),
 		entry("lint", 0, workspace.LintOK),
-		entry("done", 0, workspace.Compiled),
-		with(entry("held_done", 0, workspace.Compiled), func(e *Entry) { e.Holder = held }),
+		entry("compiled", 0, workspace.Compiled),
+		entry("caller_compiled", 1, workspace.Pending, "compiled"),
+		entry("done", 0, workspace.Tested),
+		with(entry("held_done", 0, workspace.Tested), func(e *Entry) { e.Holder = held }),
 		with(entry("held", 0, workspace.Pending), func(e *Entry) { e.Holder = held }),
 		with(entry("held_manual", 0, workspace.Pending), func(e *Entry) { e.Holder, e.Verdict = held, triage.ManualOnly }),
 		with(entry("invalid", 0, workspace.Compiled), func(e *Entry) { e.Invalid = true }),
@@ -37,13 +39,13 @@ func TestPlaces(t *testing.T) {
 		with(entry("stale", 0, workspace.Pending), func(e *Entry) { e.Reason = workspace.SourceChanged }),
 	})
 	for id, want := range map[string]Place{"cycle": Human, "caller_lint": Waiting, "caller_done": Ready, "caller_gone": Waiting, "caller_invalid": Waiting, "caller_held_done": Ready,
-		"lint": Ready, "done": Done, "held_done": Done, "held": Claimed, "held_manual": Claimed, "invalid": Invalid, "blocker": Blocked, "blocked": Blocked, "excluded": Excluded,
+		"lint": Ready, "compiled": Ready, "caller_compiled": Ready, "done": Done, "held_done": Done, "held": Claimed, "held_manual": Claimed, "invalid": Invalid, "blocker": Blocked, "blocked": Blocked, "excluded": Excluded,
 		"absent": NeedsInit, "stale": NeedsInit} {
 		if got := q.Place(id); got != want {
 			t.Errorf("%s: %s, want %s", id, got, want)
 		}
 	}
-	if got := strings.Join(q.In(Ready), " "); got != "lint caller_done caller_held_done" {
+	if got := strings.Join(q.In(Ready), " "); got != "compiled lint caller_compiled caller_done caller_held_done" {
 		t.Error("order", got)
 	}
 	if all := q.All(); all[len(all)-1] != "cycle" {

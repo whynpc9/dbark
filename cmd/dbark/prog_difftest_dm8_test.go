@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/whynpc9/dbark/internal/testkit"
 )
@@ -193,11 +195,107 @@ func TestDifftestCorpusSQLServerDM8(t *testing.T) {
 		}
 	}
 	t.Logf("mutants per class: %v", classes)
+	d.claims(t)
+	d.together(t)
 	d.db.SQL(t, `USE twin35
 IF (SELECT COUNT(*) FROM dbo.Lines)<>2 OR (SELECT COUNT(*) FROM dbo.Audit)<>0 OR (SELECT COUNT(*) FROM sys.triggers WHERE is_disabled=1)<>0
   OR (SELECT COUNT(*) FROM sys.foreign_keys WHERE is_disabled=1 OR is_not_trusted=1)<>0 THROW 50001,'the twin changed',1`)
 	// One case wrote the largest identity value. The next one starts over.
 	d.dm.AssertSQL(t, `(SELECT COUNT(*) FROM "DBARK_SANDBOX"."Lines")=0 AND IDENT_CURRENT('DBARK_SANDBOX.Lines')=1`)
+}
+
+// claims checks who may test what while two agents hold a routine and its
+// caller. Every object of the corpus is compiled by now.
+func (d *diffRun) claims(t *testing.T) {
+	t.Helper()
+	callee, _, out := d.a.Next(t, "callee", "dbo.fn_net")
+	if out.Code != 0 {
+		t.Fatalf("%+v", out)
+	}
+	caller, _, out := d.a.Next(t, "caller", "dbo.fn_open")
+	if out.Code != 0 {
+		t.Fatalf("%+v", out)
+	}
+	i := slices.IndexFunc(corpus, func(o corpusObject) bool { return o.name == "dbo.fn_open" })
+	caller.Write(t, "dbo.fn_open", "tests/cases.yaml", suiteText("dbo.fn_open", d.branches(t, "dbo.fn_open"), corpus[i].cases))
+	args := d.config("test", "dbo.fn_open")
+	for name, a := range map[string]testkit.Agent{"no claim": d.a, "claim of the callee": callee} {
+		if out := a.Gate(t, args...); out.Code != 3 || !strings.Contains(out.Stdout, "claimed_by_other") {
+			t.Fatalf("%s: %+v", name, out)
+		}
+	}
+	// The callee stays with its agent. The test only looks at it.
+	if out := caller.Gate(t, args...); out.Code != 0 {
+		t.Fatalf("%+v", out)
+	}
+	for object, a := range map[string]testkit.Agent{"dbo.fn_net": callee, "dbo.fn_open": caller} {
+		if out := a.Gate(t, "release", object); out.Code != 0 {
+			t.Fatalf("%+v", out)
+		}
+	}
+}
+
+// together lets two agents take the corpus through every gate at the same
+// time, in one sandbox and one twin.
+func (d *diffRun) together(t *testing.T) {
+	t.Helper()
+	drafts := map[string]corpusObject{}
+	branches := map[string][]string{}
+	for _, o := range corpus {
+		id := filepath.Base(d.a.Workspace(t, o.name))
+		drafts[id], branches[id] = o, d.branches(t, o.name)
+		d.a.Write(t, o.name, "target.sql", "-- to do\n")
+	}
+	var mu sync.Mutex
+	var finished []string
+	waited := false
+	var start, wg sync.WaitGroup
+	start.Add(2)
+	for _, name := range []string{"agent-1", "agent-2"} {
+		wg.Go(func() {
+			ready := sync.OnceFunc(start.Done)
+			defer ready()
+			for deadline := time.Now().Add(3 * time.Minute); time.Now().Before(deadline); {
+				me, task, out := d.a.Next(t, name)
+				if out.Code == 4 { // the other agent holds what is left
+					time.Sleep(100 * time.Millisecond)
+					continue
+				}
+				if out.Code != 0 {
+					t.Errorf("next: %+v", out)
+					return
+				}
+				if task.Status == "queue_done" {
+					return
+				}
+				o := drafts[task.ID]
+				me.Write(t, task.ID, "target.sql", o.good)
+				me.Write(t, task.ID, "tests/cases.yaml", suiteText(o.name, branches[task.ID], o.cases))
+				for _, args := range [][]string{{"lint", task.ID}, d.config("compile", task.ID), d.config("test", task.ID), {"release", task.ID}} {
+					if args[0] == "test" {
+						ready()
+						start.Wait() // the first two begin together
+					}
+					out := me.Gate(t, args...)
+					mu.Lock()
+					waited = waited || args[0] == "test" && strings.Contains(out.Stderr, "waiting for another dbark command")
+					mu.Unlock()
+					if out.Code != 0 {
+						t.Errorf("%v: %+v", args, out)
+						return
+					}
+				}
+				mu.Lock()
+				finished = append(finished, o.name)
+				mu.Unlock()
+			}
+			t.Error("no end")
+		})
+	}
+	wg.Wait()
+	if len(finished) != len(corpus) || slices.Index(finished, "dbo.fn_open") < slices.Index(finished, "dbo.fn_net") || !waited {
+		t.Fatalf("finished %v, waited %v", finished, waited)
+	}
 }
 
 type wireType struct {
@@ -384,6 +482,37 @@ GO
 		t.Fatalf("%+v", first)
 	}
 
+	// The answer counts for what was shown, and an agent may go on meanwhile.
+	holder, _, out := d.a.Next(t, "agent", age)
+	if out.Code != 0 {
+		t.Fatalf("%+v", out)
+	}
+	for _, changed := range []bool{true, false} {
+		want := 0
+		if changed {
+			want = 7
+		}
+		out := d.bin.RunTTYWith(t, d.dir, nil, "to confirm: ", func() string {
+			if changed {
+				holder.Write(t, age, "target.sql", goodAge+"\n-- changed")
+			}
+			if out := holder.Gate(t, "lint", age); out.Code != 0 {
+				t.Errorf("the question holds a lock: %+v", out)
+			}
+			return "[dbo].[fn_age]"
+		}, "prog", "waive", age, "--branch", ids[0], "--reason", "reads the clock")
+		d.check(t, out)
+		if out.Code != want {
+			t.Fatalf("changed %v: %+v", changed, out)
+		}
+		holder.Write(t, age, "target.sql", goodAge)
+	}
+	if out := holder.Gate(t, "release", age); out.Code != 0 {
+		t.Fatalf("%+v", out)
+	}
+	d.compile(t, age, goodAge)
+	first = d.test(t, 0, age)
+
 	// A changed suite loses tested at once and gets it back only by a run.
 	state := func(want string) {
 		t.Helper()
@@ -405,7 +534,7 @@ GO
 	offline := d.a
 	offline.Env = []string{"BOX35=unused", "TWIN35=unused"}
 	suite(corpusCase{"fixed", "call: {arguments: {born: NEVER_LOG_35, when: 1}}\nobserve: {return: true, tables: [dbo.Filled]}"})
-	out := offline.CLI(t, d.config("test", age)...)
+	out = offline.CLI(t, d.config("test", age)...)
 	var r diffResult
 	if json.Unmarshal([]byte(out.Stdout), &r) != nil || out.Code != 6 || len(r.Cases) != 0 || !slices.Contains(r.Reasons, "invalid_suite") {
 		t.Fatalf("%+v", out)

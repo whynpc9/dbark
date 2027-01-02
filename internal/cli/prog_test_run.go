@@ -15,6 +15,7 @@ import (
 	"github.com/whynpc9/dbark/internal/prog/difftest"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/lint"
+	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/progctx"
 	"github.com/whynpc9/dbark/internal/prog/sandbox"
 	"github.com/whynpc9/dbark/internal/prog/twin"
@@ -56,6 +57,11 @@ func progTest(c *progCall) int {
 	if err != nil {
 		fmt.Fprintln(c.stderr, err)
 		return Usage
+	}
+	// Fixtures fill tables that every object of the sandbox shares, and the
+	// same holds for the twin. One test runs at a time, and no compile.
+	if err := c.lock(locks.Sandbox, locks.Exclusive); err != nil {
+		return c.fail(err, Unsafe)
 	}
 	s, err := c.open(c.objects[0])
 	if err != nil {
@@ -259,7 +265,8 @@ func (c *progCall) trial(s *subject, namespace string) (trial, error) {
 			id := r.StableID
 			if _, seen := clock[id]; !seen {
 				clock[id] = true // holds while a cycle is open
-				need, err := c.open(id)
+				// Another agent may hold it. Look at it without writing.
+				need, err := s.builder.peek(s.registry, s.twin, id)
 				if err != nil {
 					return false, err
 				}

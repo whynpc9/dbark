@@ -6,8 +6,8 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/config"
+	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/twin"
-	"github.com/whynpc9/dbark/internal/prog/workspace"
 )
 
 // progTwinInit is an operator command. Only someone who can reach production
@@ -26,7 +26,7 @@ func progTwinInit(c *progCall) int {
 		fmt.Fprintln(c.stderr, "the configuration has no programs.twin section")
 		return Usage
 	}
-	root, err := workspace.Open(c.dir)
+	root, err := c.openRoot(locks.Exclusive)
 	if err != nil {
 		return c.fail(err, Unsafe)
 	}

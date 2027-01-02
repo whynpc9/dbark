@@ -144,13 +144,15 @@ dbark prog next --as agent-1 --json                  # 领取一个对象，返�
 dbark prog context 对象
 dbark prog lint 对象 --claim TOKEN
 dbark prog compile 对象 --config migration.yaml --claim TOKEN
+dbark prog test 对象 --config migration.yaml --claim TOKEN
 dbark prog release 对象 --claim TOKEN                # 完成或放弃
 ```
 
 - `next` 只给出可以开始的对象：结论为 `agent_eligible`，工作区已初始化，没有 `blockers`，无人领取，还有代理能通过的环节，并且它依赖的每个对象都至少为 `compiled`。依赖的状态按当前文件重新推导，不采用 `meta.json` 中的旧值。
 - 依赖了已排除对象的调用者仍为 `blocked`，不会被领取。排除意味着目标端没有这个对象，调用它的代码无法编译。请一并排除调用者，或修改源端后重新盘点。
 - `manual_only` 对象不会自动分配。操作员决定交给代理时，先初始化它的工作区，再用 `next 对象` 指定领取。已完成的对象也可以这样重新领取。
-- `TOKEN` 只在领取时显示一次。其他代理对已领取的对象运行 `lint` 或 `compile` 时退出 3，并看到持有者的名称、主机和时间。`context` 和 `status` 不受限制。
+- `TOKEN` 只在领取时显示一次。其他代理对已领取的对象运行 `lint`、`compile` 或 `test` 时退出 3，并看到持有者的名称、主机和时间。`context` 和 `status` 不受限制。编译或测试调用者时只读取被调用的对象，不需要它的 `TOKEN`，它正被别人领取也不影响。
+- 达到 `tested` 才算完成。只到 `compiled` 就释放的对象仍是 `ready`，会再次被领取。需要人工 `waive` 才能通过的对象也是如此，请先保持领取并联系操作员。`waive` 是人的决定，不检查领取。
 - 无人领取的对象可以不带 `--claim` 直接操作，单人使用时不必领取。
 
 `next` 没有对象可给时，退出码说明是否值得等待：
@@ -178,7 +180,7 @@ dbark prog release 对象 --force CLAIM_ID
 dbark prog next 对象
 ```
 
-`CLAIM_ID` 必须是当前这次领取的编号，对象已被别人重新领取时不会误解除。代理写的文件保留不动。原持有者若恢复运行，它的 `TOKEN` 已失效，`lint` 和 `compile` 会拒绝它，但它仍能直接写 `target.sql`，所以请先确认它已停止。
+`CLAIM_ID` 必须是当前这次领取的编号，对象已被别人重新领取时不会误解除。代理写的文件保留不动。原持有者若恢复运行，它的 `TOKEN` 已失效，`lint`、`compile` 和 `test` 会拒绝它，但它仍能直接写 `target.sql`，所以请先确认它已停止。
 
 ### 进程锁
 
@@ -186,13 +188,14 @@ dbark prog next 对象
 
 | 范围 | 独占 | 共用 |
 | --- | --- | --- |
-| 根目录文件 | `inspect` 写入时、`triage`、`exclude` 确认后、`workspace init`、`sandbox init` | 其他命令 |
-| 沙箱 | `compile`、`sandbox init`、`sandbox cleanup` | `next` 复核空队列时 |
-| 单个工作区 | `context`、`lint`、`compile`、`workspace sample`、`release`、领取时 | |
+| 根目录文件 | `inspect` 写入时、`triage`、`exclude` 确认后、`workspace init`、`sandbox init`、`twin init` | 其他命令 |
+| 沙箱 | `compile`、`test`、`sandbox init`、`sandbox cleanup` | `next` 复核空队列时 |
+| 单个工作区 | `context`、`lint`、`compile`、`test`、`waive`、`workspace sample`、`release`、领取时 | |
 
-- 锁被占用时，命令在 stderr 提示并等待，超过 `--wait` 后以 4 退出，状态为 `busy`，没有做任何改动。同一沙箱的编译依次进行，代理较多时请加大 `--wait`。
+- 锁被占用时，命令在 stderr 提示并等待，超过 `--wait` 后以 4 退出，状态为 `busy`，没有做任何改动。同一沙箱的编译和测试依次进行，代理较多时请加大 `--wait`。
+- `waive` 等待人输入时不持有任何锁。确认后它重新读取对象，期间有变化就以 7 退出，不记录。
 - `status` 和 `next` 只读取其他工作区，不等待其中正在运行的命令。
-- `next` 首轮找到可领取的对象时无需等待沙箱。若无对象可领，它会尝试取得沙箱读锁并重新检查所有对象。编译或清理正在改写沙箱时，命令直接返回 `queue_waiting`。
+- `next` 首轮找到可领取的对象时无需等待沙箱。若无对象可领，它会尝试取得沙箱读锁并重新检查所有对象。编译、测试或清理正在占用沙箱时，命令直接返回 `queue_waiting`。
 - `sandbox cleanup` 会删除所有代理的沙箱对象。请在没有人领取时运行。
 - 文件系统不支持文件锁，或锁不起作用时，命令以 3 退出，状态为 `locks_not_supported`，不会在无锁状态下继续。程序只能发现本机上失效的锁。共享目录能否在多台主机之间互斥取决于文件系统，没有实测，请优先使用本地磁盘。不要让 Windows 和 WSL 中的程序同时操作同一目录。
 - 一个沙箱只能登记给一个 `prog` 目录。锁不跨目录生效，两个目录共用沙箱时会因互不认识的对象而拒绝编译。
@@ -351,4 +354,4 @@ make integration-prog-test
 
 Windows 和 macOS 的文件锁只经过交叉编译，没有运行。CLR 对象、服务端文件/网络包及 KingbaseES、OceanBase 目标没有实测。
 
-`integration-prog-test` 的[语料](../cmd/dbark/prog_corpus_test.go)含 6 个函数和 29 个能编译的错误译文，涵盖空值判断写反、边界差一、删除分支、整数除法、空串与 `NULL` 混淆，以及默认值、超时、按字节截断等。每个错误译文要么出现 `differ`，要么在删去相关用例后由覆盖报告指出缺口，没有一个成为 `tested`。另一项测试让 23 种源端类型的边界值分别作为返回值、参数和表列往返两端，并检查生产库误用、重新恢复的测试库、非确定性、人工批准、残留行、外来对象和授权放宽。源端测试库是同一服务器上由备份恢复的另一个数据库，跨服务器没有实测。
+`integration-prog-test` 的[语料](../cmd/dbark/prog_corpus_test.go)含 6 个函数和 29 个能编译的错误译文，涵盖空值判断写反、边界差一、删除分支、整数除法、空串与 `NULL` 混淆，以及默认值、超时、按字节截断等。每个错误译文要么出现 `differ`，要么在删去相关用例后由覆盖报告指出缺口，没有一个成为 `tested`。之后两个代理进程同时领取这 6 个函数，在同一个沙箱和测试库中走完全部环节。另一项测试让 23 种源端类型的边界值分别作为返回值、参数和表列往返两端，并检查生产库误用、重新恢复的测试库、非确定性、人工批准、残留行、外来对象和授权放宽。源端测试库是同一服务器上由备份恢复的另一个数据库，跨服务器没有实测。
