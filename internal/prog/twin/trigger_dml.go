@@ -46,7 +46,7 @@ func (s *Session) triggerDML(ctx context.Context, tr *difftest.Trigger, d diffte
 			return 0, errors.Join(difftest.ErrDML, err, check())
 		}
 	}
-	trailer := difftest.DMLTrailer()
+	trailer := difftest.Trailer()
 	rows, err := s.conn.QueryContext(ctx, stmt+"; SELECT CONVERT(bigint,@@ROWCOUNT) AS "+quote(trailer), args...)
 	if err != nil {
 		return 0, err

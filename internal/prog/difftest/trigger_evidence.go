@@ -1,0 +1,105 @@
+package difftest
+
+import "slices"
+
+// TriggerEvidence fixes the firing conditions and the exact table order
+// used by every effect digest. A source function, if separate, has its
+// own identity. A table or function name is insufficient.
+type TriggerEvidence struct {
+	TableID      string   `json:"table_id"`
+	FunctionID   string   `json:"function_id,omitempty"`
+	SettingsHash string   `json:"source_settings_hash"`
+	Timing       string   `json:"timing"`
+	Level        string   `json:"level"`
+	Events       []string `json:"events"`
+	Tables       []string `json:"tables"`
+}
+
+// StatementCount is issued only for a successful, equal case whose actual
+// counts on both sides and every repeat matched the declared numbers.
+type StatementCount struct {
+	Event    string `json:"event"`
+	Affected int64  `json:"affected"`
+}
+
+func (c *Contract) triggerEvidence() *TriggerEvidence {
+	t := c.Trigger
+	p := &TriggerEvidence{TableID: t.Parent.StableID, FunctionID: t.FunctionID, SettingsHash: t.SettingsHash, Timing: t.Timing, Level: t.Level, Events: slices.Clone(t.Events)}
+	for _, table := range c.Tables {
+		p.Tables = append(p.Tables, table.StableID)
+	}
+	return p
+}
+
+func (p *TriggerEvidence) valid() bool {
+	if p == nil || p.TableID == "" || !isSHA256(p.SettingsHash) || len(p.Tables) == 0 || len(p.Events) == 0 ||
+		!slices.Contains([]string{"row", "statement"}, p.Level) || !slices.Contains([]string{"before", "after", "instead_of"}, p.Timing) {
+		return false
+	}
+	for i, op := range p.Events {
+		if !slices.Contains([]string{"insert", "update", "delete"}, op) || slices.Contains(p.Events[:i], op) {
+			return false
+		}
+	}
+	for i, id := range p.Tables {
+		if id == "" || slices.Contains(p.Tables[:i], id) {
+			return false
+		}
+	}
+	return true
+}
+
+// validTrigger checks the gate again on a persisted result. Even when
+// private effects are withheld the only counts retained are numbers that
+// the case had to declare and both adapters had to measure independently.
+func (r Report) validTrigger() bool {
+	p := r.Trigger
+	if p == nil {
+		for _, k := range r.Cases {
+			if len(k.Executed) > 0 || slices.ContainsFunc(k.Source, triggerObservation) || slices.ContainsFunc(k.Target, triggerObservation) {
+				return false
+			}
+		}
+		return true
+	}
+	if !p.valid() || r.SourceSide != SourceTwin {
+		return false
+	}
+	got := triggerCoverage{}
+	for _, k := range r.Cases {
+		if k.Verdict != Equal || len(k.Masked) > 0 || len(k.Target) != Repetitions || len(k.Executed) > maxStatements {
+			return false
+		}
+		var counts []int64
+		for _, s := range k.Executed {
+			if !slices.Contains(p.Events, s.Event) || s.Affected < 0 || s.Affected > MaxRows {
+				return false
+			}
+			counts = append(counts, s.Affected)
+			got[s.Event] = max(got[s.Event], s.Affected)
+		}
+		for _, observations := range [][]Observed{k.Source, k.Target} {
+			for _, o := range observations {
+				if len(counts) > 0 && o.Kind != "trigger" || len(counts) == 0 && (o.Kind != "error" || o.Category == "") {
+					return false
+				}
+				if r.Withheld {
+					if o.Isolation != Reset {
+						return false
+					}
+					continue
+				}
+				e := o.Effects
+				if e == nil || e.Isolation != Reset || len(e.Initial) != len(p.Tables) || len(e.Tables) != len(p.Tables) || len(e.Durable) != len(p.Tables) ||
+					len(counts) > 0 && !slices.Equal(e.Affected, counts) {
+					return false
+				}
+			}
+		}
+	}
+	return len(got.reasons(&Trigger{Events: p.Events})) == 0
+}
+
+func triggerObservation(o Observed) bool {
+	return o.Kind == "trigger" || o.Effects != nil && len(o.Effects.Affected) > 0
+}

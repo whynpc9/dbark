@@ -77,7 +77,7 @@ func versionInfo(verbose bool) versionResult {
 			"prog_plan": deploy.PlanVersion, "prog_deployment": deploy.ProofVersion, "prog_report": deploy.ReportVersion,
 			"prog_review": review.DocumentVersion, "prog_approval": review.Version, "prog_provenance": review.ProvenanceVersion,
 			"prog_disposition": disposition.FormatVersion, "prog_difference_catalog": disposition.CatalogVersion, "prog_consents": disposition.ConsentVersion, "prog_scalar_case": difftest.ScalarCaseVersion,
-			"prog_case": difftest.CaseVersion, "prog_test": difftest.ReportVersion, "prog_diagnosis": difftest.DiagnosisVersion, "prog_waivers": difftest.WaiverVersion, "prog_twin": twin.RegistrationVersion,
+			"prog_case": difftest.CaseVersion, "prog_procedure_case": difftest.ProcedureCaseVersion, "prog_trigger_case": difftest.TriggerCaseVersion, "prog_test": difftest.ReportVersion, "prog_diagnosis": difftest.DiagnosisVersion, "prog_waivers": difftest.WaiverVersion, "prog_twin": twin.RegistrationVersion,
 			"prog_readonly_approval": readonly.ApprovalVersion}
 	}
 	return v

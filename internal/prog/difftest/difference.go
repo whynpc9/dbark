@@ -27,7 +27,7 @@ type Difference struct {
 }
 
 func (c *Contract) consider(v *CaseResult, k Case, left, right []Outcome) {
-	if c.Private || v.Verdict != Differ || len(k.Masked) > 0 || len(left) != Repetitions || len(right) != Repetitions {
+	if c.Trigger != nil || c.Private || v.Verdict != Differ || len(k.Masked) > 0 || len(left) != Repetitions || len(right) != Repetitions {
 		return
 	}
 	var observation string
@@ -153,7 +153,7 @@ func (r Report) Verifiable() bool {
 			return false
 		}
 	}
-	return maps.Equal(r.Counts, counts)
+	return maps.Equal(r.Counts, counts) && r.validTrigger()
 }
 
 // Conditions binds the gate to current decisions, not a status copied from

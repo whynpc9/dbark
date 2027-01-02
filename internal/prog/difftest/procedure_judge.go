@@ -23,6 +23,11 @@ func (c *Contract) stableProcedure(k Case, side string, list []Outcome) (EffectS
 		if !ok {
 			return first, side + "_incomplete_observation"
 		}
+		if c.Trigger != nil {
+			if why := checkAffected(k.DML, s.Affected, r.Failure != nil); why != "" {
+				return first, side + "_" + why
+			}
+		}
 		got := ""
 		if r.Failure != nil {
 			got = r.Failure.Category

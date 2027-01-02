@@ -1,10 +1,8 @@
 package difftest
 
 import (
-	"crypto/rand"
 	"database/sql"
 	"errors"
-	"strings"
 )
 
 // DMLInputs binds a statement independently of the routine parameters.
@@ -43,8 +41,6 @@ func (b *DMLInputs) Check(rows *sql.Rows, scan func(*sql.Rows, []Field) ([]any, 
 	}
 	return nil
 }
-
-func DMLTrailer() string { return "DBARK_" + strings.ToUpper(rand.Text()) }
 
 // ReadAffected rejects any additional result set, even one holding just a
 // row count. Only the caller's marker immediately after this DML is valid.

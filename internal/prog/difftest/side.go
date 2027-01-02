@@ -15,6 +15,7 @@ type Call struct {
 	Arguments []any
 	Omitted   []bool
 	Rows      [][][]any // per contract table
+	DML       []DML     // one transaction, individual measured statements
 }
 
 // Error categories shared by both servers. Each side maps its own codes.

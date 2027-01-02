@@ -42,7 +42,7 @@ func (t *programTrial) triggerDML(ctx context.Context, tx *sql.Tx, tr *difftest.
 			return 0, err
 		}
 	}
-	trailer := difftest.DMLTrailer()
+	trailer := difftest.Trailer()
 	rows, err := tx.QueryContext(ctx, "BEGIN "+stmt+"; SELECT CAST(SQL%ROWCOUNT AS BIGINT) AS "+ident(trailer)+"; END;", args...)
 	if err != nil {
 		return 0, err

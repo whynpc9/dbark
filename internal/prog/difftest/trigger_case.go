@@ -20,6 +20,8 @@ const (
 type Trigger struct {
 	QualifiedName string
 	FunctionID    string
+	SettingsHash  string // source settings and firing chain
+	Marker        string // private transaction witness
 	Parent        Table
 	Timing, Level string
 	Events        []string
@@ -70,7 +72,7 @@ func (p *parser) dml(t *Trigger, call *yaml.Node) []DML {
 			p.fail(orNode(n, node), "expected_affected_rows", "", "declare the exact affected row count")
 		}
 		count, err := strconv.ParseInt(n.Value, 10, 64)
-		if err != nil || count > 100_000 {
+		if err != nil || count > MaxRows {
 			p.fail(n, "expected_affected_rows", "", "the count must fit the table observation limit")
 		}
 		d.Affected = count
@@ -125,10 +127,56 @@ func (p *parser) assignments(t Table, n *yaml.Node, write bool) []Assignment {
 		if write && (f.Identity || f.Computed || f.RowVersion) {
 			p.fail(kv[0], "generated_column", f.Source, "")
 		}
-		a = append(a, Assignment{Column: index, Value: p.value(f, kv[1])})
+		value := p.value(f, kv[1])
+		if write && value == nil && !f.Column.Nullable && kv[1].ShortTag() == "!!null" {
+			p.fail(kv[1], "column_not_nullable", f.Source, "")
+		}
+		a = append(a, Assignment{Column: index, Value: value})
 	}
 	if len(a) == 0 {
 		p.fail(n, "empty_dml_mapping", "", "name at least one column")
 	}
 	return a
+}
+
+// HasEffects selects the shared table and transaction proof. Only the
+// procedure route may call a named routine and observe OUT or result sets.
+func (c *Contract) HasEffects() bool { return c.Procedure != nil || c.Trigger != nil }
+
+func (k Case) call() Call {
+	return Call{Arguments: k.Arguments, Omitted: k.Omitted, Rows: k.Rows, DML: k.DML}
+}
+
+func (c *Contract) namedObject(name string) bool {
+	if tr := c.Trigger; tr != nil {
+		if name == "" {
+			return false
+		}
+		if name == c.StableID || name == tr.QualifiedName {
+			return true
+		}
+		// A standalone trigger function implies that a schema-qualified
+		// name alone does not necessarily identify this trigger.
+		if tr.FunctionID != "" {
+			return false
+		}
+	}
+	return named(name, c.Schema, c.Name)
+}
+
+func (p *parser) triggerObservations(k *Case, n *yaml.Node) {
+	fields := p.fields(n, Tables, Error)
+	tables := p.contract.Tables
+	if len(tables) == 0 {
+		p.fail(n, "missing_trigger_tables", Tables, "observe every physical table in the firing chain")
+	}
+	p.all(n, fields[Tables], Tables, len(tables), func(s string) int {
+		return slices.IndexFunc(tables, func(t Table) bool { return named(s, t.Schema, t.Name) })
+	})
+	if v := fields[Error]; v == nil {
+		p.fail(n, "missing_observe", Error, "observe every error path")
+	} else if !yes(v) {
+		p.message(k, v)
+	}
+	k.Observe[Tables], k.Observe[Error] = true, true
 }
