@@ -19,14 +19,16 @@ type builder struct {
 	toks   []sqlsyntax.Token
 	match  []int // matching parenthesis or END within one statement, or -1
 	points []*point
-	pos    int // next token of the statement parser
-	end    int // end of the tokens it may use
+	pos    int          // next token of the statement parser
+	end    int          // end of the tokens it may use
+	body   int          // first token of the body
+	seen   map[int]bool // tokens walked, or known to hold no expression
 }
 
 // Build never fails and never executes SQL. Text that it does not understand
 // becomes a Problem and makes the outline Partial.
 func Build(src Source) *Outline {
-	b := &builder{src: src, out: &Outline{
+	b := &builder{src: src, seen: map[int]bool{}, out: &Outline{
 		FormatVersion: FormatVersion, BranchIDVersion: BranchIDVersion,
 		Dialect: string(src.Dialect), SourceSHA256: artifact.SHA256([]byte(src.SQL)), Status: Complete,
 		Object:     Object{Kind: "unknown", Name: []string{}},
@@ -83,6 +85,7 @@ func (b *builder) finish() {
 			b.problemAt(t.Text, t.Start, t.End)
 		}
 	}
+	b.unseen()
 	b.assign()
 	o := b.out
 	for i := range o.Statements {
@@ -106,6 +109,36 @@ func (b *builder) finish() {
 		o.Status = Partial
 	}
 }
+
+// unseen is the safety net of this package. Whatever could be a branch, a call
+// or a subquery must have been walked, or passed to skip on purpose. Anything
+// else is an omission here and must not hide behind a complete outline.
+func (b *builder) unseen() {
+	if len(b.out.Problems) > 0 {
+		return
+	}
+	for k := b.body; k < len(b.toks); k++ {
+		if b.seen[k] || b.is(k-1, ".") && b.kind(k) == sqlsyntax.TokenWord {
+			continue
+		}
+		named := b.kind(k-1) == sqlsyntax.TokenQuoted || b.kind(k-1) == sqlsyntax.TokenVariable ||
+			b.kind(k-1) == sqlsyntax.TokenWord && !b.reserved(b.key(k-1))
+		if b.is(k, "SELECT") || b.is(k, "CASE") && !b.is(k-1, "END") || b.is(k, "(") && named {
+			b.problem("not_analyzed", k, k+1)
+		}
+	}
+}
+
+// skip marks text whose grammar allows no expression, such as column lists.
+func (b *builder) skip(i, j int) int {
+	for k := i; k < j; k++ {
+		b.seen[k] = true
+	}
+	return j
+}
+
+// list skips the parenthesized list at i.
+func (b *builder) list(i, j int) int { return b.skip(i, b.group(i, j)) }
 
 // key returns the keyword or punctuation at i, or nothing outside the tokens.
 func (b *builder) key(i int) string {

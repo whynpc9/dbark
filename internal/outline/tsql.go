@@ -80,10 +80,11 @@ func (b *builder) tsql() {
 			end--
 		}
 		b.statement("return", -1, nil, i, end)
+		b.body = i
 		b.analyze(i+1, end, env{}, "")
 		return
 	}
-	b.pos, b.end = i, n
+	b.pos, b.end, b.body = i, n, i
 	for b.pos < b.end {
 		b.tsqlList(nil, -1, 0)
 		if b.pos < b.end { // an END or ELSE that nothing opened
@@ -189,7 +190,7 @@ func (b *builder) tsqlStatement(a *arm, parent, depth int) {
 			b.pos++
 		} else if b.is(b.pos, "ATOMIC") && b.is(b.pos+1, "WITH") && b.is(b.pos+2, "(") {
 			b.pair(b.pos+2, b.end)
-			b.pos = b.group(b.pos+2, b.end)
+			b.pos = b.list(b.pos+2, b.end)
 		}
 		b.tsqlList(a, s, depth+1)
 		b.tsqlClose(i, "")
@@ -331,9 +332,18 @@ func (b *builder) tsqlSimple(a *arm, parent int) {
 			b.out.Statements[s].Kind = "select_assign"
 		}
 	case "permission", "security_context", "other", "goto", "break", "continue", "transaction", "set_option", "cursor":
+		b.skip(i, b.pos)
 		return
 	case "service_broker":
 		if key != "RECEIVE" {
+			// Names here may be followed by the message in parentheses.
+			b.pair(i, b.pos)
+			for k := i; k < b.pos; k++ {
+				if b.is(k, "(") {
+					b.level(k+1, b.match[k], e, &query{})
+					k = b.match[k]
+				}
+			}
 			return
 		}
 	case "ddl":
@@ -342,10 +352,12 @@ func (b *builder) tsqlSimple(a *arm, parent int) {
 	case "bulk_insert":
 		b.pair(i, b.pos)
 		b.target(i+2, b.pos, e, &query{}, "bulk_insert")
+		b.skip(i, b.pos)
 		return
 	case "update":
 		if b.is(i+1, "STATISTICS") {
 			b.out.Statements[s].Kind = "other"
+			b.skip(i, b.pos)
 			return
 		}
 	}

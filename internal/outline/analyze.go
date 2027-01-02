@@ -86,9 +86,13 @@ func (b *builder) level(i, j int, e env, q *query) {
 		b.problem("depth_limit", i, j)
 		return
 	}
-	first := i
+	if b.is(i-1, "(") {
+		b.seen[i-1] = true
+	}
+	first, brackets := i, 0
 	for i < j {
 		t := b.toks[i]
+		b.seen[i] = true
 		if t.Kind == sqlsyntax.TokenQuoted || t.Kind == sqlsyntax.TokenVariable || t.Kind == sqlsyntax.TokenWord && t.Key == "" {
 			i = b.reference(i, j, e, q)
 			continue
@@ -106,9 +110,14 @@ func (b *builder) level(i, j int, e env, q *query) {
 			*q = query{}
 			first = i + 1
 			i++
+		case "[", "]": // array constructors and subscripts in PostgreSQL
+			if brackets++; t.Key == "]" {
+				brackets = max(0, brackets-2)
+			}
+			i++
 		case ",":
 			i++
-			if q.clause == "FROM" {
+			if q.clause == "FROM" && brackets == 0 {
 				i = b.source(i, j, e, q)
 			}
 		case "::":
@@ -121,7 +130,7 @@ func (b *builder) level(i, j int, e env, q *query) {
 				i = b.with(i+1, j, &e)
 				first = i
 			case b.is(i+1, "("):
-				i = b.group(i+1, j)
+				i = b.list(i+1, j)
 			default:
 				i++
 				if b.is(i, "ORDINALITY") {
@@ -144,6 +153,7 @@ func (b *builder) level(i, j int, e env, q *query) {
 				e.ddl = true
 				b.ddl(k, j, e)
 			}
+			b.skip(i, k) // options and parameter types
 			i, first = k, k
 		case "INSERT", "UPDATE", "DELETE", "MERGE":
 			if !start && (b.pg() || b.is(i-1, "THEN", "FOR", "ON") || b.is(i+1, "JOIN", "UNION")) ||
@@ -157,8 +167,8 @@ func (b *builder) level(i, j int, e env, q *query) {
 			}
 			q.verb, q.clause, q.insert = t.Key, "", t.Key == "INSERT"
 			i = b.target(i+1, j, e, q, strings.ToLower(t.Key))
-			if t.Key == "INSERT" && b.is(i, "(") {
-				i = b.group(i, j)
+			if t.Key == "INSERT" && b.is(i, "(") && !b.is(i+1, "SELECT", "WITH", "(") {
+				i = b.list(i, j)
 			}
 		case "TRUNCATE":
 			if !start {
@@ -204,7 +214,7 @@ func (b *builder) level(i, j int, e env, q *query) {
 				}
 				i = b.target(i, j, e, q, op)
 				if op == "output_into" && b.is(i, "(") {
-					i = b.group(i, j)
+					i = b.list(i, j)
 				}
 			}
 		case "WHERE", "GROUP", "HAVING", "ORDER", "VALUES", "RETURNING", "LIMIT", "OFFSET", "FETCH":
@@ -219,7 +229,7 @@ func (b *builder) level(i, j int, e env, q *query) {
 			i++
 		case "OPTION":
 			if i++; !b.pg() && b.is(i, "(") {
-				i = b.group(i, j)
+				i = b.list(i, j)
 			}
 		case "FOR":
 			if !b.is(i+1, "SYSTEM_TIME") {
@@ -242,10 +252,10 @@ func (b *builder) level(i, j int, e env, q *query) {
 			case e.ddl:
 			case i < j && !b.is(i, "(", "NOT", "MATERIALIZED"):
 				if i++; b.is(i, "(") {
-					i = b.group(i, j)
+					i = b.list(i, j)
 				}
 			case i < j && b.is(i, "(") && q.clause == "FROM":
-				i = b.group(i, j)
+				i = b.list(i, j)
 			}
 		case "TABLE":
 			i++
@@ -383,7 +393,7 @@ func (b *builder) typeName(i, j int) int {
 		next++
 	}
 	if next < j && b.is(next, "(") {
-		next = b.group(next, j)
+		next = b.list(next, j)
 	}
 	return next
 }
@@ -469,6 +479,7 @@ func (b *builder) sized(i, open, j int) bool {
 // invoke records the call at i whose arguments open at open.
 func (b *builder) invoke(i, open, j int, parts []string, e env, kind string) int {
 	next := b.group(open, j)
+	b.seen[open] = true
 	last := parts[len(parts)-1]
 	key := strings.ToUpper(last)
 	c := Call{Kind: kind, Name: parts}
@@ -612,7 +623,7 @@ func (b *builder) source(i, j int, e env, q *query) int {
 				_, i = b.name(i+1, j)
 			}
 			if b.is(i, "WITH") && b.is(i+1, "(") {
-				i = b.group(i+1, j) // OPENJSON schema
+				i = b.list(i+1, j) // OPENJSON schema
 			}
 			entry.Kind, entry.Name, entry.Reason = "unresolved", []string{}, "derived_table"
 			break
@@ -650,7 +661,7 @@ func (b *builder) alias(i, j int, e env, q *query, entry Access) int {
 		if b.is(i, "WITH") {
 			i++
 		}
-		i = b.group(i, j)
+		i = b.list(i, j)
 	}
 	return i
 }
@@ -715,7 +726,7 @@ func (b *builder) with(i, j int, e *env) int {
 		i++
 	}
 	if b.is(i, "XMLNAMESPACES") && b.is(i+1, "(") && !b.pg() {
-		if i = b.group(i+1, j); !b.is(i, ",") {
+		if i = b.list(i+1, j); !b.is(i, ",") {
 			return i
 		}
 		i++
@@ -733,7 +744,7 @@ func (b *builder) with(i, j int, e *env) int {
 			break
 		}
 		if i = next; b.is(i, "(") {
-			i = b.group(i, j)
+			i = b.list(i, j)
 		}
 		if b.is(i, "AS") {
 			i++

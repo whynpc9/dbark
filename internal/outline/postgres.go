@@ -69,7 +69,7 @@ func (b *builder) postgres() {
 	case o.Language != "sql" && o.Language != "plpgsql":
 		b.region("unsupported_language", language, language+1, nil)
 	case atomic >= 0:
-		b.pos, b.end = atomic, n
+		b.pos, b.end, b.body = atomic, n, atomic
 		b.sqlBody()
 	case body < 0 || body >= n:
 		b.problem("missing_body", 0, n)
@@ -116,7 +116,7 @@ func (b *builder) embed(i int) bool {
 	default:
 		return false
 	}
-	b.pos = len(b.toks)
+	b.pos, b.body = len(b.toks), len(b.toks)
 	for _, t := range b.lex(t.Text) {
 		t.Start, t.End = at(t.Start), at(t.End)
 		b.toks = append(b.toks, t)
@@ -241,12 +241,14 @@ func (b *builder) sqlStatement(a *arm, parent, i, j int) {
 	b.statement(kind, parent, a, i, j)
 	switch kind {
 	case "permission", "set_option":
+		b.skip(i, j)
 		return
 	case "ddl":
 		e.ddl = true
 		b.ddl(i, j, e)
 	case "do":
 		b.dynamic(Dynamic{Kind: "do_block", Constant: true}, i, j, e)
+		b.skip(i, j)
 		return
 	case "copy":
 		b.pair(i, j)
@@ -262,7 +264,9 @@ func (b *builder) sqlStatement(a *arm, parent, i, j int) {
 			mode = "write"
 		}
 		b.access(Access{Mode: mode, Op: "copy", Kind: b.relation(name, i+1, e), Name: name}, i+1, next, e)
-		b.level(b.find(next, j, "WHERE"), j, e, &query{})
+		where := b.find(next, j, "WHERE")
+		b.skip(next, where)
+		b.level(where, j, e, &query{})
 		return
 	}
 	b.analyze(i, j, e, "")
@@ -484,6 +488,12 @@ func (b *builder) plDeclaration(a *arm, parent int) {
 			}
 		}
 	}
+	// A type or the parameters of a cursor.
+	for k := i; k < value; k++ {
+		if b.is(k, "(") {
+			k = b.list(k, value) - 1
+		}
+	}
 	if value < end {
 		b.level(value+1, end, e, &query{verb: verb})
 	}
@@ -528,6 +538,7 @@ func (b *builder) plElse(p *point, s, depth int) {
 // plCase is the CASE statement. Without ELSE its implicit branch raises
 // case_not_found, unlike a CASE expression, which yields NULL.
 func (b *builder) plCase(a *arm, parent, depth, start int) {
+	b.seen[b.pos] = true
 	first, ok := b.plHeader(b.pos+1, "WHEN")
 	s := b.statement("case", parent, a, start, start)
 	b.analyze(b.pos+1, first, env{arm: a}, "SELECT")
@@ -615,7 +626,13 @@ func (b *builder) plSimple(a *arm, parent, start int) {
 		case b.is(i+1, "QUERY"):
 			kind, from, verb = "return_query", i+2, ""
 		}
-	case "GET", "FETCH", "MOVE", "CLOSE", "NULL", "COMMIT", "ROLLBACK":
+	case "FETCH", "MOVE":
+		// The direction may hold any integer expression.
+		verb = "" // FROM names a cursor
+		if b.is(from, "ABSOLUTE", "RELATIVE", "FORWARD", "BACKWARD") {
+			from++
+		}
+	case "GET", "CLOSE", "NULL", "COMMIT", "ROLLBACK":
 		from = b.pos
 	case "OPEN":
 		if q := b.find(i+1, b.pos, "FOR"); q < b.pos {

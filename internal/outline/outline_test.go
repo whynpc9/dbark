@@ -745,3 +745,30 @@ func TestCTEVisibility(t *testing.T) {
 		}
 	}
 }
+
+func TestNothingIsSkipped(t *testing.T) {
+	pg := func(s string) *outline.Outline {
+		return build(t, sqlsyntax.PostgreSQL, "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$DECLARE n numeric(10, 2) := 1; c CURSOR (k numeric(3, 1)) FOR SELECT 1; BEGIN "+s+" END$$")
+	}
+	o := pg("FETCH ABSOLUTE CASE WHEN 1=1 THEN s.count_rows() ELSE 1 END FROM c INTO r;")
+	if o.Status != outline.Complete || len(o.Branches) != 2 || len(o.Calls) != 1 || len(o.Accesses) != 0 {
+		t.Errorf("fetch: %+v", o)
+	}
+	o = pg("MOVE RELATIVE (s.n()) IN c;")
+	if o.Status != outline.Complete || len(o.Calls) != 1 || len(o.Accesses) != 0 {
+		t.Errorf("move: %+v", o)
+	}
+	o = pg("PERFORM 1 FROM t JOIN u ON t.a = ARRAY[u.x, u.y], v;")
+	if o.Status != outline.Complete || len(o.Accesses) != 3 {
+		t.Errorf("array: %+v", o.Accesses)
+	}
+	o = build(t, sqlsyntax.SQLServer, "CREATE PROC p @h uniqueidentifier AS SEND ON CONVERSATION @h MESSAGE TYPE [//m] (CASE WHEN dbo.f() = 1 THEN 1 END)")
+	if o.Status != outline.Complete || len(o.Branches) != 2 || len(o.Calls) != 1 {
+		t.Errorf("send: %+v", o)
+	}
+	// Forms that this package does not walk are reported, not hidden.
+	o = pg("GET DIAGNOSTICS a[s.slot()] = ROW_COUNT;")
+	if o.Status != outline.Partial || o.Problems[0].Reason != "not_analyzed" {
+		t.Errorf("net: %+v", o)
+	}
+}
