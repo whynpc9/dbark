@@ -16,6 +16,7 @@ import (
 	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/load"
+	"github.com/whynpc9/dbark/internal/operation"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/profile"
 )
@@ -28,6 +29,14 @@ type migrationResult struct {
 	RunID         string   `json:"run_id,omitempty"`
 	Conclusion    string   `json:"conclusion,omitempty"`
 	UnknownChunks []string `json:"unknown_chunks,omitempty"`
+}
+
+// Once a package is sealed, the remaining stages never need the source.
+func migrationConfig(path, archive string) (config.Config, error) {
+	if archive != "" && capture.HasSeal(archive) {
+		return config.LoadOffline(path)
+	}
+	return config.Load(path)
 }
 
 // Each invocation emits one result. Stage stdout is only a summary. All
@@ -46,7 +55,12 @@ func migrate(ctx context.Context, args []string, stdout, stderr io.Writer) (code
 		fmt.Fprintln(stderr, "usage: dbark migrate --work-dir DIR [--config FILE] [--freeze-evidence FILE] [--package-out DIR] [--expected-plan-hash HASH] [--expected-capture-hash HASH] [--yes]")
 		return Usage
 	}
-	result := migrationResult{Stage: "check-config"}
+	result := migrationResult{}
+	enter := func(stage string) {
+		result.Stage = stage
+		operation.Stage(ctx, stage)
+	}
+	enter("check-config")
 	defer func() {
 		if result.Status == "" {
 			result.Status = "FAILED"
@@ -58,11 +72,7 @@ func migrate(ctx context.Context, args []string, stdout, stderr io.Writer) (code
 			code = Unsafe
 		}
 	}()
-	loadConfig := config.Load
-	if *archive != "" && capture.HasSeal(*archive) {
-		loadConfig = config.LoadOffline
-	}
-	c, err := loadConfig(*configFile)
+	c, err := migrationConfig(*configFile, *archive)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return Usage
@@ -91,7 +101,7 @@ func migrate(ctx context.Context, args []string, stdout, stderr io.Writer) (code
 	// A previous attempt may have an unresolved commit or DDL. Never create a
 	// replacement run or turn migrate --yes into implicit recovery.
 	if exists("run") {
-		result.Stage = "apply"
+		enter("apply")
 		fmt.Fprintln(stderr, "existing run. Inspect status and use explicit resume or verify")
 		if run, err := load.Read(dir); err == nil {
 			if len(run.UnknownChunks) != 0 || run.Status == "RECOVERY_REQUIRED" {
@@ -105,7 +115,7 @@ func migrate(ctx context.Context, args []string, stdout, stderr io.Writer) (code
 		}
 		return Unsafe
 	}
-	result.Stage = "inspect"
+	enter("inspect")
 	if !exists("inventory.json") {
 		if exists("plan") || exists("capture.json") {
 			return Unsafe
@@ -122,7 +132,7 @@ func migrate(ctx context.Context, args []string, stdout, stderr io.Writer) (code
 		result.Status = inv.Status
 		return Blocked
 	}
-	result.Stage = "plan"
+	enter("plan")
 	report, err := profile.Read(c.Target.ProfileFile)
 	if err != nil {
 		return transferError(stderr, artifact.ErrInvalid, Unsafe)
@@ -165,7 +175,7 @@ func migrate(ctx context.Context, args []string, stdout, stderr io.Writer) (code
 	if *approved != p.PlanHash {
 		return transferError(stderr, artifact.ErrInvalid, Unsafe)
 	}
-	result.Stage = "capture"
+	enter("capture")
 	if !exists("capture.json") {
 		capArgs := []string{"capture", "--config", *configFile, "--plan", planPath, "--expected-plan-hash", *approved, "--freeze-evidence", *proof, "--out", capturePath}
 		if *archive != "" {
@@ -192,7 +202,7 @@ func migrate(ctx context.Context, args []string, stdout, stderr io.Writer) (code
 	if *captured != header.CaptureHash {
 		return transferError(stderr, artifact.ErrInvalid, Unsafe)
 	}
-	result.Stage = "apply"
+	enter("apply")
 	if !*yes {
 		result.Status = "CONFIRMATION_REQUIRED"
 		fmt.Fprintln(stderr, "confirm the approved target writes with --yes")
@@ -216,7 +226,8 @@ func migrate(ctx context.Context, args []string, stdout, stderr io.Writer) (code
 	if result.Status != "DATA_LOADED" || result.RunID == "" {
 		return Unsafe
 	}
-	result.Stage, result.Status = "verify", ""
+	enter("verify")
+	result.Status = ""
 	summary.Reset()
 	code = verifyRun(ctx, common, &summary, stderr)
 	if summary.Len() > 0 && json.Unmarshal(summary.Bytes(), &result) != nil {

@@ -26,6 +26,14 @@ type Control struct {
 	log                       io.Writer
 	read, confirmed, verified int64
 	last                      time.Time
+	stage                     string
+}
+
+// Snapshot is the current state of an invocation for a live display. Each
+// count keeps the meaning of the corresponding progress line.
+type Snapshot struct {
+	Stage                     string
+	Read, Confirmed, Verified int64
 }
 
 // Start creates an invocation. Without a control, library callers retain
@@ -163,6 +171,21 @@ func update(ctx context.Context, read, confirmed, verified int64) {
 		c.progress()
 		c.last = time.Now()
 	}
+}
+
+// Stage names the workflow step that an invocation has entered.
+func Stage(ctx context.Context, name string) {
+	if c := control(ctx); c != nil {
+		c.logMu.Lock()
+		defer c.logMu.Unlock()
+		c.stage = name
+	}
+}
+
+func (c *Control) Snapshot() Snapshot {
+	c.logMu.Lock()
+	defer c.logMu.Unlock()
+	return Snapshot{c.stage, c.read, c.confirmed, c.verified}
 }
 
 func (c *Control) progress() {

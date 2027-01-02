@@ -132,6 +132,21 @@ bin/dbark migrate --work-dir work --expected-plan-hash "$PLAN_SHA256" \
 
 装载和校验工件保存在 `work/run`。已有 run 时命令停止，先查看 `status`。遇到未决提交或 DDL 时用 `resume` 协调，装载完成后用 `verify` 复验。完整包对应的恢复和校验命令都带 `--package package`。
 
+## 终端界面
+
+`dbark tui` 在终端中引导同一套 `migrate` 流程，适合由人逐步审阅和审批。脚本和自动化继续使用 `migrate`。
+
+```sh
+bin/dbark tui                                    # 在表单中填写配置和工作目录
+bin/dbark tui --work-dir work --config migration.yaml --freeze-evidence freeze.json
+```
+
+- 左侧显示当前步骤，右侧依次为摘要、对象裁决、DDL、JSON 结果和日志。用 Tab 或数字键切换，方向键滚动。阻断原因和待填写的审批哈希在对象页。
+- 批准计划或封存时须输入对应摘要的前 8 位以上，也可粘贴审批方提供的完整摘要，此时会逐位核对。**批准计划后立即开始封存**，请先完成停写。写入目标前还须输入目标命名空间。审批只在本次会话有效，重新打开后需再次输入。
+- 工作目录已有 run 时只提供状态查询、恢复和校验，不会自动恢复或新建 run。此时打开界面和查询状态不需要源库凭据，恢复和校验仍会检查。恢复前须再次确认。使用完整包时加 `--package-out package`，导入、恢复和校验都读取该包。`cleanup` 仍用命令行执行。
+- 第一次 Ctrl+C 停止接收新块并等待活动块，第二次立即退出。规则和退出码与命令行相同。退出后在 stderr 留下最近状态和摘要，退出码取自最后一次操作。
+- 标准输入和标准输出都须是终端，否则返回 2。该模式不向 stdout 写 JSON。对象名和 DDL 中的控制字符及不可见格式字符显示为 `<U+XXXX>`。
+
 ## SQL Server → DM8 装载中断与恢复
 
 `apply` 在建表前写入 `preparation.json`，用 `bootstrap.json` 记录控制表身份，在首次认领前写入 `recovery.json`。`table_generation` 换代时还会写入 `generations.json`，保留初始凭据和历代物理编号。连同审批工件一起保护和备份整个运行目录。`run.json` 是本地进度缓存。使用装载时的配置和原运行目录执行以下命令。
