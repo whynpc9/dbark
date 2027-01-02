@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/prog/lint"
+	"github.com/whynpc9/dbark/internal/prog/review"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
 )
 
@@ -41,19 +43,25 @@ func (c *progCall) lintResult(s *subject, r lint.Report) int {
 // lint always runs again. It is cheap, and the recorded result then belongs
 // to exactly the bytes that the caller holds.
 func (s *subject) lint() (lint.Report, error) {
-	r := s.check()
+	r, err := s.check()
+	if err != nil {
+		return r, err
+	}
 	return r, s.space.Record("lint", r.Status == "lint_ok", s.inputs, r)
 }
 
 // check is lint without a record.
-func (s *subject) check() lint.Report {
+func (s *subject) check() (lint.Report, error) {
 	r := lint.Report{FormatVersion: lint.ReportVersion, Status: "lint_ok", StableID: s.space.StableID, Rules: s.dialect.Rules, Findings: []lint.Finding{}, Inputs: s.inputs}
 	at := func(code, file, hint string) {
 		r.Findings = append(r.Findings, lint.Finding{Code: code, File: file, Line: 1, Column: 1, Hint: hint})
 	}
-	if s.inputs[workspace.InDisposition] != "" {
-		// Nothing reads it yet. Ignoring a decision would be worse.
-		at("disposition_not_supported", workspace.DispositionFile, "remove the file, this object kind needs none")
+	raw, err := s.disposition()
+	if err != nil {
+		return r, err
+	}
+	if _, err := review.ParseDisposition(raw); err != nil {
+		at("disposition_not_supported", workspace.DispositionFile, "declare translate or reimplement without behavioral differences")
 	}
 	switch {
 	case s.oversize:
@@ -66,5 +74,18 @@ func (s *subject) check() lint.Report {
 	if len(r.Findings) > 0 {
 		r.Status = "lint_failed"
 	}
-	return r
+	return r, nil
+}
+
+// disposition returns the same file that the gate digested.
+func (s *subject) disposition() ([]byte, error) {
+	data, err := s.space.Agent(workspace.DispositionFile)
+	h := ""
+	if data != nil {
+		h = artifact.SHA256(data)
+	}
+	if err != nil || h != s.inputs[workspace.InDisposition] {
+		return nil, artifact.ErrInvalid
+	}
+	return data, nil
 }

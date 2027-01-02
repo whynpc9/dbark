@@ -9,7 +9,7 @@ import (
 )
 
 // DM8Rules changes whenever a file could get another verdict.
-const DM8Rules = "prog_lint_dm8_v2"
+const DM8Rules = "prog_lint_dm8_v3"
 
 // A function is callable only if it is listed here and the live server
 // exported it. The export alone contains names that change parameters, stop

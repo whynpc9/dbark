@@ -1,0 +1,170 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"crypto/ed25519"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/charmbracelet/x/term"
+
+	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/config"
+	"github.com/whynpc9/dbark/internal/prog/review"
+	"github.com/whynpc9/dbark/internal/prog/sandbox"
+	"github.com/whynpc9/dbark/internal/prog/workspace"
+)
+
+func progApprove(c *progCall) int {
+	path := c.flags.String("config", "migration.yaml", "trusted configuration for rechecking the cases")
+	name := c.flags.String("approver", "", "approver identity")
+	keyFile := c.flags.String("signing-key", "", "absolute path of the private signing seed")
+	expected := c.flags.String("expected-review-hash", "", "independently reviewed digest")
+	if !c.parse(1, 1) || *path == "" || !review.Name(*name) || (*keyFile != "" || *expected != "") && !review.Digest(*expected) {
+		return c.misuse()
+	}
+	prompt, ok := c.stderr.(*os.File)
+	if *keyFile == "" && (!ok || c.stdin == nil || !term.IsTerminal(c.stdin.Fd()) || !term.IsTerminal(prompt.Fd())) {
+		fmt.Fprintln(c.stderr, "approval needs a terminal or a restricted signing key and the reviewed digest")
+		return Usage
+	}
+	s, err := c.open(c.objects[0])
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	defer s.Close()
+	if s.space.State != workspace.Tested {
+		fmt.Fprintln(c.stderr, "only a tested object awaiting approval can be approved")
+		return Blocked
+	}
+	d, err := s.reviewed()
+	if err != nil || *expected != "" && *expected != d.ReviewHash {
+		return c.fail(artifact.ErrInvalid, Unsafe)
+	}
+	cfg, err := config.LoadTests(*path)
+	if err != nil {
+		fmt.Fprintln(c.stderr, err)
+		return Usage
+	}
+	if cfg.Target.Namespace != d.Namespace || cfg.Target.Kind != d.Context.Platform.Kind {
+		return c.fail(artifact.ErrInvalid, Unsafe)
+	}
+
+	method := review.Signed
+	var key ed25519.PrivateKey
+	if *keyFile != "" {
+		key, err = review.ReadKey(*keyFile, s.root.FS())
+	} else {
+		method = review.Interactive
+		if !c.confirmReview(prompt, d) {
+			return Usage
+		}
+		key, err = review.TerminalKey(cfg.Security.EncryptionKeyEnv, s.root.RunID)
+	}
+	if err != nil {
+		return c.fail(artifact.ErrInvalid, Unsafe)
+	}
+	defer clear(key)
+	if code := c.replay(s, cfg, d); code != OK {
+		return code
+	}
+	// The person and the test run can both take time. Re-open the exact
+	// reviewed inputs before issuing a signature; never sign new file bytes.
+	if err := s.refresh(); err != nil {
+		return c.fail(err, Unsafe)
+	}
+	now, err := s.reviewed()
+	if err != nil || now.ReviewHash != d.ReviewHash {
+		return c.fail(artifact.ErrInvalid, Unsafe)
+	}
+	r, err := review.Sign(d.Binding, *name, method, key)
+	if err == nil {
+		err = s.space.Record("approve", true, s.inputs, r)
+	}
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	return c.emit(struct {
+		stateResult
+		Hash   string `json:"review_hash"`
+		Signer string `json:"signer_sha256"`
+		Method string `json:"method"`
+		File   string `json:"approval_file"`
+	}{s.state("approved"), d.ReviewHash, r.SignerID(), method, workspace.ResultFile("approve")},
+		fmt.Sprintf("approved %s, signer %s", s.space.StableID, r.SignerID()), OK)
+}
+
+// The reviewed digest identifies every assertion including the waivers.
+// Confirm each gap independently without echoing untrusted notes or values.
+func (c *progCall) confirmReview(prompt *os.File, d review.Document) bool {
+	b := bufio.NewReader(c.stdin)
+	ask := func(message, want string) bool {
+		fmt.Fprint(prompt, message)
+		line, err := b.ReadString('\n')
+		if err != nil || strings.TrimRight(line, "\r\n") != want {
+			fmt.Fprintln(prompt, "not confirmed, nothing approved")
+			return false
+		}
+		return true
+	}
+	fmt.Fprintf(prompt, "Approve %q for %q.%q, strategy %s, %d cases, declared coverage only.\n",
+		d.Name, d.Namespace, d.Context.Target.Name, d.Disposition.Strategy, len(d.Test.Cases))
+	for _, id := range d.Uncovered {
+		if !ask(fmt.Sprintf("No case covers %q. Type this branch id to accept: ", id), id) {
+			return false
+		}
+	}
+	for _, k := range d.Test.Cases {
+		for _, field := range k.Masked {
+			if !ask(fmt.Sprintf("Case %q does not compare %q. Type the case name to accept: ", k.Name, field), k.Name) {
+				return false
+			}
+		}
+	}
+	return ask("Type the exact qualified source name to approve: ", d.Name) &&
+		ask("Type the full review hash from the reviewed document: ", d.ReviewHash)
+}
+
+// Re-run the trusted test engine against the registered pair. In particular,
+// an agent cannot edit both the report and its unkeyed workspace manifest
+// to manufacture a passing result. No production credential is available.
+func (c *progCall) replay(s *subject, cfg config.Config, d review.Document) int {
+	t, err := c.trial(s, cfg.Programs.Sandbox.Namespace, true)
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	suite, waivers, err := s.suite(t.contract)
+	if err != nil || len(suite.Findings) != 0 || len(suite.Cases) == 0 {
+		return c.fail(artifact.ErrInvalid, Unsafe)
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, testTimeout)
+	defer cancel()
+	box, code := c.openSandbox(ctx, cfg, s.root)
+	if code != OK {
+		return code
+	}
+	defer box.Close()
+	r, err := c.execute(ctx, s, t, cfg, box, suite, waivers)
+	if err != nil {
+		return c.fail(err, Blocked)
+	}
+	if !r.Passed() || r.ResultHash != d.Binding.TestResultHash || r.SuiteHash != d.Binding.TestSuiteHash {
+		r.Inputs = s.inputs
+		if err := s.space.Record("test", r.Passed(), s.inputs, r); err != nil {
+			return c.fail(err, Unsafe)
+		}
+		fmt.Fprintln(c.stderr, "the repeated test differs from the review. Review the new result")
+		return VerifyFailed
+	}
+	o := s.registry.Objects[s.space.StableID]
+	read, err := box.Readback(ctx, sandbox.Physical{Name: o.Name, Kind: o.Kind, ID: o.PhysicalID, Valid: true}, string(s.target))
+	if err != nil {
+		return c.fail(err, Blocked)
+	}
+	if !sandbox.SameReadback(*d.Compile.Readback, read) {
+		return c.fail(artifact.ErrInvalid, Unsafe)
+	}
+	return OK
+}

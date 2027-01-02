@@ -107,8 +107,10 @@ func progTest(c *progCall) int {
 	}
 	// A diagnosis checks the text again as well, but records nothing. Text
 	// that is compiled by its evidence and fails now means forged evidence.
-	if *side == difftest.TargetOnly && s.check().Status != "lint_ok" {
-		return c.fail(artifact.ErrInvalid, Unsafe)
+	if *side == difftest.TargetOnly {
+		if r, err := s.check(); err != nil || r.Status != "lint_ok" {
+			return c.fail(artifact.ErrInvalid, Unsafe)
+		}
 	}
 	t, err := c.trial(s, cfg.Programs.Sandbox.Namespace, onTarget)
 	if err != nil {

@@ -214,3 +214,10 @@ func (r *Report) seal() error {
 	}{r.FormatVersion, r.Status, r.Rules, r.StableID, r.SourceSide, r.Twin, r.Sandbox, r.SourceSHA256, r.TargetSHA256, r.SuiteHash, r.Reasons, cases, r.Coverage, r.Findings, r.Withheld})
 	return err
 }
+
+// ValidHash checks the semantic result hash before another gate uses it.
+// Re-executing the suite gives the approver independent observations.
+func (r Report) ValidHash() bool {
+	want := r.ResultHash
+	return r.seal() == nil && r.ResultHash == want
+}

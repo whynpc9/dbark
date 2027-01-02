@@ -18,6 +18,8 @@ import (
 
 // Files of one workspace.
 const (
+	ReviewFile  = "results/review.json"
+	ReviewMD    = "results/review.md"
 	MetaFile    = "meta.json"
 	SourceFile  = "source.sql"
 	OutlineFile = "outline.json"
@@ -37,7 +39,7 @@ const (
 func ResultFile(stage string) string { return "results/" + stage + ".json" }
 
 func owned(file string) bool {
-	return file == SourceFile || file == OutlineFile || file == ContextFile || file == WaiverFile || file == samples.File || strings.HasPrefix(file, "results/") && strings.HasSuffix(file, ".json")
+	return file == ReviewMD || file == SourceFile || file == OutlineFile || file == ContextFile || file == WaiverFile || file == samples.File || strings.HasPrefix(file, "results/") && strings.HasSuffix(file, ".json")
 }
 
 // Meta is the state file of a workspace, stored inside its manifest.
@@ -237,6 +239,9 @@ func (w *Workspace) Gather(target []byte, add Inputs) (Inputs, error) {
 		return nil, err
 	}
 	in[InWaivers] = w.seal.Files[WaiverFile]
+	if w.Evidence["approve"].Passed {
+		in[InApproval] = w.seal.Files[ResultFile("approve")]
+	}
 	for k, v := range add {
 		in[k] = v
 	}
@@ -253,6 +258,9 @@ func (w *Workspace) current(in Inputs) (State, string, error) {
 	case w.Verdict.Verdict == triage.Excluded:
 		return Excluded, strings.Join(w.Verdict.Reasons, ","), nil
 	case digest != w.ObjectDigest:
+		if _, ok := w.Evidence["approve"]; ok {
+			return Drafting, SourceChanged, nil
+		}
 		return Pending, SourceChanged, nil
 	case w.SamplesStale():
 		return Pending, PlanChanged, nil
@@ -283,12 +291,12 @@ func (w *Workspace) Refresh(in Inputs) error {
 	if w.SamplePending() {
 		return nil
 	}
-	return w.seal.commit(nil, w.Meta)
+	return w.persist()
 }
 
 // Workable refuses objects that no stage may process.
 func (w *Workspace) Workable() error {
-	if w.State == Pending && NeedsInitReason(w.Reason) {
+	if NeedsInitReason(w.Reason) {
 		return ErrStale
 	}
 	if w.State == Blocked || w.State == Excluded {
@@ -330,6 +338,9 @@ func (w *Workspace) Record(name string, passed bool, in Inputs, report any) erro
 	s := stage(name)
 	old, ran := w.Evidence[name]
 	same := ran && old.Passed == passed && s.changed(old, in) == ""
+	if name == "approve" || name == "deploy" {
+		same = same && w.seal.Files[ResultFile(name)] == artifact.SHA256(text)
+	}
 	files := map[string][]byte{ResultFile(name): text}
 	w.Evidence[name] = Evidence{Passed: passed, Inputs: s.bind(in), Result: ResultFile(name), At: time.Now().UTC().Truncate(time.Second)}
 	later := false

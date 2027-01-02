@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/whynpc9/dbark/internal/prog/lint"
 	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/progctx"
+	"github.com/whynpc9/dbark/internal/prog/review"
 	"github.com/whynpc9/dbark/internal/prog/samples"
 	"github.com/whynpc9/dbark/internal/prog/sandbox"
 	"github.com/whynpc9/dbark/internal/prog/twin"
@@ -37,6 +39,8 @@ var progCommands = map[string]struct {
 	"context":          {"OBJECT", progContext},
 	"lint":             {"OBJECT", progLint},
 	"compile":          {"OBJECT --config FILE", progCompile},
+	"approve":          {"OBJECT --approver NAME [--config FILE] [--signing-key FILE --expected-review-hash SHA256]", progApprove},
+	"review":           {"OBJECT", progReview},
 	"test":             {"OBJECT --config FILE [--side source|target|both]", progTest},
 	"waive":            {"OBJECT (--branch ID | --nondeterministic CASE) --reason TEXT", progWaive},
 	"twin init":        {"--config FILE", progTwinInit},
@@ -47,7 +51,7 @@ var progCommands = map[string]struct {
 	"status":           {"[OBJECT ...] [--limit N]", progStatus},
 }
 
-const progUsage = "usage: dbark prog inspect | triage | exclude | workspace init | workspace sample | context | lint | compile | test | waive | twin init | sandbox init | sandbox cleanup | next | release | status [--dir DIR] [--wait DURATION] [--json]"
+const progUsage = "usage: dbark prog inspect | triage | exclude | workspace init | workspace sample | context | lint | compile | test | review | approve | waive | twin init | sandbox init | sandbox cleanup | next | release | status [--dir DIR] [--wait DURATION] [--json]"
 
 // progCall is one invocation: its streams, common flags and object names.
 type progCall struct {
@@ -85,7 +89,7 @@ func prog(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		defer c.unlock()
 		return cmd.run(c)
 	}
-	if name == "exclude" || name == "waive" || name == "workspace sample" {
+	if name == "exclude" || name == "waive" || name == "workspace sample" || name == "approve" {
 		// It waits for a person. An interrupt must end it at once.
 		return run(context.Background(), args, stdout, stderr)
 	}
@@ -313,6 +317,15 @@ func (s *subject) digest(overlay workspace.Inputs) error {
 	add := s.registry.Inputs(s.context)
 	add[workspace.InTestDependencies] = s.registry.TestDependencies(s.space.Object, s.root.Inventory)
 	maps.Copy(add, overlay)
+	add[workspace.InCatalog] = strconv.Itoa(review.CatalogVersion)
+	add[workspace.InApprovalRules] = strconv.Itoa(review.Version)
+	if s.space.Evidence["test"].Passed {
+		var r difftest.Report
+		if err := s.space.Result("test", &r); err != nil || !r.ValidHash() {
+			return artifact.ErrInvalid
+		}
+		add[workspace.InResult] = r.ResultHash
+	}
 	add[workspace.InProfile], add[workspace.InLintRules], add[workspace.InTestRules] = s.root.ProfileID, s.dialect.Rules, difftest.Rules
 	if s.twin != nil {
 		add[workspace.InTwin] = s.twin.Hash

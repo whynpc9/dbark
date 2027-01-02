@@ -405,3 +405,9 @@ func (g *Registry) Remove(ctx context.Context, t Target, inv Inventory) error {
 	}
 	return nil
 }
+
+// Matches applies the same catalog contract when reviewing or deploying a
+// previously compiled object. Validity is checked independently of CREATE.
+func Matches(c progctx.Context, namespace string, b Readback) bool {
+	return b.Valid && len(judge(c, namespace, b)) == 0
+}

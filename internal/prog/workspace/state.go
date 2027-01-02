@@ -7,8 +7,7 @@ import (
 
 type State string
 
-// The order of the first eight states is the order of the gates. This
-// version can reach tested. Later stages add their evidence to Stages.
+// The order of the first eight states is the order of the gates.
 const (
 	Pending             State = "pending"
 	Drafting            State = "drafting"
@@ -40,6 +39,11 @@ func NeedsInitReason(reason string) bool {
 type Inputs map[string]string
 
 const (
+	InResult        = "test_result"
+	InCatalog       = "catalog_version"
+	InApprovalRules = "approval_rules"
+	InApproval      = "approval"
+
 	InSource       = "source"
 	InOutline      = "outline"
 	InContext      = "context"
@@ -67,15 +71,21 @@ type Stage struct {
 }
 
 var (
-	lintInputs    = []string{InSource, InOutline, InContext, InTarget, InDisposition, InProfile, InLintRules}
-	compileInputs = append(slices.Clone(lintInputs), InSandbox, InObject, InDependencies)
+	lintInputs       = []string{InSource, InOutline, InContext, InTarget, InDisposition, InProfile, InLintRules}
+	compileInputs    = append(slices.Clone(lintInputs), InSandbox, InObject, InDependencies)
+	testInputs       = append(slices.Clone(compileInputs), InTests, InTestRules, InTwin, InWaivers, InTestDependencies)
+	approvalInputs   = append(slices.Clone(testInputs), InResult, InCatalog, InApprovalRules)
+	deploymentInputs = append(slices.Clone(approvalInputs), InApproval)
 )
 
 // Stages is ordered. A new gate appends its entry and its input names.
 var Stages = []Stage{
 	{"lint", LintOK, lintInputs},
 	{"compile", Compiled, compileInputs},
-	{"test", Tested, append(slices.Clone(compileInputs), InTests, InTestRules, InTwin, InWaivers, InTestDependencies)},
+	{"test", Tested, testInputs},
+	{"approve", Approved, approvalInputs},
+	{"deploy", Deployed, deploymentInputs},
+	{"verify", VerifiedAfterDeploy, deploymentInputs},
 }
 
 // Evidence is the recorded outcome of one stage.
@@ -116,6 +126,17 @@ func (s Stage) bind(current Inputs) Inputs {
 	return out
 }
 
+// Matches compares only inputs that this gate uses. Earlier reports may
+// have been written before tests or a sandbox even existed.
+func Matches(name string, recorded, current Inputs) bool {
+	s := stage(name)
+	return s.changed(Evidence{Inputs: s.bind(recorded)}, current) == ""
+}
+
+// ApprovalInputs is the complete ordered gate projection. Inputs added to
+// the earlier stages are also bound by the signature.
+func ApprovalInputs(current Inputs) Inputs { return stage("approve").bind(current) }
+
 // changed names the first input that differs, or is empty.
 func (s Stage) changed(e Evidence, current Inputs) string {
 	for _, key := range s.Inputs {
@@ -129,6 +150,11 @@ func (s Stage) changed(e Evidence, current Inputs) string {
 // derive computes the state from evidence and current inputs. Nothing can
 // assert a state directly.
 func derive(evidence map[string]Evidence, current Inputs) (State, string) {
+	if e, ok := evidence["approve"]; ok {
+		if key := stage("approve").changed(e, current); key != "" {
+			return Drafting, key + "_changed"
+		}
+	}
 	if current[InTarget] == "" {
 		return Pending, "no_target"
 	}
@@ -136,6 +162,9 @@ func derive(evidence map[string]Evidence, current Inputs) (State, string) {
 	for i, s := range Stages {
 		e, ok := evidence[s.Name]
 		if !ok {
+			if state.Reached(Tested) {
+				return state, ""
+			}
 			return state, s.Name + "_not_run"
 		}
 		if key := s.changed(e, current); key != "" {
