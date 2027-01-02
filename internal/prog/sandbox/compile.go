@@ -96,9 +96,12 @@ type TableSpec struct {
 }
 
 // RoutineSpec is a routine that the object calls, with the hash of the text
-// that its own workspace proved to compile.
+// that its own workspace proved to compile. Only Verify needs the rest.
 type RoutineSpec struct {
 	StableID, Name, SQLSHA256 string
+
+	Context progctx.Context
+	SQL     []byte
 }
 
 type Job struct {

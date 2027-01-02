@@ -97,22 +97,22 @@ func TestProgSQLServerDM8(t *testing.T) {
 	if report := readFile(t, filepath.Join(a.Workspace(t, "dbo.fn_net"), "results/compile.json")); !strings.Contains(report, `"source_matches": true`) || !strings.Contains(report, `"type": "DECIMAL(5,4)"`) {
 		t.Fatal("compile report", report)
 	}
-	gate(0, "compiled:", compile("dbo.fn_total")...)
+	gate(0, "compiled:test_not_run", compile("dbo.fn_total")...)
 	dm.AssertSQL(t, `(SELECT COUNT(*) FROM ALL_OBJECTS WHERE OWNER='DBARK_SANDBOX' AND OBJECT_NAME IN ('fn_net','fn_total','Orders') AND STATUS='VALID' AND OBJECT_TYPE IN ('FUNCTION','TABLE'))=3`)
-	gate(0, "compiled:", "lint", "dbo.fn_total") // repeating a gate keeps later evidence
+	gate(0, "compiled:test_not_run", "lint", "dbo.fn_total") // repeating a gate keeps later evidence
 
 	// Procedures have a context already, but no gates in this version.
 	a.Write(t, "dbo.p_plain", "target.sql", "CREATE PROCEDURE X AS BEGIN NULL; END;")
 	gate(3, "", compile("dbo.p_plain")...)
 
 	// A new callee invalidates what was compiled against the old one.
-	gate(0, "compiled:", compile("dbo.fn_net")...)
+	gate(0, "compiled:test_not_run", compile("dbo.fn_net")...)
 	gate(0, "lint_ok:dependencies_changed", "lint", "dbo.fn_total")
-	gate(0, "compiled:", compile("dbo.fn_total")...)
+	gate(0, "compiled:test_not_run", compile("dbo.fn_total")...)
 	a.Write(t, "dbo.fn_net", "target.sql", strings.ReplaceAll(goodNet, "\n", "\r\n")+"/* changed */\r\n")
 	gate(3, "", compile("dbo.fn_total")...)
-	gate(0, "compiled:", compile("dbo.fn_net")...)
-	gate(0, "compiled:", compile("dbo.fn_total")...)
+	gate(0, "compiled:test_not_run", compile("dbo.fn_net")...)
+	gate(0, "compiled:test_not_run", compile("dbo.fn_total")...)
 
 	// Another profile, or a server that is not the one in the profile.
 	yaml := readFile(t, filepath.Join(p.dir, "migration.yaml"))

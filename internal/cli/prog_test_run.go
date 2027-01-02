@@ -1,0 +1,343 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/catalog"
+	"github.com/whynpc9/dbark/internal/config"
+	"github.com/whynpc9/dbark/internal/outline"
+	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/prog/difftest"
+	"github.com/whynpc9/dbark/internal/prog/inventory"
+	"github.com/whynpc9/dbark/internal/prog/lint"
+	"github.com/whynpc9/dbark/internal/prog/progctx"
+	"github.com/whynpc9/dbark/internal/prog/sandbox"
+	"github.com/whynpc9/dbark/internal/prog/twin"
+	"github.com/whynpc9/dbark/internal/prog/workspace"
+)
+
+// testTimeout bounds a whole suite. Single calls have their own limit.
+const testTimeout = 15 * time.Minute
+
+type caseLine struct {
+	Name    string           `json:"name"`
+	Verdict difftest.Verdict `json:"verdict"`
+	Reason  string           `json:"reason,omitempty"`
+}
+
+// testResult holds no value of a fixture. Those are in the result file.
+type testResult struct {
+	stateResult
+	Basis      string                     `json:"coverage_basis"`
+	Coverage   string                     `json:"coverage"`
+	Uncovered  []string                   `json:"uncovered_branches"`
+	Defaults   []difftest.DefaultCoverage `json:"defaults"`
+	Reasons    []string                   `json:"reasons"`
+	Cases      []caseLine                 `json:"cases"`
+	Findings   []lint.Finding             `json:"findings"`
+	SuiteHash  string                     `json:"test_suite_hash"`
+	ResultHash string                     `json:"test_result_hash"`
+	Report     string                     `json:"result_file"`
+}
+
+// progTest holds two credentials: the source twin and the sandbox. Neither
+// production nor the migration target can be reached from here.
+func progTest(c *progCall) int {
+	path := c.flags.String("config", "", "migration YAML with a programs section")
+	if !c.parse(1, 1) || *path == "" {
+		return c.misuse()
+	}
+	cfg, err := config.LoadTests(*path)
+	if err != nil {
+		fmt.Fprintln(c.stderr, err)
+		return Usage
+	}
+	s, err := c.open(c.objects[0])
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	defer s.Close()
+	if code, stop := c.unsupported(s); stop {
+		return code
+	}
+	checked, err := s.lint()
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	if checked.Status != "lint_ok" {
+		return c.lintResult(s, checked)
+	}
+	if s.registry == nil {
+		return c.fail(sandbox.ErrNotAdmitted, Blocked)
+	}
+	if s.twin == nil {
+		return c.fail(twin.ErrNotRegistered, Blocked)
+	}
+	if !s.space.State.Reached(workspace.Compiled) {
+		fmt.Fprintf(c.stderr, "the object is %s (%s). Run prog compile first\n", s.space.State, s.space.Reason)
+		return Blocked
+	}
+	t, err := c.trial(s, cfg.Programs.Sandbox.Namespace)
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	suite, waivers, err := s.suite(t.contract)
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	inputs := s.inputs
+	var report difftest.Report
+	if len(suite.Findings) > 0 {
+		report, err = t.contract.Run(c.ctx, suite, waivers, nil, nil)
+	} else {
+		ctx, cancel := context.WithTimeout(c.ctx, testTimeout)
+		defer cancel()
+		box, code := c.openSandbox(ctx, cfg, s.root)
+		if code != OK {
+			return code
+		}
+		defer box.Close()
+		report, err = c.execute(ctx, s, t, cfg, box, suite, waivers)
+	}
+	if err != nil {
+		return c.fail(err, Blocked)
+	}
+	report.Inputs = inputs
+	if err := s.space.Record("test", report.Passed(), inputs, report); err != nil {
+		return c.fail(err, Unsafe)
+	}
+	// A file that changed meanwhile moves the state back at once.
+	if err := s.refresh(); err != nil {
+		return c.fail(err, Unsafe)
+	}
+	return c.testResult(s, report)
+}
+
+func (c *progCall) execute(ctx context.Context, s *subject, t trial, cfg config.Config, box sandbox.Target, suite difftest.Suite, w difftest.Waivers) (difftest.Report, error) {
+	runner, ok := box.(interface {
+		Trial(*difftest.Contract) difftest.Side
+	})
+	if !ok {
+		return difftest.Report{}, artifact.ErrInvalid
+	}
+	fmt.Fprintln(c.stderr, "checking the source twin and the sandbox")
+	if err := s.registry.Verify(ctx, box, t.job); err != nil {
+		return difftest.Report{}, err
+	}
+	source, err := twin.Open(ctx, s.root, *s.twin, *cfg.Programs.Twin, t.contract, t.expected)
+	if err != nil {
+		return difftest.Report{}, err
+	}
+	defer source.Close()
+	report, err := t.contract.Run(ctx, suite, w, source, runner.Trial(t.contract))
+	if err != nil {
+		return report, err
+	}
+	return report, s.registry.Verify(ctx, box, t.job)
+}
+
+func (c *progCall) testResult(s *subject, r difftest.Report) int {
+	v := testResult{s.state(r.Status), r.Coverage.Basis, r.Coverage.Status, r.Coverage.Uncovered, r.Coverage.Defaults, r.Reasons, []caseLine{}, r.Findings,
+		r.SuiteHash, r.ResultHash, workspace.ResultFile("test")}
+	var b strings.Builder
+	for _, k := range r.Cases {
+		v.Cases = append(v.Cases, caseLine{k.Name, k.Verdict, k.Reason})
+		fmt.Fprintf(&b, "%s: %s %s\n", k.Name, k.Verdict, k.Reason)
+	}
+	b.WriteString(findingText(r.Findings))
+	for _, k := range r.Coverage.Branches {
+		if slices.Contains(r.Coverage.Uncovered, k.ID) {
+			fmt.Fprintf(&b, "no case declares branch %s (%s %s, source.sql:%d:%d)\n", k.ID, k.Kind, k.Role, k.Line, k.Column)
+		}
+	}
+	for _, d := range r.Coverage.Defaults {
+		if len(d.Cases) == 0 {
+			fmt.Fprintf(&b, "no case leaves %s to its default\n", d.Parameter)
+		}
+	}
+	code := OK
+	if !r.Passed() {
+		code = VerifyFailed
+		fmt.Fprintf(&b, "not tested: %s", strings.Join(r.Reasons, ", "))
+	} else {
+		fmt.Fprintf(&b, "tested, branch coverage is %s", r.Coverage.Basis)
+	}
+	return c.emit(v, b.String(), code)
+}
+
+// suite parses the agent's files and the decisions that hold for the texts
+// that are about to run.
+func (s *subject) suite(contract *difftest.Contract) (difftest.Suite, difftest.Waivers, error) {
+	files, err := s.space.Tests()
+	if err != nil {
+		return difftest.Suite{}, nil, err
+	}
+	if files.Hash != s.inputs[workspace.InTests] {
+		return difftest.Suite{}, nil, artifact.ErrInvalid // changed since the inputs were gathered
+	}
+	data, err := s.space.Waivers()
+	if err != nil {
+		return difftest.Suite{}, nil, err
+	}
+	waivers, err := difftest.DecodeWaivers(data, s.space.StableID)
+	if err != nil {
+		return difftest.Suite{}, nil, err
+	}
+	return contract.Parse(files.Files, files.Strangers, files.Hash), waivers.For(contract.Outline.SourceSHA256, contract.TargetSHA256), nil
+}
+
+// trial is everything that one test needs to know besides its cases.
+type trial struct {
+	contract *difftest.Contract
+	job      sandbox.Job
+	expected twin.Expected
+}
+
+// trial follows every called routine, because a fixture also has to fill the
+// tables that only a callee reads.
+func (c *progCall) trial(s *subject, namespace string) (trial, error) {
+	t := trial{expected: twin.Expected{Inventory: s.root.Inventory}}
+	k, err := s.contract()
+	if err != nil {
+		return t, err
+	}
+	t.contract = k
+	if t.job, err = c.job(s, namespace); err != nil {
+		return t, err
+	}
+	t.expected.Routines = []inventory.Object{s.space.Object}
+	tables := map[string]bool{}
+	add := func(from *subject, job sandbox.Job) error {
+		for _, r := range from.context.Relations {
+			if tables[r.StableID] {
+				continue
+			}
+			tables[r.StableID] = true
+			i := slices.IndexFunc(s.builder.plan.Objects, func(e plan.Entry) bool { return e.StableID == r.StableID })
+			if i < 0 {
+				return artifact.ErrInvalid
+			}
+			e := s.builder.plan.Objects[i]
+			f, err := fixtureTable(e, r)
+			if err != nil {
+				return err
+			}
+			k.Tables = append(k.Tables, f)
+			t.expected.Tables = append(t.expected.Tables, e.Object)
+		}
+		for _, spec := range job.Tables {
+			if !slices.ContainsFunc(t.job.Tables, func(have sandbox.TableSpec) bool { return have.StableID == spec.StableID }) {
+				t.job.Tables = append(t.job.Tables, spec)
+			}
+		}
+		for _, spec := range job.Routines {
+			if !slices.ContainsFunc(t.job.Routines, func(have sandbox.RoutineSpec) bool { return have.StableID == spec.StableID }) {
+				t.job.Routines = append(t.job.Routines, spec)
+			}
+		}
+		return nil
+	}
+	clock := map[string]bool{}
+	var follow func(from *subject) (bool, error)
+	// follow reports whether the source text or anything below reads a clock.
+	follow = func(from *subject) (bool, error) {
+		job, err := c.job(from, namespace)
+		if err != nil {
+			return false, err
+		}
+		if err := add(from, job); err != nil {
+			return false, err
+		}
+		k.TargetClock = k.TargetClock || from.dialect.ReadsClock(from.target)
+		known := map[string]bool{qualified(from.space.Object): false} // itself
+		for _, r := range from.context.Routines {
+			id := r.StableID
+			if _, seen := clock[id]; !seen {
+				clock[id] = true // holds while a cycle is open
+				need, err := c.open(id)
+				if err != nil {
+					return false, err
+				}
+				reads, err := follow(need)
+				if err == nil {
+					t.expected.Routines = append(t.expected.Routines, need.space.Object)
+				}
+				need.Close()
+				if err != nil {
+					return false, err
+				}
+				clock[id] = reads
+			}
+			o, _ := s.root.Inventory.Find(id)
+			known[qualified(o)] = clock[id]
+		}
+		if from == s {
+			k.SourceClocks = known
+		}
+		o, err := from.outline()
+		if err != nil {
+			return false, err
+		}
+		return slices.ContainsFunc(o.Calls, func(call outline.Call) bool { return difftest.ReadsClock(call, known) }), nil
+	}
+	_, err = follow(s)
+	return t, err
+}
+
+func qualified(o inventory.Object) string { return strings.ToLower(o.Schema + "." + o.Name) }
+
+func (s *subject) outline() (*outline.Outline, error) {
+	text, err := s.space.Read(workspace.OutlineFile)
+	if err != nil {
+		return nil, err
+	}
+	o, err := outline.Decode(text)
+	if err != nil || o.SourceSHA256 != s.space.Object.Definition.SHA256 {
+		return nil, artifact.ErrInvalid
+	}
+	return o, nil
+}
+
+// contract describes the call itself. Tables and clocks follow later.
+func (s *subject) contract() (*difftest.Contract, error) {
+	o, sig, target := s.space.Object, s.space.Object.Signature, s.context.Target
+	if sig == nil || sig.Returns == nil || target.Returns == nil || len(sig.Parameters) != len(target.Parameters) {
+		return nil, artifact.ErrInvalid
+	}
+	k := &difftest.Contract{StableID: o.StableID, Schema: o.Schema, Name: o.Name, Target: target.Name, TargetSHA256: s.inputs[workspace.InTarget],
+		Returns: difftest.Field{Type: target.Returns.Type, Column: sig.Returns.Column()}}
+	if s.twin != nil {
+		k.Twin = s.twin.Hash
+	}
+	if s.registry != nil {
+		k.Sandbox = s.registry.Hash
+	}
+	for i, p := range sig.Parameters {
+		t := target.Parameters[i]
+		k.Parameters = append(k.Parameters, difftest.Field{Source: strings.TrimPrefix(p.Name, "@"), Target: t.Name, Type: t.Type, Column: p.Column(), HasDefault: p.HasDefault})
+	}
+	var err error
+	k.Outline, err = s.outline()
+	return k, err
+}
+
+func fixtureTable(e plan.Entry, r progctx.Relation) (difftest.Table, error) {
+	t := difftest.Table{StableID: e.StableID, Schema: e.Schema, Name: e.Name, Target: r.Name}
+	if len(r.Columns) != len(e.Columns) {
+		return t, artifact.ErrInvalid
+	}
+	for i, col := range e.Columns {
+		t.Columns = append(t.Columns, difftest.Field{Source: col.Name, Target: r.Columns[i].Name, Type: r.Columns[i].Type, Column: col,
+			Identity: e.Counter != nil && e.Counter.Column == col.Ordinal, Computed: derived(e, col), RowVersion: col.Type == "timestamp" || col.Type == "rowversion"})
+	}
+	return t, nil
+}
+
+func derived(e plan.Entry, col catalog.Column) bool {
+	return !e.Writable(col.Ordinal) || col.Generated != nil || slices.Contains(col.Features, "computed")
+}

@@ -30,6 +30,8 @@ const (
 	// SandboxDir holds the registration of the sandbox and of every object
 	// that prog created in it.
 	SandboxDir = "sandbox"
+	// TwinDir holds the registration of the source twin.
+	TwinDir = "twin"
 )
 
 var profileFiles = []string{ProfileFile, "profile/evidence.json", "profile/functions.json"}

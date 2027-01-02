@@ -46,12 +46,17 @@ func (o Entry) ColumnTypes() ([]string, bool) {
 }
 
 // SandboxTable renders the planned CREATE TABLE for a sandbox namespace.
-// Nothing but the namespace differs from the DDL of the migration.
+// Nothing but the namespace and an identity seed differs from the migration.
 func (c Contract) SandboxTable(o Entry, namespace string) (string, error) {
 	if namespace == "" || namespace == c.Target.Namespace || o.Kind != "table" {
 		return "", artifact.ErrInvalid
 	}
 	c.Target.Namespace = namespace
 	o.TargetName = quote(namespace) + "." + quote(o.PhysicalName())
+	if o.Counter != nil {
+		// The migration computes the seed from captured rows. Fixtures state
+		// every identity value, so any valid seed will do.
+		return c.CreateSeededTable(o, min(max(o.Counter.Start, o.Counter.Minimum), o.Counter.Maximum))
+	}
 	return c.CreateTable(o)
 }

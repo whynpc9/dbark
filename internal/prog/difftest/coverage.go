@@ -18,7 +18,11 @@ var clocks = map[string]bool{"getdate": true, "getutcdate": true, "sysdatetime":
 // ReadsClock reports whether a call can change its value by itself. known
 // answers for the routines that the object calls. An unknown one counts.
 func ReadsClock(call outline.Call, known map[string]bool) bool {
-	name := strings.ToLower(strings.Join(call.Name, "."))
+	parts := call.Name
+	if len(parts) == 3 {
+		parts = parts[1:] // triage admits no other database
+	}
+	name := strings.ToLower(strings.Join(parts, "."))
 	if call.Resolution == outline.Builtin {
 		return clocks[name]
 	}

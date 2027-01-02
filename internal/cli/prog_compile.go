@@ -116,7 +116,7 @@ func (c *progCall) job(s *subject, namespace string) (sandbox.Job, error) {
 		if !state.Reached(workspace.Compiled) {
 			return j, sandbox.ErrDependency
 		}
-		j.Routines = append(j.Routines, sandbox.RoutineSpec{StableID: r.StableID, Name: r.Name, SQLSHA256: sum})
+		j.Routines = append(j.Routines, sandbox.RoutineSpec{StableID: r.StableID, Name: r.Name, SQLSHA256: sum, Context: need.context, SQL: need.target})
 	}
 	return j, nil
 }

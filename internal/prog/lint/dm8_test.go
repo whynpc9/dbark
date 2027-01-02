@@ -238,3 +238,19 @@ func TestFindingsDoNotRepeatQuotedText(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestReadsClock(t *testing.T) {
+	for sql, want := range map[string]bool{
+		"RETURN SYSDATE;": true, "RETURN sysdate();": true, "RETURN GETDATE();": true, "A := ADD_DAYS(CURRENT_DATE, 1);": true,
+		"RETURN 1; -- SYSDATE": false, "RETURN 'SYSDATE';": false, `RETURN T."SYSDATE";`: false, "RETURN T.SYSDATE;": false, "NOW := 1;": false, "RETURN 'open": true,
+	} {
+		if got := dialects["dm8"].ReadsClock([]byte(sql)); got != want {
+			t.Errorf("%s: %v", sql, got)
+		}
+	}
+	for name := range dm8Clocks {
+		if !dm8Safe[name] {
+			t.Error(name)
+		}
+	}
+}

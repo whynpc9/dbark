@@ -13,12 +13,14 @@ import (
 	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/prog/difftest"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/lint"
 	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/progctx"
 	"github.com/whynpc9/dbark/internal/prog/samples"
 	"github.com/whynpc9/dbark/internal/prog/sandbox"
+	"github.com/whynpc9/dbark/internal/prog/twin"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
 )
 
@@ -35,6 +37,9 @@ var progCommands = map[string]struct {
 	"context":          {"OBJECT", progContext},
 	"lint":             {"OBJECT", progLint},
 	"compile":          {"OBJECT --config FILE", progCompile},
+	"test":             {"OBJECT --config FILE", progTest},
+	"waive":            {"OBJECT (--branch ID | --nondeterministic CASE) --reason TEXT", progWaive},
+	"twin init":        {"--config FILE", progTwinInit},
 	"sandbox init":     {"--config FILE", progSandboxInit},
 	"sandbox cleanup":  {"--config FILE [--yes --expected-cleanup-hash SHA256]", progSandboxCleanup},
 	"next":             {"[OBJECT] [--as NAME]", progNext},
@@ -42,7 +47,7 @@ var progCommands = map[string]struct {
 	"status":           {"[OBJECT ...] [--limit N]", progStatus},
 }
 
-const progUsage = "usage: dbark prog inspect | triage | exclude | workspace init | workspace sample | context | lint | compile | sandbox init | sandbox cleanup | next | release | status [--dir DIR] [--wait DURATION] [--json]"
+const progUsage = "usage: dbark prog inspect | triage | exclude | workspace init | workspace sample | context | lint | compile | test | waive | twin init | sandbox init | sandbox cleanup | next | release | status [--dir DIR] [--wait DURATION] [--json]"
 
 // progCall is one invocation: its streams, common flags and object names.
 type progCall struct {
@@ -80,7 +85,7 @@ func prog(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		defer c.unlock()
 		return cmd.run(c)
 	}
-	if name == "exclude" || name == "workspace sample" {
+	if name == "exclude" || name == "waive" || name == "workspace sample" {
 		// It waits for a person. An interrupt must end it at once.
 		return run(context.Background(), args, stdout, stderr)
 	}
@@ -137,7 +142,9 @@ func (c *progCall) fail(err error, fallback int) int {
 		{workspace.ErrNoWorkspace, Blocked}, {workspace.ErrStale, Blocked}, {workspace.ErrSensitivePermissions, Unsafe}, {progctx.ErrTooLarge, Blocked}, {inventory.ErrUnsupportedSource, Blocked},
 		{samples.ErrNoRelations, Blocked}, {samples.ErrLimit, Blocked},
 		{sandbox.ErrBreached, Unsafe}, {sandbox.ErrUnknown, Unknown}, {sandbox.ErrNotAdmitted, Blocked}, {sandbox.ErrInUse, Blocked},
-		{sandbox.ErrForeign, Blocked}, {sandbox.ErrDependency, Blocked}, {sandbox.ErrUnproven, Blocked},
+		{sandbox.ErrForeign, Blocked}, {sandbox.ErrDependency, Blocked}, {sandbox.ErrUnproven, Blocked}, {sandbox.ErrNotCompiled, Blocked},
+		{twin.ErrProduction, Unsafe}, {twin.ErrOther, Unsafe}, {twin.ErrDirty, Unsafe}, {twin.ErrNotRegistered, Blocked}, {twin.ErrIdentity, Blocked},
+		{twin.ErrReplica, Blocked}, {twin.ErrDefinition, Blocked}, {twin.ErrTooLarge, Blocked},
 	} {
 		if errors.Is(err, known.err) {
 			fmt.Fprintln(c.stderr, known.err)
@@ -163,7 +170,8 @@ type subject struct {
 	root     *workspace.Root
 	space    *workspace.Workspace
 	context  progctx.Context
-	registry *sandbox.Registry // nil without a registered sandbox
+	registry *sandbox.Registry  // nil without a registered sandbox
+	twin     *twin.Registration // nil without a registered twin
 	dialect  lint.Dialect
 	builder  *contextBuilder
 	target   []byte
@@ -238,6 +246,11 @@ func (c *progCall) load(s *subject, name string) error {
 	if s.registry, err = sandbox.Load(s.root); err != nil && !errors.Is(err, sandbox.ErrNotAdmitted) {
 		return err
 	}
+	if reg, err := twin.Load(s.root); err == nil {
+		s.twin = &reg
+	} else if !errors.Is(err, twin.ErrNotRegistered) {
+		return err
+	}
 	if err := s.refresh(); err != nil {
 		return err
 	}
@@ -288,7 +301,10 @@ func (s *subject) gather() error {
 func (s *subject) digest(overlay workspace.Inputs) error {
 	add := s.registry.Inputs(s.context)
 	maps.Copy(add, overlay)
-	add[workspace.InProfile], add[workspace.InLintRules] = s.root.ProfileID, s.dialect.Rules
+	add[workspace.InProfile], add[workspace.InLintRules], add[workspace.InTestRules] = s.root.ProfileID, s.dialect.Rules, difftest.Rules
+	if s.twin != nil {
+		add[workspace.InTwin] = s.twin.Hash
+	}
 	target := s.target
 	if s.oversize {
 		target = []byte("oversize")

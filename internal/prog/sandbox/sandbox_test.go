@@ -197,7 +197,7 @@ func TestCompileTouchesOnlyItsObjects(t *testing.T) {
 func TestCompilePrerequisites(t *testing.T) {
 	_, g := start(t)
 	j := job()
-	j.Routines = []RoutineSpec{{"g", "g", artifact.SHA256([]byte("create g"))}}
+	j.Routines = []RoutineSpec{{StableID: "g", Name: "g", SQLSHA256: artifact.SHA256([]byte("create g"))}}
 	s := &server{}
 	if _, err := g.Compile(t.Context(), s, j); !errors.Is(err, ErrDependency) {
 		t.Fatal("missing routine", err)

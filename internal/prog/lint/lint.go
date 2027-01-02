@@ -55,11 +55,14 @@ type Dialect struct {
 	Allowed func(Functions) []string
 	// Header renders a correct first line for the planned object.
 	Header func(progctx.Target) string
-	run    func(Input) []Finding
+	// ReadsClock reports whether accepted SQL calls a function whose value
+	// changes between two calls.
+	ReadsClock func(sql []byte) bool
+	run        func(Input) []Finding
 }
 
 var dialects = map[string]Dialect{
-	"dm8": {Rules: DM8Rules, Kinds: []string{inventory.ScalarFunction}, Allowed: dm8Allowed, Header: dm8Header, run: dm8Lint},
+	"dm8": {Rules: DM8Rules, Kinds: []string{inventory.ScalarFunction}, Allowed: dm8Allowed, Header: dm8Header, ReadsClock: dm8ReadsClock, run: dm8Lint},
 }
 
 func For(target string) (Dialect, bool) { d, ok := dialects[target]; return d, ok }

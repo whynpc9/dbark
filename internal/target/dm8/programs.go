@@ -142,6 +142,7 @@ type programBox struct {
 	endpoint
 	conn *sql.Conn
 	run  programs.Session
+	id   sandbox.Identity
 }
 
 // OpenSandbox uses no credential except the sandbox account's own.
@@ -166,6 +167,7 @@ func OpenSandbox(ctx context.Context, c config.Config, report profile.Report) (s
 		conn.Close()
 		return nil, err
 	}
+	b.id = id
 	return b, nil
 }
 

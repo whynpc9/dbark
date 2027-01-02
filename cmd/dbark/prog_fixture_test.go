@@ -101,8 +101,15 @@ func (p *progRun) run(t *testing.T, code int, args ...string) map[string]any {
 // inventory. The plan stays blocked because it cannot create the programs.
 func startProg(t *testing.T, bin testkit.Binary, dsn, ca string) *progRun {
 	t.Helper()
+	return startProgWith(t, bin, dsn, ca, progSource, "")
+}
+
+// startProgWith takes the objects of the source database and more lines for
+// the programs section.
+func startProgWith(t *testing.T, bin testkit.Binary, dsn, ca, source, accounts string) *progRun {
+	t.Helper()
 	db := testkit.StartDatabase(t, "sqlserver")
-	db.SQL(t, "CREATE DATABASE prog35\nGO\nCREATE DATABASE other35\nGO\nUSE prog35\nGO\n"+progSource)
+	db.SQL(t, "CREATE DATABASE prog35\nGO\nCREATE DATABASE other35\nGO\nUSE prog35\nGO\n"+source)
 	profile, err := filepath.Abs("../../evidence/programmability/dm8/profile.json")
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +120,7 @@ func startProg(t *testing.T, bin testkit.Binary, dsn, ca string) *progRun {
 source: {kind: sqlserver, dsn_env: SRC35, schemas: [dbo], ca_file: '` + db.CAFile + `'}
 target: {` + dboMapping + `kind: dm8, dsn_env: DST35, namespace: DBARK_PROBE, ca_file: '` + ca + `', profile_file: '` + profile + `'}
 security: {encryption_key_env: KEY35}
-` + progAccounts
+` + progAccounts + strings.ReplaceAll(accounts, "CA_FILE", db.CAFile)
 	write := func(text string) { writeFile(t, filepath.Join(p.dir, "migration.yaml"), []byte(text)) }
 	write(yaml)
 	cli := func(code int, args ...string) string {

@@ -21,6 +21,7 @@ const (
 	SourceFile  = "source.sql"
 	OutlineFile = "outline.json"
 	ContextFile = "context.json"
+	WaiverFile  = "waivers.json" // decisions of a person, absent without any
 
 	TargetFile      = "target.sql"
 	DispositionFile = "disposition.json"
@@ -35,7 +36,7 @@ const (
 func ResultFile(stage string) string { return "results/" + stage + ".json" }
 
 func owned(file string) bool {
-	return file == SourceFile || file == OutlineFile || file == ContextFile || file == samples.File || strings.HasPrefix(file, "results/") && strings.HasSuffix(file, ".json")
+	return file == SourceFile || file == OutlineFile || file == ContextFile || file == WaiverFile || file == samples.File || strings.HasPrefix(file, "results/") && strings.HasSuffix(file, ".json")
 }
 
 // Meta is the state file of a workspace, stored inside its manifest.
@@ -231,6 +232,10 @@ func (w *Workspace) Gather(target []byte, add Inputs) (Inputs, error) {
 	if disposition != nil {
 		in[InDisposition] = artifact.SHA256(disposition)
 	}
+	if in[InTests], err = w.testDigest(); err != nil {
+		return nil, err
+	}
+	in[InWaivers] = w.seal.Files[WaiverFile]
 	for k, v := range add {
 		in[k] = v
 	}
