@@ -217,7 +217,20 @@ func (b *builder) sqlStatement(a *arm, parent, i, j int) {
 		main++
 	}
 	if b.is(main, "WITH") {
-		main = b.find(main, j, "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES")
+		with := main
+		main = b.find(with, j, "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES", "TABLE")
+		// The main query may be in parentheses, directly after the last CTE.
+		for k, open := with, 0; main == j && k < j; k++ {
+			switch {
+			case b.is(k, "("):
+				open++
+			case b.is(k, ")"):
+				if open--; open == 0 && b.is(k+1, "(") {
+					for main = k + 1; b.is(main, "("); main++ {
+					}
+				}
+			}
+		}
 	}
 	kind := sqlKinds[b.key(main)]
 	if kind == "" {

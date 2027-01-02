@@ -668,3 +668,21 @@ func TestQuotedBodyOffsets(t *testing.T) {
 	}
 	t.Fatal("no return statement")
 }
+
+func TestWithMainQuery(t *testing.T) {
+	for _, sql := range []string{
+		"WITH x AS (SELECT * FROM t) TABLE x;",
+		"WITH x AS (SELECT * FROM t) (SELECT * FROM x);",
+		"WITH x(a) AS MATERIALIZED (SELECT * FROM t), y AS (TABLE x) ((SELECT * FROM y));",
+	} {
+		o := build(t, sqlsyntax.PostgreSQL, "CREATE FUNCTION f() RETURNS SETOF t LANGUAGE sql AS $$ "+sql+" $$")
+		if o.Status != outline.Complete || len(o.Statements) != 1 || o.Statements[0].Kind != "select" ||
+			!slices.ContainsFunc(o.Accesses, func(a outline.Access) bool { return a.Kind == "relation" && slices.Equal(a.Name, []string{"t"}) }) {
+			t.Errorf("%s: %+v %+v", sql, o.Statements, o.Problems)
+		}
+	}
+	o := build(t, sqlsyntax.PostgreSQL, "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS $$ WITH x AS (SELECT 1) $$")
+	if o.Status != outline.Partial {
+		t.Error("WITH without a main query accepted")
+	}
+}
