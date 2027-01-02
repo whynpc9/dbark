@@ -1,12 +1,32 @@
 package review
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/whynpc9/dbark/internal/prog/difftest"
 	"github.com/whynpc9/dbark/internal/prog/lint"
 )
+
+func TestReviewDerivesCountsAndCoversFromBoundFields(t *testing.T) {
+	r := difftest.Report{
+		Counts: map[string]int{"equal": 10},
+		Cases: []difftest.CaseResult{
+			{Name: "one", Verdict: difftest.Equal, Covers: []string{"uncovered"}},
+			{Name: "two", Verdict: difftest.Differ},
+		},
+		Coverage: difftest.Coverage{Branches: []difftest.BranchCoverage{
+			{ID: "taken", Cases: []string{"one"}},
+			{ID: "uncovered"},
+		}},
+	}
+	s := SummarizeTest(r)
+	if s.Counts[string(difftest.Equal)] != 1 || s.Counts[string(difftest.Differ)] != 1 ||
+		!slices.Equal(s.Cases[0].Covers, []string{"taken"}) || len(s.Cases[1].Covers) != 0 {
+		t.Fatal("a redundant report field changed the review")
+	}
+}
 
 func TestReviewOnlyCarriesTestDecisions(t *testing.T) {
 	const marker = "private-observation"

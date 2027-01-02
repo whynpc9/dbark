@@ -32,9 +32,18 @@ func (t TestSummary) Passed() bool { return t.Status == "tested" }
 
 func SummarizeTest(r difftest.Report) *TestSummary {
 	t := &TestSummary{FormatVersion: r.FormatVersion, Status: r.Status, Rules: r.Rules, SourceSide: r.SourceSide, Withheld: r.Withheld,
-		SuiteHash: r.SuiteHash, ResultHash: r.ResultHash, Counts: r.Counts, Reasons: r.Reasons, Cases: []TestCase{}, Coverage: r.Coverage, Findings: []string{}}
+		SuiteHash: r.SuiteHash, ResultHash: r.ResultHash, Counts: map[string]int{}, Reasons: r.Reasons, Cases: []TestCase{}, Coverage: r.Coverage, Findings: []string{}}
+	// The semantic digest binds the verdicts and the branch-to-case map.
+	// Do not trust a second, independently editable copy of either.
+	byCase := map[string][]string{}
+	for _, branch := range r.Coverage.Branches {
+		for _, name := range branch.Cases {
+			byCase[name] = append(byCase[name], branch.ID)
+		}
+	}
 	for _, k := range r.Cases {
-		t.Cases = append(t.Cases, TestCase{k.Name, k.CaseSHA256, k.Verdict, k.Covers, k.Masked})
+		t.Counts[string(k.Verdict)]++
+		t.Cases = append(t.Cases, TestCase{k.Name, k.CaseSHA256, k.Verdict, append([]string{}, byCase[k.Name]...), k.Masked})
 	}
 	for _, f := range r.Findings {
 		t.Findings = append(t.Findings, f.Code)
