@@ -226,6 +226,7 @@ func (m *migration) installProgram(ctx context.Context, u deploy.Unit, stmt stri
 		if err := m.programGuard(ctx); err != nil {
 			return 0, err
 		}
+		generationCheckpoint("before_prog_send_" + u.StableID)
 		_, execErr := m.control.ExecContext(ctx, stmt)
 		generationCheckpoint("after_prog_create_" + u.StableID)
 		if err := m.programGuard(ctx); err != nil {

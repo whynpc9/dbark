@@ -329,7 +329,9 @@ func (s *subject) digest(overlay workspace.Inputs) error {
 	maps.Copy(add, overlay)
 	add[workspace.InCatalog] = strconv.Itoa(review.CatalogVersion)
 	add[workspace.InApprovalRules] = strconv.Itoa(review.Version)
-	if s.space.Evidence["test"].Passed {
+	// The result hash belongs to the approval gate. Agents can still
+	// diagnose an unapproved test report before it is ready for review.
+	if s.space.Evidence["approve"].Passed {
 		var r difftest.Report
 		if err := s.space.Result("test", &r); err != nil || !r.ValidHash() {
 			return artifact.ErrInvalid

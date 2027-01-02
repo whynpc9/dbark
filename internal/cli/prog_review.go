@@ -145,6 +145,7 @@ func (s *subject) reports(d *review.Document) error {
 			!workspace.Matches("test", r.Inputs, s.inputs) {
 			return artifact.ErrInvalid
 		}
+		s.inputs[workspace.InResult] = r.ResultHash
 		d.Test = &r
 	}
 	return nil

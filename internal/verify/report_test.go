@@ -9,6 +9,7 @@ import (
 	"github.com/whynpc9/dbark/internal/capture"
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/prog/deploy"
 )
 
 func TestReportVersionAndLossDisclosure(t *testing.T) {
@@ -25,6 +26,7 @@ func TestReportVersionAndLossDisclosure(t *testing.T) {
 		{"previous with scope", Report{FormatVersion: 3, Conclusion: "passed", LossReport: []Loss{}}, true, true},
 		{"previous with structure", Report{FormatVersion: 4, Conclusion: "passed", LossReport: []Loss{}}, true, true},
 		{"previous with generators", Report{FormatVersion: 5, Conclusion: "passed", LossReport: []Loss{}}, true, true},
+		{"previous with views", Report{FormatVersion: 8, Conclusion: "passed", LossReport: []Loss{}}, true, true},
 		{"previous with protected fingerprints", Report{FormatVersion: 6, Conclusion: "passed", LossReport: []Loss{}}, true, true},
 		{"new without conclusion", Report{FormatVersion: FormatVersion, LossReport: []Loss{}}, false, false},
 		{"new without loss report", Report{FormatVersion: FormatVersion, Conclusion: "passed"}, false, false},
@@ -67,5 +69,22 @@ func TestReportVersionAndLossDisclosure(t *testing.T) {
 				t.Fatal("incorrect report compatibility")
 			}
 		})
+	}
+}
+
+func TestProgramScopeRequiresItsOwnReportVersion(t *testing.T) {
+	p := plan.Plan{Contract: plan.Contract{FormatVersion: plan.ViewVersion}}
+	r := newReport(load.Run{}, p, capture.Manifest{}).public([]byte("test"))
+	r.FormatVersion = viewVersion
+	if !r.compatibleWith(p) {
+		t.Fatal("view report rejected")
+	}
+	r.Programmability = &deploy.Checklist{FormatVersion: deploy.ReportVersion, Objects: []deploy.Object{}}
+	if r.compatibleWith(p) {
+		t.Fatal("program evidence on an older report")
+	}
+	r.FormatVersion = FormatVersion
+	if !r.compatibleWith(p) {
+		t.Fatal("current format rejected")
 	}
 }
