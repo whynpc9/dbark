@@ -24,6 +24,12 @@ type Expected struct {
 // would leave its own database there.
 func anonymous(o inventory.Object) (string, error) {
 	o.StableID = ""
+	if o.Kind == inventory.Trigger && o.Trigger != nil {
+		// The caller checked each parent id against its own database.
+		info := *o.Trigger
+		info.TableID = ""
+		o.Trigger = &info
+	}
 	o.Dependencies = slices.Clone(o.Dependencies)
 	for i := range o.Dependencies {
 		o.Dependencies[i].StableID = ""
@@ -50,6 +56,13 @@ func matches(ctx context.Context, db *sql.DB, want Expected) error {
 		i := slices.IndexFunc(live.Objects, func(l inventory.Object) bool { return l.Key() == o.Key() })
 		if i < 0 {
 			return ErrDefinition
+		}
+		if o.Kind == inventory.Trigger {
+			parent, left := want.Inventory.TriggerParent(o)
+			other, right := live.TriggerParent(live.Objects[i])
+			if !left || !right || parent.Kind != other.Kind || !live.Complete {
+				return ErrDefinition
+			}
 		}
 		a, errA := anonymous(o)
 		b, errB := anonymous(live.Objects[i])

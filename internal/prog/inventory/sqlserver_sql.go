@@ -6,7 +6,7 @@ SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')), DB_NAME(), CONVERT(n
     CASE WHEN EXISTS (SELECT 1 FROM sys.database_permissions p JOIN sys.user_token u ON u.principal_id=p.grantee_principal_id
         WHERE p.state='D' AND p.class IN (0,1,3,6) AND p.permission_name='VIEW DEFINITION') THEN 1 ELSE 0 END,
     d.compatibility_level, CONVERT(nvarchar(128),d.collation_name), d.is_recursive_triggers_on, d.is_read_committed_snapshot_on,
-    CONVERT(bit,COALESCE((SELECT CONVERT(int,value_in_use) FROM sys.configurations WHERE name='nested triggers'),1))
+    CONVERT(bit,(SELECT CONVERT(int,value_in_use) FROM sys.configurations WHERE name='nested triggers'))
 FROM sys.databases d WHERE d.database_id=DB_ID()`
 
 // The kinds match internal/catalog, so that both derive the same stable id.
