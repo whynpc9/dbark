@@ -7,8 +7,8 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/config"
+	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/sandbox"
-	"github.com/whynpc9/dbark/internal/prog/workspace"
 )
 
 // progSandboxInit is an operator command. It needs the migration account and
@@ -28,7 +28,10 @@ func progSandboxInit(c *progCall) int {
 		fmt.Fprintln(c.stderr, "the configuration has no programs section")
 		return Usage
 	}
-	root, err := workspace.Open(c.dir)
+	if err := c.lock(locks.Sandbox, locks.Exclusive); err != nil {
+		return c.fail(err, Unsafe)
+	}
+	root, err := c.openRoot(locks.Exclusive)
 	if err != nil {
 		return c.fail(err, Unsafe)
 	}
@@ -76,7 +79,10 @@ func progSandboxCleanup(c *progCall) int {
 		fmt.Fprintln(c.stderr, err)
 		return Usage
 	}
-	root, err := workspace.Open(c.dir)
+	if err := c.lock(locks.Sandbox, locks.Exclusive); err != nil {
+		return c.fail(err, Unsafe)
+	}
+	root, err := c.openRoot(locks.Shared)
 	if err != nil {
 		return c.fail(err, Unsafe)
 	}

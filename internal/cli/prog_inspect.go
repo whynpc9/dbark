@@ -8,6 +8,7 @@ import (
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
+	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
 	"github.com/whynpc9/dbark/internal/source"
 )
@@ -27,6 +28,10 @@ func progInspect(c *progCall) int {
 	result, code := c.readSource(cfg)
 	if code != OK {
 		return code
+	}
+	c.creates = true
+	if err := c.lockRoot(locks.Exclusive); err != nil {
+		return c.fail(err, Unsafe)
 	}
 	root, err := workspace.Publish(c.dir, result.Inventory)
 	if err != nil {

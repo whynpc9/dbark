@@ -17,13 +17,16 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/catalog"
 )
 
 // FormatVersion covers both manifests, the file layout and the states.
-const FormatVersion = 1
+// Version 2 added the holder. Version 1 is still read, and the next command
+// that writes the directory stores it as version 2.
+const FormatVersion = 2
 
 const tempPrefix = ".dbark-"
 
@@ -36,7 +39,10 @@ type manifest struct {
 	Files         map[string]string `json:"files"`
 	Pending       map[string]string `json:"pending,omitempty"` // empty means removed
 	Data          json.RawMessage   `json:"data"`
-	Hash          string            `json:"manifest_hash"`
+	// Holder only coordinates writers. It is left out of the hash, so no
+	// evidence can ever depend on it.
+	Holder *Holder `json:"holder,omitempty"`
+	Hash   string  `json:"manifest_hash"`
 }
 
 func (m manifest) sum() (string, error) {
@@ -71,39 +77,67 @@ type sealed struct {
 	recovered bool // the last writer stopped between two files
 }
 
-// open checks the manifest and every owned file. A second try covers another
-// dbark process that is between two writes.
-func open(root *os.Root, name, kind string, owned func(string) bool, data any) (*sealed, error) {
-	s, err := openOnce(root, name, kind, owned, data)
-	if err != nil {
-		s, err = openOnce(root, name, kind, owned, data)
+// open checks the manifest and every owned file. It needs no lock: a writer
+// publishes the manifest before it touches a file, so a failed check counts
+// only if the manifest is still the one that the check started from.
+func open[T any](root *os.Root, name, kind string, owned func(string) bool, data *T) (*sealed, error) {
+	var last []byte
+	for range 100 {
+		text, err := ReadOwned(root, name)
+		if err != nil || last != nil && string(text) == string(last) {
+			break
+		}
+		s, pending, err := openOnce(root, name, kind, owned, data, text)
+		if err == nil {
+			return s, nil
+		}
+		if last = text; pending {
+			// A file may have been replaced in the middle of its check.
+			last = nil
+			time.Sleep(time.Millisecond)
+		}
 	}
-	return s, err
+	return nil, artifact.ErrInvalid
 }
 
-func openOnce(root *os.Root, name, kind string, owned func(string) bool, data any) (*sealed, error) {
-	text, err := artifact.ReadPrivateAt(root, name, catalog.MaxBytes)
-	s := &sealed{root: root, name: name}
-	if err != nil || artifact.Decode(text, &s.manifest) != nil || s.FormatVersion != FormatVersion || s.Kind != kind || s.Files == nil {
-		return nil, artifact.ErrInvalid
+// ReadOwned reads a file that dbark replaces as a whole. It tries again,
+// because another command can do that in the middle of the checks. The pause
+// covers a slow unlink, during which the name leads to a file without links.
+func ReadOwned(root *os.Root, name string) (text []byte, err error) {
+	for i := range 20 {
+		time.Sleep(time.Duration(i) * time.Millisecond)
+		if text, err = artifact.ReadPrivateAt(root, name, catalog.MaxBytes); err == nil || errors.Is(err, os.ErrNotExist) {
+			break
+		}
 	}
-	if sum, err := s.sum(); err != nil || sum != s.Hash || artifact.Decode(s.Data, data) != nil {
-		return nil, artifact.ErrInvalid
+	return text, err
+}
+
+func openOnce[T any](root *os.Root, name, kind string, owned func(string) bool, data *T, text []byte) (_ *sealed, pending bool, _ error) {
+	s := &sealed{root: root, name: name}
+	if artifact.Decode(text, &s.manifest) != nil || s.FormatVersion < 1 || s.FormatVersion > FormatVersion || s.Kind != kind || s.Files == nil ||
+		s.Holder != nil && (s.FormatVersion < 2 || name != MetaFile || !validClaimID(s.Holder.ClaimID)) {
+		return nil, pending, artifact.ErrInvalid
+	}
+	pending = len(s.Pending) > 0
+	var fresh T // an earlier try may have left its own keys in data
+	if sum, err := s.sum(); err != nil || sum != s.Hash || artifact.Decode(s.Data, &fresh) != nil {
+		return nil, pending, artifact.ErrInvalid
 	}
 	// The hash ignores layout. The file itself may not change either.
 	if exact, err := s.encode(); err != nil || string(exact) != string(text) {
-		return nil, artifact.ErrInvalid
+		return nil, pending, artifact.ErrInvalid
 	}
 	for file := range s.Files {
 		if !owned(file) {
-			return nil, artifact.ErrInvalid
+			return nil, pending, artifact.ErrInvalid
 		}
 	}
 	s.recovered = len(s.Pending) > 0
 	for file, sum := range s.Pending {
 		got, err := s.digest(file)
 		if err != nil || !owned(file) || got != sum && got != s.Files[file] {
-			return nil, artifact.ErrInvalid
+			return nil, pending, artifact.ErrInvalid
 		}
 		if got == "" {
 			delete(s.Files, file)
@@ -112,11 +146,18 @@ func openOnce(root *os.Root, name, kind string, owned func(string) bool, data an
 		}
 	}
 	for file, sum := range s.Files {
+		if _, ok := s.Pending[file]; ok {
+			continue // it may change again while the writer goes on
+		}
 		if got, err := s.digest(file); err != nil || got != sum {
-			return nil, artifact.ErrInvalid
+			return nil, pending, artifact.ErrInvalid
 		}
 	}
-	return s, s.noStrangers(owned)
+	if err := s.noStrangers(owned); err != nil {
+		return nil, pending, err
+	}
+	*data = fresh
+	return s, pending, nil
 }
 
 // digest is empty for a missing file.
@@ -169,6 +210,9 @@ func (s *sealed) noStrangers(owned func(string) bool) error {
 		}
 		for _, e := range entries {
 			file := path.Join(dir, e.Name())
+			if _, ok := s.Pending[file]; ok {
+				continue
+			}
 			if dir != "." {
 				if _, ok := s.Files[file]; !ok {
 					return artifact.ErrInvalid
@@ -202,6 +246,7 @@ var ownedDirs = []string{"results", "plan", "profile"}
 // commit replaces, creates or removes (nil) owned files and then the manifest.
 func (s *sealed) commit(files map[string][]byte, data any) error {
 	next := s.manifest
+	next.FormatVersion = FormatVersion
 	next.Files, next.Pending = maps.Clone(s.Files), map[string]string{}
 	if next.Files == nil {
 		next.Files = map[string]string{}
@@ -221,7 +266,7 @@ func (s *sealed) commit(files map[string][]byte, data any) error {
 		return err
 	}
 	if s.Hash == "" { // a new directory has no older state to describe
-		next.FormatVersion, next.Data = FormatVersion, text
+		next.Data = text
 	}
 	if len(changed) > 0 {
 		// The data keeps describing the old files until all are written.
@@ -251,7 +296,7 @@ func (s *sealed) publish(m *manifest) error {
 	if m.Hash, err = m.sum(); err != nil {
 		return err
 	}
-	if m.Hash == s.Hash {
+	if m.Hash == s.Hash && m.Holder == s.Holder {
 		return nil
 	}
 	text, err := m.encode()
@@ -287,8 +332,20 @@ func replace(root *os.Root, file string, data []byte) error {
 }
 
 // readAgent reads a file that the agent owns. Its mode may be anything, but
-// it must be a plain file in the workspace itself.
-func readAgent(root *os.Root, name string, limit int64) ([]byte, error) {
+// it must be a plain file in the workspace itself. Editors often save by
+// renaming, so a file that was just replaced is looked at again.
+func readAgent(root *os.Root, name string, limit int64) (data []byte, err error) {
+	for range 20 {
+		if data, err = readAgentOnce(root, name, limit); !errors.Is(err, errReplaced) {
+			return data, err
+		}
+	}
+	return nil, artifact.ErrInvalid
+}
+
+var errReplaced = errors.New("file was replaced while it was opened")
+
+func readAgentOnce(root *os.Root, name string, limit int64) ([]byte, error) {
 	st, err := root.Lstat(name)
 	if err != nil {
 		return nil, err
@@ -305,7 +362,7 @@ func readAgent(root *os.Root, name string, limit int64) ([]byte, error) {
 	}
 	defer f.Close()
 	if now, err := f.Stat(); err != nil || !os.SameFile(st, now) {
-		return nil, artifact.ErrInvalid
+		return nil, errReplaced
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err == nil && int64(len(data)) > limit {
