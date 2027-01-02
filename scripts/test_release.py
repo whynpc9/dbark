@@ -2,6 +2,7 @@
 
 import io
 import json
+import re
 import shutil
 import tarfile
 import tempfile
@@ -49,6 +50,17 @@ class QualificationTest(unittest.TestCase):
             set(release.SKILLS),
         )
         self.assertIn("docs/prog-skills.md", files)
+        source = (release.ROOT / "docs/prog.md").read_text()
+        packaged = files["docs/prog.md"].decode()
+        for name in ("prog-procedures.md", "prog-triggers.md"):
+            with self.subTest(manual=name):
+                self.assertIn("docs/" + name, files)
+                pattern = r"\]\((" + re.escape(name) + r"(?:#[^\s)]*)?)\)"
+                links = re.findall(pattern, source)
+                self.assertIn(name, links)
+                self.assertTrue(any("#" in link for link in links))
+                self.assertEqual(re.findall(pattern, packaged), links)
+        self.assertEqual(set(manifest["profile_ids"]), set(release.CARDS))
         self.assertFalse(any("benchmarks/" in p for p in files))
         for p, checksum in manifest["sha256"].items():
             self.assertEqual(checksum, release.digest(files[p]))
@@ -57,7 +69,9 @@ class QualificationTest(unittest.TestCase):
     def test_skill_bundle_rejects_stale_or_unverified_references(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d).resolve()
-            for folder in ("skills", "evidence/programmability/dm8"):
+            shutil.copytree(release.ROOT / "skills", root / "skills")
+            for target in sorted(set(release.CARDS.values())):
+                folder = Path("evidence/programmability") / target
                 shutil.copytree(release.ROOT / folder, root / folder)
             entry = root / "skills/dbark-prog/SKILL.md"
             card = root / "skills/dbark-prog-translate/references/tsql-to-dm8.md"
