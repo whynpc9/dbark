@@ -1,0 +1,326 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/prog/inventory"
+	"github.com/whynpc9/dbark/internal/prog/locks"
+	"github.com/whynpc9/dbark/internal/prog/progctx"
+	"github.com/whynpc9/dbark/internal/prog/queue"
+	"github.com/whynpc9/dbark/internal/prog/sandbox"
+	"github.com/whynpc9/dbark/internal/prog/triage"
+	"github.com/whynpc9/dbark/internal/prog/workspace"
+)
+
+// peek derives the state of an object like open does, but takes no lock and
+// writes nothing. Closing it does not close the prog directory.
+func (b *contextBuilder) peek(registry *sandbox.Registry, id string) (*subject, error) {
+	s := &subject{root: b.root, builder: b, dialect: b.dialect, registry: registry, peek: true}
+	o, ok := b.root.Inventory.Find(id)
+	if !ok {
+		return nil, artifact.ErrInvalid
+	}
+	var err error
+	if s.space, err = b.root.Workspace(o); err == nil {
+		err = s.refresh()
+	}
+	if err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// survey is one look at the whole run.
+type survey struct {
+	root     *workspace.Root
+	builder  *contextBuilder // nil until a plan is bound
+	registry *sandbox.Registry
+	*queue.Queue
+}
+
+// survey derives the state of every object from its files. The stored states
+// are not used, because an input may have changed since a command last ran.
+func (c *progCall) survey(root *workspace.Root) (*survey, error) {
+	v := &survey{root: root}
+	if root.Triage == nil {
+		return nil, workspace.ErrNotTriaged
+	}
+	var err error
+	if v.builder, err = newContextBuilder(root); err != nil && !errors.Is(err, workspace.ErrNotBound) {
+		return nil, err
+	}
+	if v.registry, err = sandbox.Load(root); err != nil && !errors.Is(err, sandbox.ErrNotAdmitted) {
+		return nil, err
+	}
+	items := root.Triage.Items
+	entries, errs := make([]queue.Entry, len(items)), make([]error, len(items))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), 16) {
+		wg.Go(func() {
+			for c.ctx.Err() == nil {
+				i := int(next.Add(1)) - 1
+				if i >= len(items) {
+					return
+				}
+				entries[i], errs[i] = v.look(items[i])
+			}
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(append(errs, c.ctx.Err())...); err != nil {
+		return nil, err
+	}
+	v.Queue = queue.New(entries)
+	return v, nil
+}
+
+// look reports damage and limits of one object as part of its entry, so that
+// they never hide the rest of the queue.
+func (v *survey) look(item triage.Item) (queue.Entry, error) {
+	e := queue.Entry{Item: item, State: workspace.Pending, Reason: "no_workspace", Workspace: v.root.Exists(item.StableID)}
+	switch item.Verdict {
+	case triage.Blocked:
+		e.State, e.Reason = workspace.Blocked, strings.Join(item.Reasons, ",")
+	case triage.Excluded:
+		e.State, e.Reason = workspace.Excluded, strings.Join(item.Reasons, ",")
+	}
+	if !e.Workspace {
+		if v.builder != nil {
+			e.Blockers = kindBlocker(v.builder.dialect, item.Kind)
+		}
+		return e, nil
+	}
+	if v.builder == nil {
+		return e, artifact.ErrInvalid // init binds the plan first
+	}
+	s, err := v.builder.peek(v.registry, item.StableID)
+	switch {
+	case errors.Is(err, progctx.ErrTooLarge):
+		e.Blockers = []progctx.Blocker{{Reason: "context_too_large"}}
+		return e, nil
+	case errors.Is(err, artifact.ErrInvalid), errors.Is(err, workspace.ErrTooLarge):
+		e.Invalid, e.State, e.Reason, e.Holder = true, workspace.Pending, "invalid_files", v.root.Holder(item.StableID)
+		return e, nil
+	case err != nil:
+		return e, err
+	}
+	defer s.Close()
+	e.State, e.Reason, e.Holder = s.space.State, s.space.Reason, s.space.Holder()
+	if e.Reason != workspace.SourceChanged {
+		e.Blockers = append(s.context.Blockers, kindBlocker(s.dialect, item.Kind)...)
+	}
+	return e, nil
+}
+
+func (v *survey) again(id string) error {
+	e, err := v.look(v.Entry(id).Item)
+	if err == nil {
+		v.Update(e)
+	}
+	return err
+}
+
+// command writes out what to run next.
+func (c *progCall) command(args ...string) string {
+	if c.dir != "prog" {
+		dir := c.dir
+		if strings.ContainsFunc(dir, func(r rune) bool {
+			return r == ' ' || r == '"' || r == '\'' || r == '$' || r == '&' || r == ';' || r == '`'
+		}) {
+			dir = strconv.Quote(dir)
+		}
+		args = append(args, "--dir", dir)
+	}
+	return "dbark prog " + strings.Join(args, " ")
+}
+
+// step is the command that continues an object, with its required flags.
+func (c *progCall) step(s workspace.State, reason, id, token string) string {
+	name := queue.Step(s, reason)
+	usage, _, _ := strings.Cut(c.usageOf(name), " [")
+	args := []string{name, strings.Replace(usage, "OBJECT", id, 1)}
+	if name != "context" {
+		args = append(args, "--claim", token)
+	}
+	return c.command(args...)
+}
+
+type nextResult struct {
+	stateResult
+	Kind     string         `json:"kind"`
+	Verdict  triage.Verdict `json:"verdict"`
+	Claim    string         `json:"claim"` // the token. It is printed once and stored nowhere
+	ClaimID  string         `json:"claim_id"`
+	Gate     string         `json:"next_gate,omitempty"`
+	Dir      string         `json:"workspace"`
+	Continue string         `json:"next_command,omitempty"`
+	Release  string         `json:"release_command"`
+}
+
+// progNext hands one object to the calling agent. The long look at all
+// objects runs without the queue lock. What it found is checked again under
+// the lock, so no two calls can take the same object.
+func progNext(c *progCall) int {
+	name := c.flags.String("as", "agent", "name that other people see")
+	if !c.parse(0, 1) || !plainText(*name) || len(*name) > 64 || c.claim != "" {
+		return c.misuse()
+	}
+	root, err := c.openRoot(locks.Shared)
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	defer root.Close()
+	var asked inventory.Object
+	if len(c.objects) > 0 {
+		if asked, err = root.Find(c.objects[0]); err != nil {
+			return c.fail(err, Unsafe)
+		}
+	}
+	v, err := c.survey(root)
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	if err := c.lock(locks.Queue, locks.Exclusive); err != nil {
+		return c.fail(err, Unsafe)
+	}
+	if asked.StableID != "" {
+		id := asked.StableID
+		if err := c.lock(id, locks.Exclusive); err != nil {
+			return c.fail(err, Unsafe)
+		}
+		if err := v.confirm(id); err != nil {
+			return c.fail(err, Unsafe)
+		}
+		if e := v.Entry(id); e.Holder != nil {
+			return c.fail(&workspace.ClaimedError{Holder: *e.Holder}, Blocked)
+		}
+		if !v.Claimable(id) {
+			i := c.item(v, id)
+			code := Blocked
+			if i.Queue == queue.Invalid {
+				code = Unsafe
+			}
+			return c.emit(struct {
+				Status string `json:"status"`
+				statusItem
+			}{"not_available", i}, i.text(), code)
+		}
+		return c.take(v, id, *name)
+	}
+	busy := 0
+	for _, id := range v.In(queue.Ready) {
+		if err := c.locks.Acquire(c.ctx, id, locks.Exclusive, 0, nil); err != nil {
+			var b *locks.BusyError
+			if !errors.As(err, &b) {
+				return c.fail(err, Unsafe)
+			}
+			busy++ // somebody works on it without a claim
+			continue
+		}
+		if err := v.confirm(id); err != nil {
+			return c.fail(err, Unsafe)
+		}
+		if v.Place(id) == queue.Ready {
+			return c.take(v, id, *name)
+		}
+		c.locks.Release(id)
+	}
+	// Nothing to hand out. The exit code says whether waiting can help.
+	counts := v.counts()
+	status, code := "queue_done", OK
+	switch {
+	case busy > 0 || counts[queue.Claimed] > 0:
+		status, code = "queue_waiting", Recoverable
+	case counts[queue.Invalid] > 0:
+		status, code = "queue_blocked", Unsafe
+	case len(v.All()) > counts[queue.Done]+counts[queue.Excluded]:
+		status, code = "queue_blocked", Blocked
+	}
+	return c.emit(struct {
+		Status string              `json:"status"`
+		Queue  map[queue.Place]int `json:"queue"`
+	}{status, counts}, status+": "+countText(counts), code)
+}
+
+// confirm looks again at an object and at what it needs.
+func (v *survey) confirm(id string) error {
+	for _, id := range append([]string{id}, v.Entry(id).Needs...) {
+		if err := v.again(id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// take needs the lock of the workspace.
+func (c *progCall) take(v *survey, id, name string) int {
+	s, err := v.builder.peek(v.registry, id)
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	defer s.Close()
+	host, _ := os.Hostname() // informative only
+	h, token := workspace.NewHolder(name, host)
+	if err := s.space.Claim(h); err != nil {
+		return c.fail(err, Unsafe)
+	}
+	r := nextResult{stateResult: s.state("claimed"), Kind: s.space.Kind, Verdict: s.space.Verdict.Verdict, Claim: token, ClaimID: h.ClaimID,
+		Dir: filepath.Join(c.dir, id), Release: c.command("release", id, "--claim", token)}
+	if g, ok := s.space.State.NextGate(); ok {
+		r.Gate = g.Name
+		r.Continue = c.step(s.space.State, s.space.Reason, id, token)
+	}
+	text := fmt.Sprintf("%s %s\nworkspace: %s\nclaim: %s\n", r.State, r.Name, r.Dir, token)
+	if r.Continue != "" {
+		text += "next: " + r.Continue + "\n"
+	}
+	return c.emit(r, text+"when done: "+r.Release, OK)
+}
+
+// progRelease gives an object back. An agent uses its token. After a crash
+// anybody can use the public id of the claim that they mean to end.
+func progRelease(c *progCall) int {
+	force := c.flags.String("force", "", "claim_id from prog status")
+	if !c.parse(1, 1) || (c.claim == "") == (*force == "") {
+		return c.misuse()
+	}
+	root, err := c.openRoot(locks.Shared)
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	defer root.Close()
+	o, err := root.Find(c.objects[0])
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	// A command that still runs on the object finishes first.
+	if err := c.lock(o.StableID, locks.Exclusive); err != nil {
+		return c.fail(err, Unsafe)
+	}
+	claim := *force
+	if c.claim != "" {
+		claim = workspace.ClaimID(c.claim)
+	}
+	h, err := root.Release(o.StableID, claim)
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	return c.emit(struct {
+		Status   string           `json:"status"`
+		StableID string           `json:"stable_id"`
+		Name     string           `json:"qualified_name"`
+		Forced   bool             `json:"forced"`
+		Holder   workspace.Holder `json:"holder"`
+	}{"released", o.StableID, o.QualifiedName, *force != "", h}, "released "+o.QualifiedName, OK)
+}

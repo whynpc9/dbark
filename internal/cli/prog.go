@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/lint"
+	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/progctx"
 	"github.com/whynpc9/dbark/internal/prog/sandbox"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
@@ -33,9 +35,12 @@ var progCommands = map[string]struct {
 	"compile":         {"OBJECT --config FILE", progCompile},
 	"sandbox init":    {"--config FILE", progSandboxInit},
 	"sandbox cleanup": {"--config FILE [--yes --expected-cleanup-hash SHA256]", progSandboxCleanup},
+	"next":            {"[OBJECT] [--as NAME]", progNext},
+	"release":         {"OBJECT --claim TOKEN | OBJECT --force CLAIM_ID", progRelease},
+	"status":          {"[OBJECT ...] [--limit N]", progStatus},
 }
 
-const progUsage = "usage: dbark prog inspect | triage | exclude | workspace init | context | lint | compile | sandbox init | sandbox cleanup [--dir DIR] [--json]"
+const progUsage = "usage: dbark prog inspect | triage | exclude | workspace init | context | lint | compile | sandbox init | sandbox cleanup | next | release | status [--dir DIR] [--wait DURATION] [--json]"
 
 // progCall is one invocation: its streams, common flags and object names.
 type progCall struct {
@@ -48,6 +53,7 @@ type progCall struct {
 	dir            string
 	json           bool
 	objects        []string
+	progLocks
 }
 
 func prog(args []string, stdin *os.File, stdout, stderr io.Writer) int {
@@ -67,6 +73,9 @@ func prog(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		c.flags.SetOutput(io.Discard)
 		c.flags.StringVar(&c.dir, "dir", "prog", "prog directory")
 		c.flags.BoolVar(&c.json, "json", false, "write one JSON document")
+		c.lockFlags()
+		c.usageOf = func(name string) string { return progCommands[name].usage }
+		defer c.unlock()
 		return cmd.run(c)
 	}
 	if name == "exclude" {
@@ -90,11 +99,11 @@ func (c *progCall) parse(min, max int) bool {
 		c.objects = append(c.objects, c.flags.Arg(0))
 		rest = c.flags.Args()[1:]
 	}
-	return c.dir != "" && len(c.objects) >= min && (max < 0 || len(c.objects) <= max)
+	return c.dir != "" && c.wait >= 0 && c.wait <= maxWait && len(c.objects) >= min && (max < 0 || len(c.objects) <= max)
 }
 
 func (c *progCall) misuse() int {
-	fmt.Fprintf(c.stderr, "usage: dbark prog %s %s [--dir DIR] [--json]\n", c.name, c.usage)
+	fmt.Fprintf(c.stderr, "usage: dbark prog %s %s [--claim TOKEN] [--wait DURATION] [--dir DIR] [--json]\n", c.name, c.usage)
 	return Usage
 }
 
@@ -114,6 +123,9 @@ func (c *progCall) emit(result any, text string, code int) int {
 
 // fail explains an error without driver text, which can quote SQL.
 func (c *progCall) fail(err error, fallback int) int {
+	if code, ok := c.refused(err); ok {
+		return code
+	}
 	var verdict *workspace.VerdictError
 	for _, known := range []struct {
 		err  error
@@ -154,42 +166,70 @@ type subject struct {
 	target   []byte
 	oversize bool
 	inputs   workspace.Inputs
+	// peek derives everything in memory. Such a subject needs no lock.
+	peek bool
+	done func()
 }
 
 func (s *subject) Close() {
-	s.space.Close()
-	s.root.Close()
+	if s.space != nil {
+		s.space.Close()
+	}
+	if s.done != nil {
+		s.done()
+	}
 }
 
-// open is the common start of every command about one object. It verifies the
+// open is the common start of every command about one object. It locks the
+// workspace against other writers, verifies the
 // directory, derives outline and context again from the inventory, plan and
 // profile, and moves the state back if any input changed.
 func (c *progCall) open(name string) (*subject, error) {
-	root, err := workspace.Open(c.dir)
+	root, err := c.openRoot(locks.Shared)
 	if err != nil {
 		return nil, err
 	}
-	s := &subject{root: root}
-	if err := s.load(name); err != nil {
-		if s.space != nil {
-			s.space.Close()
-		}
-		root.Close()
+	s := &subject{root: root, done: func() { root.Close() }}
+	if err := c.load(s, name); err != nil {
+		s.Close()
 		return nil, err
 	}
 	return s, nil
 }
 
-func (s *subject) load(name string) error {
+// openIn is open for a command that goes through many objects. Reading the
+// plan and the inventory again for each would take minutes in a large run.
+func (c *progCall) openIn(builder *contextBuilder, name string) (*subject, error) {
+	s := &subject{root: builder.root, builder: builder, done: func() {}}
+	if err := c.load(s, name); err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (c *progCall) load(s *subject, name string) error {
 	o, err := s.root.Find(name)
 	if err != nil {
 		return err
 	}
+	if err := c.lock(o.StableID, locks.Exclusive); err != nil {
+		return err
+	}
+	closeRoot := s.done
+	s.done = func() { closeRoot(); c.locks.Release(o.StableID) }
 	if s.space, err = s.root.Workspace(o); err != nil {
 		return err
 	}
-	if s.builder, err = newContextBuilder(s.root); err != nil {
-		return err
+	if !c.passive {
+		if err := s.space.Admit(c.claim); err != nil {
+			return err
+		}
+	}
+	if s.builder == nil {
+		if s.builder, err = newContextBuilder(s.root); err != nil {
+			return err
+		}
 	}
 	s.dialect = s.builder.dialect
 	if s.registry, err = sandbox.Load(s.root); err != nil && !errors.Is(err, sandbox.ErrNotAdmitted) {
@@ -204,6 +244,7 @@ func (s *subject) load(name string) error {
 // refresh recomputes the owned inputs. A source that changed since the
 // workspace was made keeps its old files until workspace init.
 func (s *subject) refresh() error {
+	var overlay workspace.Inputs
 	source, err := s.space.Read(workspace.SourceFile)
 	if err != nil {
 		return err
@@ -213,7 +254,9 @@ func (s *subject) refresh() error {
 		if err != nil {
 			return err
 		}
-		if err := s.space.Derive(draft); err != nil {
+		if s.peek {
+			overlay = draft.Overlay()
+		} else if err := s.space.Derive(draft); err != nil {
 			return err
 		}
 		s.context = built
@@ -222,21 +265,33 @@ func (s *subject) refresh() error {
 	if s.oversize = errors.Is(err, workspace.ErrTooLarge); err != nil && !s.oversize {
 		return err
 	}
+	if s.peek {
+		if err := s.digest(overlay); err != nil {
+			return err
+		}
+		return s.space.Assess(s.inputs)
+	}
 	return s.gather()
 }
 
 func (s *subject) gather() error {
+	if err := s.digest(nil); err != nil {
+		return err
+	}
+	return s.space.Refresh(s.inputs)
+}
+
+func (s *subject) digest(overlay workspace.Inputs) error {
 	add := s.registry.Inputs(s.context)
+	maps.Copy(add, overlay)
 	add[workspace.InProfile], add[workspace.InLintRules] = s.root.ProfileID, s.dialect.Rules
 	target := s.target
 	if s.oversize {
 		target = []byte("oversize")
 	}
 	var err error
-	if s.inputs, err = s.space.Gather(target, add); err != nil {
-		return err
-	}
-	return s.space.Refresh(s.inputs)
+	s.inputs, err = s.space.Gather(target, add)
+	return err
 }
 
 // stateResult is the part that every object command reports.
@@ -269,10 +324,7 @@ func findingText(list []lint.Finding) string {
 
 // unsupported reports why no stage can run on this object yet.
 func (c *progCall) unsupported(s *subject) (int, bool) {
-	blockers := s.context.Blockers
-	if !containsString(s.dialect.Kinds, s.context.Target.Kind) {
-		blockers = append(blockers, progctx.Blocker{Reason: "object_kind_not_supported", Name: s.context.Target.Kind})
-	}
+	blockers := append(s.context.Blockers, kindBlocker(s.dialect, s.context.Target.Kind)...)
 	if len(blockers) == 0 {
 		return OK, false
 	}
@@ -284,6 +336,13 @@ func (c *progCall) unsupported(s *subject) (int, bool) {
 		stateResult
 		Blockers []progctx.Blocker `json:"blockers"`
 	}{s.state("blocked"), blockers}, text, Blocked), true
+}
+
+func kindBlocker(d lint.Dialect, kind string) []progctx.Blocker {
+	if containsString(d.Kinds, kind) {
+		return nil
+	}
+	return []progctx.Blocker{{Reason: "object_kind_not_supported", Name: kind}}
 }
 
 func containsString(list []string, s string) bool {

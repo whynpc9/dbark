@@ -24,6 +24,9 @@ const (
 	Excluded   State = "excluded"
 )
 
+// SourceChanged is the reason of a workspace that init has to refresh.
+const SourceChanged = "source_changed"
+
 // Inputs are digests of everything a stage depends on. A missing one is the
 // empty string and only equals another missing one.
 type Inputs map[string]string
@@ -63,6 +66,24 @@ type Evidence struct {
 	Inputs Inputs    `json:"inputs"`
 	Result string    `json:"result_file"`
 	At     time.Time `json:"at"`
+}
+
+// rank is the number of gates that a state has passed.
+func rank(s State) int {
+	return slices.IndexFunc(Stages, func(x Stage) bool { return x.State == s }) + 1
+}
+
+// Reached reports whether a state has passed the gate that leads to another.
+func (s State) Reached(gate State) bool { return rank(gate) > 0 && rank(s) >= rank(gate) }
+
+// NextGate is the gate that an agent has to pass next. There is none once
+// only a person can continue: approval and everything behind it.
+func (s State) NextGate() (Stage, bool) {
+	n := rank(s)
+	if n == len(Stages) || slices.Contains([]State{Approved, Deployed, VerifiedAfterDeploy}, Stages[n].State) {
+		return Stage{}, false
+	}
+	return Stages[n], true
 }
 
 func stage(name string) Stage {

@@ -10,7 +10,7 @@ import (
 
 	"github.com/charmbracelet/x/term"
 
-	"github.com/whynpc9/dbark/internal/prog/workspace"
+	"github.com/whynpc9/dbark/internal/prog/locks"
 )
 
 // progExclude is the only way to drop an object from scope. It needs a
@@ -27,11 +27,11 @@ func progExclude(c *progCall) int {
 		fmt.Fprintln(c.stderr, "prog exclude requires an interactive terminal. It cannot be confirmed by a script")
 		return Usage
 	}
-	root, err := workspace.Open(c.dir)
+	root, err := c.openRoot(locks.Shared)
 	if err != nil {
 		return c.fail(err, Unsafe)
 	}
-	defer root.Close()
+	defer func() { root.Close() }()
 	o, err := root.Find(c.objects[0])
 	if err != nil {
 		return c.fail(err, Unsafe)
@@ -39,6 +39,13 @@ func progExclude(c *progCall) int {
 	if _, err := root.Verdict(o.StableID); err != nil {
 		return c.fail(err, Unsafe)
 	}
+	before, err := o.Digest()
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	// Nobody has to wait for the answer. It counts for the object as shown.
+	root.Close()
+	c.locks.Release(locks.Root)
 	fmt.Fprintf(prompt, "Exclude %s (%s) from the migration?\nIt will not exist on the target, and everything that needs it becomes blocked.\nReason: %s\n", o.QualifiedName, o.Kind, *reason)
 	if *app != "" {
 		fmt.Fprintf(prompt, "Moves to the application: %s\n", *app)
@@ -48,6 +55,16 @@ func progExclude(c *progCall) int {
 	if err != nil || strings.TrimRight(line, "\r\n") != o.QualifiedName {
 		fmt.Fprintln(prompt, "not confirmed, nothing changed")
 		return Usage
+	}
+	again, err := c.openRoot(locks.Exclusive)
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	root = again
+	now, _ := root.Inventory.Find(o.StableID)
+	if digest, err := now.Digest(); err != nil || digest != before {
+		fmt.Fprintln(c.stderr, "the object changed while you were asked. Nothing was excluded")
+		return Unsafe
 	}
 	ex := root.Exclusions
 	if err := ex.Add(o, *reason, *app, time.Now()); err != nil {

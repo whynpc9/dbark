@@ -205,7 +205,7 @@ func (w *Workspace) current(in Inputs) (State, string, error) {
 	case w.Verdict.Verdict == triage.Excluded:
 		return Excluded, strings.Join(w.Verdict.Reasons, ","), nil
 	case digest != w.ObjectDigest:
-		return Pending, "source_changed", nil
+		return Pending, SourceChanged, nil
 	case w.Verdict.Verdict == triage.Blocked:
 		return Blocked, strings.Join(w.Verdict.Reasons, ","), nil
 	}
@@ -213,19 +213,27 @@ func (w *Workspace) current(in Inputs) (State, string, error) {
 	return state, reason, nil
 }
 
+// Assess updates the state in memory only. It lets a command look at a
+// workspace that another command may be writing.
+func (w *Workspace) Assess(in Inputs) error {
+	state, reason, err := w.current(in)
+	if err == nil {
+		w.State, w.Reason = state, reason
+	}
+	return err
+}
+
 // Refresh stores the state that follows from the current inputs.
 func (w *Workspace) Refresh(in Inputs) error {
-	state, reason, err := w.current(in)
-	if err != nil {
+	if err := w.Assess(in); err != nil {
 		return err
 	}
-	w.State, w.Reason = state, reason
 	return w.seal.commit(nil, w.Meta)
 }
 
 // Workable refuses objects that no stage may process.
 func (w *Workspace) Workable() error {
-	if w.State == Pending && w.Reason == "source_changed" {
+	if w.State == Pending && w.Reason == SourceChanged {
 		return ErrStale
 	}
 	if w.State == Blocked || w.State == Excluded {
@@ -267,6 +275,11 @@ func (w *Workspace) Record(name string, passed bool, in Inputs, report any) erro
 		return err
 	}
 	return w.seal.commit(files, w.Meta)
+}
+
+// Overlay returns the digests that the owned inputs would have after Derive.
+func (d Draft) Overlay() Inputs {
+	return Inputs{InSource: artifact.SHA256(d.Source), InOutline: artifact.SHA256(d.Outline), InContext: artifact.SHA256(d.Context)}
 }
 
 // Derive replaces the owned inputs with freshly computed ones. Unchanged

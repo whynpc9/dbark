@@ -7,6 +7,7 @@ import (
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/profile"
+	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/sandbox"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
 )
@@ -22,6 +23,11 @@ func progCompile(c *progCall) int {
 	if err != nil {
 		fmt.Fprintln(c.stderr, err)
 		return Usage
+	}
+	// The sandbox comes first. A compile that waits for it must not keep the
+	// prog directory or a workspace from others.
+	if err := c.lock(locks.Sandbox, locks.Exclusive); err != nil {
+		return c.fail(err, Unsafe)
 	}
 	s, err := c.open(c.objects[0])
 	if err != nil {
@@ -96,13 +102,18 @@ func (c *progCall) job(s *subject, namespace string) (sandbox.Job, error) {
 		if !s.root.Exists(r.StableID) {
 			return j, sandbox.ErrDependency
 		}
-		need, err := c.open(r.StableID)
+		// Another agent may hold the routine. Look at it without writing.
+		need, err := s.builder.peek(s.registry, r.StableID)
 		if err != nil {
 			return j, err
 		}
 		state, sum := need.space.State, need.inputs[workspace.InTarget]
+		err = need.space.Workable()
 		need.Close()
-		if state != workspace.Compiled {
+		if err != nil {
+			return j, err
+		}
+		if !state.Reached(workspace.Compiled) {
 			return j, sandbox.ErrDependency
 		}
 		j.Routines = append(j.Routines, sandbox.RoutineSpec{StableID: r.StableID, Name: r.Name, SQLSHA256: sum})

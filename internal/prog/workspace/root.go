@@ -125,8 +125,9 @@ func (r *Root) load() error {
 		}
 		t, err := triage.Check(text, r.Inventory, r.Exclusions)
 		if err != nil && r.seal.recovered {
-			// Only some of its inputs were replaced. It can be computed again.
-			return r.seal.commit(map[string][]byte{TriageFile: nil}, r.data)
+			// Only some of its inputs were replaced. The next triage or
+			// inspect computes it again. Readers must not write here.
+			return nil
 		}
 		if err != nil {
 			return err
@@ -167,7 +168,7 @@ func Publish(dir string, inv inventory.Inventory) (*Root, error) {
 	}
 	r.data.Source = inv.Source
 	files := map[string][]byte{InventoryFile: text}
-	if r.Inventory.InventoryHash != inv.InventoryHash {
+	if r.Triage == nil || r.Inventory.InventoryHash != inv.InventoryHash {
 		files[TriageFile] = nil
 	}
 	if err := errors.Join(r.seal.commit(files, r.data), r.load()); err != nil {

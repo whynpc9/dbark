@@ -10,6 +10,7 @@ import (
 	"github.com/whynpc9/dbark/internal/profile"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/lint"
+	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/progctx"
 	"github.com/whynpc9/dbark/internal/prog/triage"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
@@ -88,7 +89,10 @@ func progWorkspaceInit(c *progCall) int {
 		fmt.Fprintln(c.stderr, err)
 		return Usage
 	}
-	root, err := workspace.Open(c.dir)
+	// Everybody else has to wait: the plan may change under them. The
+	// operator refreshes owned files only, so claims do not matter here.
+	c.passive = true
+	root, err := c.openRoot(locks.Exclusive)
 	if err != nil {
 		return c.fail(err, Unsafe)
 	}
@@ -153,7 +157,7 @@ func progWorkspaceInit(c *progCall) int {
 		if err != nil {
 			return c.fail(err, Unsafe)
 		}
-		s, err := c.open(o.StableID)
+		s, err := c.openIn(builder, o.StableID)
 		if err != nil {
 			return c.fail(err, Unsafe)
 		}
@@ -182,6 +186,7 @@ func progContext(c *progCall) int {
 	if !c.parse(1, 1) {
 		return c.misuse()
 	}
+	c.passive = true // reading the context is no work on the object
 	s, err := c.open(c.objects[0])
 	if err != nil {
 		return c.fail(err, Unsafe)

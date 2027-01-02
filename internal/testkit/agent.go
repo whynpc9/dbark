@@ -17,8 +17,40 @@ type Agent struct {
 	Prog   string // prog directory below Dir
 	Config string // configuration file for commands that use the sandbox
 	Env    []string
+	Claim  string // token of the object that this agent holds, if any
 	// Check sees all output, for example to search it for secrets.
 	Check func(testing.TB, Output)
+}
+
+// Task is what prog next handed out.
+type Task struct {
+	Status string `json:"status"`
+	ID     string `json:"stable_id"`
+	Name   string `json:"qualified_name"`
+	Claim  string `json:"claim"`
+	State  string `json:"state"`
+}
+
+// Next asks for work under a name. The returned agent holds the object, if
+// there was one, and passes its token to the gates.
+func (a Agent) Next(t testing.TB, name string) (Agent, Task, Output) {
+	t.Helper()
+	out := a.CLI(t, "next", "--as", name)
+	var task Task
+	if out.Stdout != "" && json.Unmarshal([]byte(out.Stdout), &task) != nil {
+		t.Fatalf("next: %+v", out)
+	}
+	a.Claim = task.Claim
+	return a, task, out
+}
+
+// Gate runs a command that changes the object, with the token if it has one.
+func (a Agent) Gate(t testing.TB, args ...string) Output {
+	t.Helper()
+	if a.Claim != "" {
+		args = append(args, "--claim", a.Claim)
+	}
+	return a.CLI(t, args...)
 }
 
 // Attempt is one draft and what the gates said about it. Compile is nil if
@@ -68,9 +100,9 @@ func (a Agent) Translate(t testing.TB, object string, drafts ...string) []Attemp
 	var out []Attempt
 	for _, sql := range drafts {
 		a.Write(t, object, "target.sql", sql)
-		try := Attempt{Lint: a.CLI(t, "lint", object)}
+		try := Attempt{Lint: a.Gate(t, "lint", object)}
 		if try.Lint.Code == 0 {
-			c := a.CLI(t, "compile", object, "--config", a.Config)
+			c := a.Gate(t, "compile", object, "--config", a.Config)
 			try.Compile = &c
 		}
 		out = append(out, try)
