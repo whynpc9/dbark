@@ -56,6 +56,7 @@ func TestFilesBesideTheEvidence(t *testing.T) {
 	for name, write := range map[string]func(*Workspace) error{
 		DiagnosisFile("target"): func(w *Workspace) error { return w.Diagnose("target", "new") },
 		WaiverFile:              func(w *Workspace) error { return w.Waive([]byte("{}")) },
+		ReadonlyApprovalFile:    func(w *Workspace) error { return w.AuthorizeReadonly([]byte("{}")) },
 	} {
 		// A directory in its place stops the replacement half way.
 		path := filepath.Join(dir, filepath.FromSlash(name))

@@ -16,6 +16,7 @@ import (
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/lint"
 	"github.com/whynpc9/dbark/internal/prog/progctx"
+	"github.com/whynpc9/dbark/internal/prog/readonly"
 	"github.com/whynpc9/dbark/internal/prog/review"
 	"github.com/whynpc9/dbark/internal/prog/samples"
 	"github.com/whynpc9/dbark/internal/prog/sandbox"
@@ -75,7 +76,8 @@ func versionInfo(verbose bool) versionResult {
 			"prog_plan": deploy.PlanVersion, "prog_deployment": deploy.ProofVersion, "prog_report": deploy.ReportVersion,
 			"prog_review": review.DocumentVersion, "prog_approval": review.Version, "prog_provenance": review.ProvenanceVersion,
 			"prog_disposition": review.DispositionVersion, "prog_difference_catalog": review.CatalogVersion,
-			"prog_case": difftest.CaseVersion, "prog_test": difftest.ReportVersion, "prog_diagnosis": difftest.DiagnosisVersion, "prog_waivers": difftest.WaiverVersion, "prog_twin": twin.RegistrationVersion}
+			"prog_case": difftest.CaseVersion, "prog_test": difftest.ReportVersion, "prog_diagnosis": difftest.DiagnosisVersion, "prog_waivers": difftest.WaiverVersion, "prog_twin": twin.RegistrationVersion,
+			"prog_readonly_approval": readonly.ApprovalVersion}
 	}
 	return v
 }

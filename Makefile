@@ -107,6 +107,12 @@ integration-prog-test:
 integration-prog-deploy:
 	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -parallel=1 -timeout=12m -v -run 'TestDeployPrograms' ./cmd/dbark
 
+# Dedicated source guards, and an approved SQL Server to DM8 test.
+.PHONY: integration-prog-readonly
+integration-prog-readonly:
+	DBARK_INTEGRATION=1 go test -mod=readonly -count=1 -timeout=4m -v -run '^TestReadonly' ./internal/prog/readonly
+	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -timeout=10m -v -run '^TestReadonly' ./cmd/dbark
+
 integration-kingbasees:
 	DBARK_KINGBASEES_INTEGRATION=1 python3 scripts/with-gokb.py go test -tags=kingbasees -mod=readonly -count=1 -timeout=10m -v ./cmd/adapter-probe ./internal/target/sqlprobe
 

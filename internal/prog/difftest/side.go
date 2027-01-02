@@ -69,3 +69,11 @@ type Side interface {
 	Run(ctx context.Context, c Call) (Outcome, error)
 	End(ctx context.Context) error
 }
+
+// A protected source discloses neither its key nor a raw result in a
+// report. Provenance follows the actual runner, independent of CLI flags.
+type protectedSource interface {
+	Side
+	ReadonlyApprovalHash() string
+	ObservationMAC(caseHash, side string, ordinal int, value string) string
+}

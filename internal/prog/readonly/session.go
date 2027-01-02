@@ -2,10 +2,15 @@ package readonly
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"fmt"
 	"slices"
 	"time"
 
+	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
@@ -15,11 +20,13 @@ import (
 // Session never shares the twin's fixture runner. Every operation uses a
 // dedicated connection and a transaction that can only end in rollback.
 type Session struct {
-	request   Request
-	db        *sql.DB
-	identity  string
-	remaining map[string]int
-	begun     bool
+	request        Request
+	db             *sql.DB
+	identity       string
+	approval       string
+	observationKey []byte
+	remaining      map[string]int
+	begun          bool
 }
 
 func connect(cfg config.Source) (*sql.DB, error) {
@@ -73,11 +80,17 @@ func (r Request) Open(cfg config.Source, keyEnv string, data []byte) (*Session, 
 	if err != nil || !a.trusted(keyEnv) {
 		return nil, ErrApproval
 	}
+	secret, err := artifact.Secret(keyEnv, "prog-readonly-observations", a.RunID)
+	if err != nil {
+		return nil, ErrApproval
+	}
 	s, err := r.session(cfg)
 	if err != nil {
+		clear(secret)
 		return nil, err
 	}
 	s.identity = a.IdentityHash
+	s.approval, s.observationKey = artifact.SHA256(data), secret
 	s.remaining = map[string]int{}
 	for _, sum := range r.calls {
 		s.remaining[sum] += 2 // the two repetitions of the differential engine
@@ -85,7 +98,20 @@ func (r Request) Open(cfg config.Source, keyEnv string, data []byte) (*Session, 
 	return s, nil
 }
 
-func (s *Session) Close() error { return s.db.Close() }
+func (s *Session) ReadonlyApprovalHash() string { return s.approval }
+
+// ObservationMAC prevents offline guessing of small values. Even the same
+// value in two positions has a different digest. Never use the signing key.
+func (s *Session) ObservationMAC(caseHash, side string, ordinal int, value string) string {
+	m := hmac.New(sha256.New, s.observationKey)
+	fmt.Fprintf(m, "%s\x00%s\x00%s\x00%d\x00%s", s.approval, caseHash, side, ordinal, value)
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+func (s *Session) Close() error {
+	clear(s.observationKey)
+	return s.db.Close()
+}
 
 func (s *Session) Begin(ctx context.Context) error {
 	if s.identity == "" || s.begun {

@@ -130,10 +130,11 @@ func LoadOffline(path string) (Config, error) { return load(path, offline) }
 type access int
 
 const (
-	online   access = iota // source and target
-	offline                // target only
-	sandbox                // sandbox, optionally with a twin
-	twinOnly               // the source twin alone
+	online        access = iota // source and target
+	offline                     // target only
+	sandbox                     // sandbox, optionally with a twin
+	twinOnly                    // the source twin alone
+	programSource               // only a source reference, resolved after approval checks
 )
 
 func load(path string, secrets access) (Config, error) {
@@ -212,14 +213,18 @@ func (c *Config) validate(dir string, secrets access) error {
 	if strings.TrimSpace(c.Target.Namespace) == "" {
 		return errors.New("missing target.namespace")
 	}
-	if secrets != online {
+	if secrets == programSource {
+		if err := c.Source.Credential.locate(dir); err != nil {
+			return err
+		}
+	} else if secrets != online {
 		if c.Source.withhold() != nil {
 			return errCredential
 		}
 	} else if err := c.Source.Credential.validate(dir); err != nil {
 		return err
 	}
-	if secrets == sandbox || secrets == twinOnly {
+	if secrets == sandbox || secrets == twinOnly || secrets == programSource {
 		if c.Target.withhold() != nil {
 			return errCredential
 		}

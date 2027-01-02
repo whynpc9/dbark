@@ -41,7 +41,7 @@ func LoadSandbox(path string) (Config, error) {
 	return c, nil
 }
 
-var errTwin = errors.New("programs.twin is missing. Tests run on a source twin only")
+var errTwin = errors.New("programs.twin is missing. The default test route requires a source twin")
 
 // LoadTests keeps the two accounts that may run code: the sandbox and the
 // source twin. The production source stays out of reach.
@@ -69,6 +69,25 @@ func LoadTwin(path string) (Config, error) {
 	}
 	if c.Programs == nil || c.Programs.Twin == nil {
 		return Config{}, errTwin
+	}
+	return c, nil
+}
+
+// LoadReadonlyTests is for the operator's explicit production route only.
+// Leave the source credential unopened until the local approval is verified.
+// Neither a twin nor a witness nor the migration account can be used here.
+func LoadReadonlyTests(path string, withSandbox bool) (Config, error) {
+	c, err := load(path, programSource)
+	if err != nil {
+		return Config{}, err
+	}
+	if c.Programs == nil {
+		return Config{}, errPrograms
+	}
+	c.Programs.Twin = nil
+	c.Programs.Witness.Credential = Credential{}
+	if !withSandbox {
+		c.Programs.Sandbox.Credential = Credential{}
 	}
 	return c, nil
 }
