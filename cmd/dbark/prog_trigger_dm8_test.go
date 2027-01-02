@@ -1,0 +1,256 @@
+//go:build dm8
+
+package main_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/prog/deploy"
+	"github.com/whynpc9/dbark/internal/prog/difftest"
+	"github.com/whynpc9/dbark/internal/prog/disposition"
+	"github.com/whynpc9/dbark/internal/prog/inventory"
+	"github.com/whynpc9/dbark/internal/prog/workspace"
+)
+
+// The original rows are inserted before any trigger exists. Afterwards
+// only the restored, independently registered twin runs the source DML.
+const triggerSchema39 = `SET QUOTED_IDENTIFIER ON
+SET ANSI_NULLS ON
+GO
+ALTER DATABASE prog35 SET RECURSIVE_TRIGGERS ON
+GO
+CREATE TABLE dbo.Ledger(id int NOT NULL PRIMARY KEY,qty int NOT NULL)
+CREATE TABLE dbo.Lines(id int NOT NULL PRIMARY KEY,qty int NULL)
+CREATE TABLE dbo.Events(id int NOT NULL PRIMARY KEY,old_qty int NULL,new_qty int NULL)
+CREATE TABLE dbo.Totals(id int NOT NULL PRIMARY KEY,n int NOT NULL)
+CREATE TABLE dbo.Imports(id int NOT NULL PRIMARY KEY)
+CREATE TABLE dbo.Counters(id int NOT NULL PRIMARY KEY,n int NOT NULL)
+CREATE TABLE dbo.Imported(id int NOT NULL PRIMARY KEY,qty int NULL)
+CREATE TABLE dbo.Trace(id int NOT NULL PRIMARY KEY,depth int NOT NULL)
+INSERT dbo.Lines(id,qty) VALUES(7,71),(9,NULL)
+INSERT dbo.Totals(id,n) VALUES(1,42)
+GO
+CREATE VIEW dbo.Intake AS SELECT id,qty FROM dbo.Imported
+GO
+CREATE PROCEDURE dbo.p_count AS
+BEGIN
+ UPDATE dbo.Ledger SET qty=qty WHERE id<=2;
+END
+GO
+CREATE TRIGGER dbo.tr_count ON dbo.Events AFTER INSERT AS
+ UPDATE dbo.Totals SET n=n+(SELECT COUNT(*) FROM inserted) WHERE id=1;
+GO
+CREATE TRIGGER dbo.tr_lines ON dbo.Lines AFTER UPDATE AS BEGIN
+ SET NOCOUNT ON;
+ INSERT dbo.Events(id,old_qty,new_qty) SELECT i.id,d.qty,i.qty FROM inserted i JOIN deleted d ON d.id=i.id;
+END
+GO
+CREATE TRIGGER dbo.tr_statement ON dbo.Imports AFTER INSERT, DELETE AS
+ UPDATE dbo.Counters SET n=n+1 WHERE id=1;
+GO
+CREATE TRIGGER dbo.tr_intake ON dbo.Intake INSTEAD OF INSERT AS
+ INSERT dbo.Imported(id,qty) SELECT id,qty+1 FROM inserted;
+GO
+CREATE TRIGGER dbo.tr_recursive ON dbo.Trace AFTER INSERT AS BEGIN
+ IF EXISTS(SELECT 1 FROM inserted WHERE depth<3)
+ INSERT dbo.Trace(id,depth) SELECT id+10,depth+1 FROM inserted WHERE depth<3;
+END
+GO
+`
+
+type triggerScenario struct {
+	name, target string
+	cases        []corpusCase
+	mutants      [][3]string
+}
+
+var triggerCases39 = []triggerScenario{
+	{"dbo.tr_count", `CREATE TRIGGER "tr_count" AFTER INSERT ON "Events" FOR EACH ROW BEGIN
+ UPDATE "Totals" SET "n"="n"+1 WHERE "id"=1;
+END;`, []corpusCase{
+		{"several", `fixture: {dbo.Totals: [{id: 1, n: 4}], dbo.Events: [{id: 0, old_qty: null, new_qty: 7}]}
+call: {dml: {op: insert, table: dbo.Events, rows: [{id: 1, old_qty: 2, new_qty: 3}, {id: 2, old_qty: null, new_qty: 9}], affected: 2}}
+observe: {tables: [dbo.Totals, dbo.Events], error: true}`},
+	}, [][3]string{{"row_to_statement", "FOR EACH ROW", "FOR EACH STATEMENT"}}},
+	{"dbo.tr_lines", `CREATE TRIGGER "tr_lines" AFTER UPDATE ON "Lines" FOR EACH ROW BEGIN
+ INSERT INTO "Events"("id","old_qty","new_qty") VALUES(:NEW."id",:OLD."qty",:NEW."qty");
+END;`, []corpusCase{
+		{"several", `fixture: {dbo.Lines: [{id: 1, qty: 2}, {id: 2, qty: null}], dbo.Totals: [{id: 1, n: 4}]}
+call: {dml: {op: update, table: dbo.Lines, set: {qty: 8}, all: true, affected: 2}}
+observe: {tables: [dbo.Lines, dbo.Events, dbo.Totals], error: true}`},
+		{"none", `fixture: {dbo.Lines: [{id: 1, qty: 2}], dbo.Totals: [{id: 1, n: 4}]}
+call: {dml: {op: update, table: dbo.Lines, set: {qty: 8}, where: {qty: null}, affected: 0}}
+observe: {tables: true, error: true}`},
+	}, [][3]string{{"miss_row", "ROW BEGIN", `ROW WHEN (NEW."id"=1) BEGIN`}, {"swap_old", `:OLD."qty"`, `:NEW."qty"`}}},
+	{"dbo.tr_statement", `CREATE TRIGGER "tr_statement" AFTER INSERT OR DELETE ON "Imports" FOR EACH STATEMENT BEGIN
+ UPDATE "Counters" SET "n"="n"+1 WHERE "id"=1;
+END;`, []corpusCase{
+		{"batch", `fixture: {dbo.Counters: [{id: 1, n: 0}]}
+call:
+  dml:
+  - {op: insert, table: dbo.Imports, rows: [{id: 1}, {id: 2}], affected: 2}
+  - {op: delete, table: dbo.Imports, where: {id: 99}, affected: 0}
+  - {op: delete, table: dbo.Imports, all: true, affected: 2}
+observe: {tables: true, error: true}`},
+	}, [][3]string{{"statement_to_row", "FOR EACH STATEMENT", "FOR EACH ROW"}}},
+	{"dbo.tr_intake", `CREATE TRIGGER "tr_intake" INSTEAD OF INSERT ON "Intake" FOR EACH ROW BEGIN
+ INSERT INTO "Imported"("id","qty") VALUES(:NEW."id",:NEW."qty"+1);
+END;`, []corpusCase{
+		{"view", `call: {dml: {op: insert, table: dbo.Intake, rows: [{id: 1, qty: 2}, {id: 2, qty: null}], affected: 2}}
+observe: {tables: [dbo.Imported], error: true}`},
+	}, [][3]string{{"wrong_instead", `:NEW."qty"+1`, `:NEW."qty"`}}},
+	{"dbo.tr_recursive", `CREATE TRIGGER "tr_recursive" AFTER INSERT ON "Trace" FOR EACH ROW WHEN (NEW."depth"<3) BEGIN
+ INSERT INTO "Trace"("id","depth") VALUES(:NEW."id"+10,:NEW."depth"+1);
+END;`, []corpusCase{
+		{"recur", `fixture: {dbo.Trace: [{id: 9, depth: 1}]}
+call: {dml: {op: insert, table: dbo.Trace, rows: [{id: 1, depth: 1}, {id: 2, depth: 2}], affected: 2}}
+observe: {tables: true, error: true}
+covers: [$0]`},
+		{"stop", `call: {dml: {op: insert, table: dbo.Trace, rows: [{id: 1, depth: 3}], affected: 1}}
+observe: {tables: true, error: true}
+covers: [$1]`},
+	}, [][3]string{{"shallow_recursion", "<3", "<2"}}},
+}
+
+func TestTriggerProgramsSQLServerDM8(t *testing.T) {
+	base, _, _ := strings.Cut(progSource, "CREATE FUNCTION dbo.fn_total")
+	objects := []string{netName, "dbo.p_count"}
+	for _, z := range triggerCases39 {
+		objects = append(objects, z.name)
+	}
+	f := programSetupObjects(t, base+triggerSchema39, 9, 9, objects...)
+	p := f.data.plan
+	if p.DeferredTriggers == nil || len(p.DeferredTriggers.Items) != len(triggerCases39) || len(p.Views()) != 1 {
+		t.Fatal("unproved deferrals")
+	}
+	f.db.SQL(t, "USE twin35\nGO\nTRUNCATE TABLE dbo.Lines\nTRUNCATE TABLE dbo.Totals")
+	for _, z := range triggerCases39 {
+		f.triggerScenario(t, z)
+	}
+	f.db.SQL(t, `USE prog35
+GO
+IF (SELECT COUNT(*) FROM dbo.Lines)<>2 OR (SELECT n FROM dbo.Totals WHERE id=1)<>42 OR EXISTS(SELECT 1 FROM dbo.Events)
+ OR EXISTS(SELECT 1 FROM dbo.Trace) OR EXISTS(SELECT 1 FROM dbo.Imported) THROW 51000,'unexpected original DML',1;
+GO
+USE twin35
+GO
+IF EXISTS(SELECT 1 FROM dbo.Lines) OR EXISTS(SELECT 1 FROM dbo.Totals) OR EXISTS(SELECT 1 FROM dbo.Imported) OR EXISTS(SELECT 1 FROM dbo.Trace)
+ OR EXISTS(SELECT 1 FROM dbo.Events) OR EXISTS(SELECT 1 FROM dbo.Counters) OR EXISTS(SELECT 1 FROM dbo.Imports) THROW 51000,'dirty twin',1;
+GO`)
+	f.compile(t, netName, goodNet)
+	f.a.Write(t, netName, "tests/cases.yaml", suiteText(netName, f.branches(t, netName), corpus[0].cases))
+	f.test(t, 0, netName)
+	f.operator(t, 0, f.signArgs(netName, f.review(t, netName))...)
+	const proc = "dbo.p_count"
+	f.compile(t, proc, goodCount)
+	f.a.Write(t, proc, "tests/cases.yaml", procedureSuite(t, f.diffRun, proc, procCases[3].cases))
+	f.test(t, 0, proc)
+	f.operator(t, 0, f.signArgs(proc, f.review(t, proc))...)
+	f.triggerDeploy(t)
+}
+
+func (f *programFixture) triggerScenario(t *testing.T, z triggerScenario) {
+	t.Helper()
+	obj := z.name
+	t.Log("compile and measure", obj)
+	text := strings.Replace(suiteText(obj, f.branches(t, obj), z.cases), "format_version: 1", "format_version: 3", 1)
+	f.a.Write(t, obj, "tests/cases.yaml", text)
+	for _, m := range z.mutants {
+		rewrite := strings.Replace(z.target, m[1], m[2], 1)
+		if rewrite == z.target {
+			t.Fatal("empty mutation")
+		}
+		f.compile(t, obj, rewrite)
+		got := f.test(t, 6, obj)
+		if !slices.ContainsFunc(got.Cases, func(k struct{ Name, Verdict, Reason string }) bool { return k.Verdict == "differ" }) {
+			t.Fatal("mutation was not distinguished", m[0])
+		}
+		t.Log("killed", m[0])
+	}
+	f.compile(t, obj, z.target)
+	f.test(t, 0, obj)
+	d := f.review(t, obj)
+	if d.Binding.VerificationMode != disposition.Tested || d.Test.Trigger == nil || d.Compile.Readback.Trigger == nil || !d.Compile.Readback.Trigger.Enabled || d.Test.Cases[0].Executed[0].Affected != 2 {
+		t.Fatal("trigger approval evidence")
+	}
+	f.operator(t, 0, f.signArgs(obj, d)...)
+	f.expectState(t, obj, "approved", deploy.Blocked)
+}
+
+func (f *programFixture) triggerDeploy(t *testing.T) {
+	t.Helper()
+	v := f.run(t, 0, "bundle", "--trusted-signer", f.signer)
+	raw := []byte(readFile(t, f.data.file("prog/prog-plan.json")))
+	f.data.safe(t, string(raw))
+	if artifact.Decode(raw, &f.plan) != nil || f.plan.Hash != v["prog_plan_hash"] || f.plan.PlanHash != f.hash || f.plan.Check(raw, f.plan.Hash) != nil || len(f.plan.Units) != 7 {
+		t.Fatal("invalid trigger deployment plan")
+	}
+	order := f.plan.Ordered()
+	if order[0].Kind != inventory.ScalarFunction || order[1].Kind != inventory.Procedure || order[6].Name != "tr_lines" {
+		t.Fatal("wrong deployment order")
+	}
+	counted := slices.IndexFunc(order, func(u deploy.Unit) bool { return u.Name == "tr_count" })
+	if counted < 2 || !slices.Equal(order[6].Needs, []string{order[counted].StableID}) {
+		t.Fatal("implicit firing edge missing")
+	}
+	for _, u := range order[2:] {
+		if u.Kind != inventory.Trigger || !u.Trigger.Valid() || !f.data.plan.TriggerDeferred(u.StableID, u.Trigger.TableID) {
+			t.Fatal("unbound trigger")
+		}
+	}
+	f.loadData(t)
+	args := f.deployment()
+	f.operator(t, 3, args...)
+	if r := f.data.verify(t, 0); !r.ReadyForCutover || r.Programmability != nil {
+		t.Fatal("data-only full verification")
+	}
+	f.dm.Admin(t, grantPrograms)
+	f.operator(t, 3, args...)
+	f.dm.Admin(t, "GRANT CREATE TRIGGER TO DBARK_PROBE;")
+	for _, u := range order[2:] {
+		f.pauseAt(t, "before_prog_create_"+u.StableID, nil, -1)
+		f.assertNotReady(t)
+		f.pauseAt(t, "after_prog_create_"+u.StableID, nil, -1)
+		f.assertNotReady(t)
+		f.dm.AssertSQL(t, `EXISTS(SELECT 1 FROM DBA_OBJECTS WHERE OWNER='DBARK_PROBE' AND OBJECT_NAME='`+u.Name+`' AND OBJECT_TYPE='TRIGGER' AND STATUS='VALID')
+		AND EXISTS(SELECT 1 FROM DBARK_PROBE.DDL_STEPS WHERE STEP_ID='`+u.StableID+`' AND STEP_STATE='INTENT' AND PHYSICAL_ID IS NULL)`)
+		f.pauseAt(t, "after_prog_publish_"+u.StableID, nil, -1)
+		f.assertNotReady(t)
+	}
+	f.operator(t, 0, args...)
+	f.dm.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE.DDL_STEPS S JOIN DBA_OBJECTS O ON O.OWNER='DBARK_PROBE' AND O.OBJECT_ID=S.PHYSICAL_ID
+ WHERE S.STEP_STATE='EXPECTED' AND O.OBJECT_TYPE='TRIGGER' AND O.STATUS='VALID')=5 AND
+ (SELECT COUNT(*) FROM DBARK_PROBE."Lines")=2 AND (SELECT "n" FROM DBARK_PROBE."Totals" WHERE "id"=1)=42 AND NOT EXISTS(SELECT 1 FROM DBARK_PROBE."Events")`)
+	if err := os.Rename(f.data.file("prog"), f.data.file("removed")); err != nil {
+		t.Fatal(err)
+	}
+	r := f.data.verify(t, 0)
+	if !r.ReadyForCutover || r.Programmability == nil || len(r.Programmability.CompiledOnly) != 0 ||
+		!slices.EqualFunc(r.Programmability.Objects, f.plan.Checklist(true).Objects, func(a, b deploy.Object) bool { return a.StableID == b.StableID && a.Final == b.Final }) {
+		t.Fatal("independent full verification")
+	}
+	if err := os.Rename(f.data.file("removed"), f.data.file("prog")); err != nil {
+		t.Fatal(err)
+	}
+	f.operator(t, 0, args...)
+	f.dm.Admin(t, `GRANT UPDATE ON DBARK_PROBE."Lines" TO DBARK_BUSINESS;`)
+	f.operator(t, 3, args...)
+	f.dm.Admin(t, `REVOKE UPDATE ON DBARK_PROBE."Lines" FROM DBARK_BUSINESS;`)
+	f.pauseAt(t, "after_prog_install", func() { f.dm.Admin(t, `UPDATE DBARK_PROBE."Totals" SET "n"=99 WHERE "id"=1; COMMIT;`) }, 7)
+	f.assertNotReady(t)
+}
+
+func (f *programFixture) triggerReport(t *testing.T, obj string) difftest.Report {
+	t.Helper()
+	var r difftest.Report
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(f.a.Workspace(t, obj), workspace.ResultFile("test")))), &r); err != nil {
+		t.Fatal("test report")
+	}
+	return r
+}

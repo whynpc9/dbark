@@ -133,7 +133,7 @@ func (f *programFixture) approveDataPlan(t *testing.T, tables, exclusions int) {
 	base = strings.Replace(base, "security: {", "security: {spool_dir: scratch, ", 1)
 	var excluded []config.Exclusion
 	for _, o := range old.Objects {
-		if o.Kind == "table" || o.Rule != nil {
+		if o.Kind == "table" || o.Rule != nil || triggerHost(o, old.Objects) {
 			continue
 		}
 		excluded = append(excluded, config.Exclusion{ObjectID: o.StableID, Reason: "review independently", Approval: config.Approval{Ref: "DB-37"}})
