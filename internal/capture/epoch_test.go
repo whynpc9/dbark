@@ -139,6 +139,9 @@ func checkLegacyTriggerProjection(t *testing.T, target string) {
 		if err != nil || got.InventoryHash != p.InventoryHash {
 			t.Fatal("legacy transition not recovered", err)
 		}
+		if digest, err := inv.Snapshot.Hash(); err != nil || digest != inv.InventoryHash {
+			t.Fatal("compatibility projection changed the current evidence", err)
+		}
 		if rebuilt, err := p.Rebuild(got, cfg, r); err != nil || rebuilt.PlanHash != p.PlanHash {
 			t.Fatal("legacy approval changed", err)
 		}

@@ -281,11 +281,16 @@ func matchLiveInventory(p plan.Plan, live catalog.Inventory) (catalog.Inventory,
 		}
 		legacy[o.StableID] = true
 	}
+	// Resealing normalizes and deduplicates edges in place. Never write
+	// the legacy representation back into the current catalog evidence.
+	live.Objects = slices.Clone(live.Objects)
 	changed := false
-	for _, o := range live.Objects {
+	for n := range live.Objects {
+		o := &live.Objects[n]
 		if !legacy[o.StableID] || o.Kind != "sql_trigger" {
 			continue
 		}
+		o.Dependencies = slices.Clone(o.Dependencies)
 		for i, d := range o.Dependencies {
 			if d == (catalog.Dependency{Kind: catalog.TriggerTransition}) {
 				o.Dependencies[i].Kind = "expression"
@@ -319,10 +324,12 @@ func matchLiveInventory(p plan.Plan, live catalog.Inventory) (catalog.Inventory,
 		}
 	}
 	changed = false
-	for _, o := range live.Objects {
+	for n := range live.Objects {
+		o := &live.Objects[n]
 		if !legacy[o.StableID] {
 			continue
 		}
+		o.Dependencies = slices.Clone(o.Dependencies)
 		for i, d := range o.Dependencies {
 			if d.Kind == catalog.AmbiguousFunction {
 				d.Kind, d.ObjectID = "expression", ""
