@@ -192,7 +192,7 @@ func selectSampleTables(s *subject, selected []string, stderr io.Writer) ([]plan
 	}
 	var chosen []progctx.Relation
 	if len(selected) == 0 {
-		chosen = slices.Clone(s.context.Relations)
+		chosen = slices.DeleteFunc(slices.Clone(s.context.Relations), func(r progctx.Relation) bool { return r.Kind == "view" })
 	} else {
 		seen := map[string]bool{}
 		for _, want := range selected {
@@ -216,7 +216,7 @@ func selectSampleTables(s *subject, selected []string, stderr io.Writer) ([]plan
 	names := make([]string, 0, len(chosen))
 	for _, r := range chosen {
 		idx := slices.IndexFunc(s.builder.plan.Objects, func(e plan.Entry) bool { return e.StableID == r.StableID })
-		if idx < 0 || s.builder.plan.Objects[idx].Decision != plan.Auto {
+		if idx < 0 || r.Kind == "view" || s.builder.plan.Objects[idx].Decision != plan.Auto {
 			fmt.Fprintln(stderr, "requested table is not approved in the migration plan")
 			return nil, nil, Blocked
 		}

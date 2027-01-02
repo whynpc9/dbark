@@ -26,7 +26,7 @@ type Request struct {
 
 // Prepare performs no I/O. Reject missing evidence before resolving any DSN.
 func Prepare(run, plan string, inv inventory.Inventory, in workspace.Inputs, k *difftest.Contract, suite difftest.Suite) (Request, error) {
-	if k == nil || run == "" || !digest(plan) || !digest(suite.Hash) || len(suite.Cases) == 0 || len(suite.Findings) != 0 || len(k.Tables) != 0 ||
+	if k == nil || k.HasEffects() || run == "" || !digest(plan) || !digest(suite.Hash) || len(suite.Cases) == 0 || len(suite.Findings) != 0 || len(k.Tables) != 0 ||
 		in[workspace.InTests] != suite.Hash || in[workspace.InTestRules] != difftest.Rules || in[workspace.InTarget] != k.TargetSHA256 {
 		return Request{}, ErrSuite
 	}
@@ -42,7 +42,7 @@ func Prepare(run, plan string, inv inventory.Inventory, in workspace.Inputs, k *
 	r.contract.Parameters = slices.Clone(k.Parameters)
 	r.contract.Outline = nil // no later execution decision relies on a mutable outline
 	for _, c := range suite.Cases {
-		sum, err := r.callDigest(difftest.Call{Arguments: c.Arguments, Omitted: c.Omitted, Rows: c.Rows})
+		sum, err := r.callDigest(difftest.Call{Arguments: c.Arguments, Omitted: c.Omitted, Rows: c.Rows, DML: c.DML})
 		if err != nil {
 			return Request{}, ErrSuite
 		}
@@ -88,7 +88,7 @@ func matches(kind string, o inventory.Object, k *difftest.Contract) bool {
 }
 
 func (r Request) callDigest(c difftest.Call) (string, error) {
-	if len(c.Rows) != 0 || len(c.Arguments) != len(r.contract.Parameters) || len(c.Omitted) != len(c.Arguments) {
+	if len(c.DML) != 0 || len(c.Rows) != 0 || len(c.Arguments) != len(r.contract.Parameters) || len(c.Omitted) != len(c.Arguments) {
 		return "", ErrSuite
 	}
 	// JSON alone does not distinguish e.g. int64(7) and float64(7).

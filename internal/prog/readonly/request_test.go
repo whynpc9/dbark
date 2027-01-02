@@ -247,3 +247,22 @@ func TestSignedApprovalIsNotWorkspaceTrust(t *testing.T) {
 		t.Fatal("missing approval did not stop before credential resolution", err)
 	}
 }
+
+func TestReadonlyNeverSignsDML(t *testing.T) {
+	inv, k := sqlObjects(t)
+	r, c := requestFor(t, inv, k)
+	c.DML = []difftest.DML{{Op: "delete", All: true}}
+	if _, err := r.callDigest(c); !errors.Is(err, ErrSuite) {
+		t.Fatal("DML attached to a scalar call")
+	}
+	s, in := suiteFor(t, k)
+	s.Cases[0].DML = c.DML
+	if _, err := Prepare("run40", artifact.SHA256([]byte("plan40")), inv, in, k, s); !errors.Is(err, ErrSuite) {
+		t.Fatal("DML inside a scalar suite")
+	}
+	s.Cases[0].DML = nil
+	k.Trigger = &difftest.Trigger{}
+	if _, err := Prepare("run40", artifact.SHA256([]byte("plan40")), inv, in, k, s); !errors.Is(err, ErrSuite) {
+		t.Fatal("trigger contract on a scalar")
+	}
+}

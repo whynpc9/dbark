@@ -165,7 +165,7 @@ func (c *progCall) fail(err error, fallback int) int {
 		{sandbox.ErrBreached, Unsafe}, {sandbox.ErrUnknown, Unknown}, {sandbox.ErrNotAdmitted, Blocked}, {sandbox.ErrInUse, Blocked},
 		{sandbox.ErrForeign, Blocked}, {sandbox.ErrDependency, Blocked}, {sandbox.ErrUnproven, Blocked}, {sandbox.ErrNotCompiled, Blocked},
 		{twin.ErrProduction, Unsafe}, {twin.ErrOther, Unsafe}, {twin.ErrDirty, Unsafe}, {twin.ErrNotRegistered, Blocked}, {twin.ErrIdentity, Blocked},
-		{twin.ErrProcedure, Blocked}, {twin.ErrFixtures, Blocked}, {difftest.ErrObservation, Blocked},
+		{twin.ErrTrigger, Blocked}, {difftest.ErrDML, Blocked}, {twin.ErrProcedure, Blocked}, {twin.ErrFixtures, Blocked}, {difftest.ErrObservation, Blocked},
 		{twin.ErrReplica, Blocked}, {twin.ErrDefinition, Blocked}, {twin.ErrTooLarge, Blocked},
 		{readonly.ErrApproval, Unsafe}, {readonly.ErrImpure, Unsafe}, {readonly.ErrSuite, Unsafe}, {readonly.ErrProtection, Unsafe},
 	} {

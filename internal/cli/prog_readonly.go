@@ -41,7 +41,7 @@ func (s *subject) readonlyRequest() (readonly.Request, error) {
 		return readonly.Request{}, readonly.ErrImpure
 	}
 	k, err := s.contract()
-	if err != nil || k.Procedure != nil || len(k.Tables) != 0 {
+	if err != nil || k.HasEffects() || len(k.Tables) != 0 {
 		return readonly.Request{}, readonly.ErrImpure
 	}
 	// No relation may enter this contract, even through another routine.

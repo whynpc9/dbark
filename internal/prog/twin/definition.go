@@ -17,6 +17,7 @@ type Expected struct {
 	// Routines are the object and everything it calls, directly or not.
 	Routines []inventory.Object
 	Tables   []catalog.Object
+	Views    []catalog.Object
 }
 
 // anonymous removes the ids, which contain the database identity. A reference
@@ -70,7 +71,8 @@ func matches(ctx context.Context, db *sql.DB, want Expected) error {
 			return ErrDefinition
 		}
 	}
-	return sameTables(ctx, db, want.Tables, len(want.Routines) > 0 && want.Routines[0].Kind == inventory.Procedure)
+	effects := len(want.Routines) > 0 && (want.Routines[0].Kind == inventory.Procedure || want.Routines[0].Kind == inventory.Trigger)
+	return sameTables(ctx, db, slices.Concat(want.Tables, want.Views), effects)
 }
 
 func sameTables(ctx context.Context, db *sql.DB, want []catalog.Object, procedure bool) error {
@@ -90,6 +92,9 @@ func sameTables(ctx context.Context, db *sql.DB, want []catalog.Object, procedur
 	for _, o := range want {
 		i := slices.IndexFunc(live.Objects, func(l catalog.Object) bool { return l.Key() == o.Key() })
 		if i < 0 || procedure && !slices.Equal(o.PrimaryKey, live.Objects[i].PrimaryKey) {
+			return ErrDefinition
+		}
+		if o.Kind == "view" && (o.DefinitionDigest == "" || live.Objects[i].DefinitionDigest != o.DefinitionDigest) {
 			return ErrDefinition
 		}
 		a, errA := artifact.Hash(shape(o.Columns))

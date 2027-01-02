@@ -109,6 +109,7 @@ type Job struct {
 	File     string
 	SQL      []byte
 	Tables   []TableSpec
+	Views    []ViewSpec
 	Routines []RoutineSpec
 }
 

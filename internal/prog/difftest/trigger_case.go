@@ -22,9 +22,18 @@ type Trigger struct {
 	FunctionID    string
 	SettingsHash  string // source settings and firing chain
 	Marker        string // private transaction witness
+	Chain         []TriggerBinding
 	Parent        Table
 	Timing, Level string
 	Events        []string
+}
+
+// TriggerBinding is one approved target trigger in the firing chain.
+// A sibling or different host invalidates the isolated trial.
+type TriggerBinding struct {
+	StableID, TableID     string
+	Target, Table, Timing string
+	Events                []string
 }
 
 // DML holds typed values and column positions. Neither the table nor any
