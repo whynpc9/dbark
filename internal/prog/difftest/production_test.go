@@ -23,6 +23,7 @@ func (s guarded) ObservationMAC(caseHash, side string, ordinal int, value string
 
 func TestProductionProvenanceAndProtectedValues(t *testing.T) {
 	c := contract()
+	c.Tables = nil
 	c.Twin = "a registered twin must never appear here"
 	s := suite(c, "- name: compare\n  call: {arguments: {a: 1}}\n  observe: {return: true, error: true}\n  covers: ["+branches(t, c)[1]+"]\n")
 	approval := artifact.SHA256([]byte("decision"))

@@ -1,6 +1,7 @@
 package multiset
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -8,6 +9,7 @@ import (
 	"errors"
 	"hash"
 	"os"
+	"slices"
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/config"
@@ -43,6 +45,29 @@ func number(h hash.Hash, n int64) {
 }
 
 func digest(ctx context.Context, s *sorter, schema value.Hash, bits int) (Summary, error) {
+	out, err := summarize(schema, bits, func(visit func(value.Hash) error) error { return s.sorted(ctx, visit) })
+	out.Peak = s.peak
+	if err != nil {
+		return Summary{}, err
+	}
+	return out, ctx.Err()
+}
+
+// InMemory consumes and sorts a bounded set of row hashes. Small program
+// fixtures use the same bucket and table encoding without a disk spool.
+func InMemory(schema value.Hash, rows []value.Hash, bits int) (Summary, error) {
+	slices.SortFunc(rows, func(a, b value.Hash) int { return bytes.Compare(a[:], b[:]) })
+	return summarize(schema, bits, func(visit func(value.Hash) error) error {
+		for _, row := range rows {
+			if err := visit(row); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func summarize(schema value.Hash, bits int, sorted func(func(value.Hash) error) error) (Summary, error) {
 	if bits < 1 || bits > 16 {
 		return Summary{}, artifact.ErrInvalid
 	}
@@ -71,7 +96,7 @@ func digest(ctx context.Context, s *sorter, schema value.Hash, bits int) (Summar
 			number(part, int64(id))
 		}
 	}
-	err := s.sorted(ctx, func(row value.Hash) error {
+	err := sorted(func(row value.Hash) error {
 		target := BucketID(row, bits)
 		if target < id {
 			return artifact.ErrInvalid
@@ -92,8 +117,7 @@ func digest(ctx context.Context, s *sorter, schema value.Hash, bits int) (Summar
 		finish()
 	}
 	result.Digest = hex.EncodeToString(table.Sum(nil))
-	result.Peak = s.peak
-	return result, ctx.Err()
+	return result, nil
 }
 
 type Scan func(func([]any) error) error

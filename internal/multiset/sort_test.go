@@ -62,6 +62,14 @@ func TestExternalMultiset(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		var hashes []value.Hash
+		for _, id := range ids {
+			hashes = append(hashes, value.Hash(bytes.Repeat([]byte{id}, 32)))
+		}
+		memory, err := InMemory(schema, hashes, bits)
+		if err != nil || memory.Evidence != result.Evidence || !slices.Equal(memory.Buckets, result.Buckets) {
+			t.Fatal("in-memory fixture digest differs from the external sort", err)
+		}
 		return result
 	}
 	const golden = "4a548a32a7f80e6751d498b9652ad9e53a2c01fffa0fd26b2809a8c1fe471d4a"
