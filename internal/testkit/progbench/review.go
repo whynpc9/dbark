@@ -1,6 +1,8 @@
 package progbench
 
 import (
+	"maps"
+
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
 	"github.com/whynpc9/dbark/internal/prog/disposition"
@@ -16,7 +18,7 @@ func (in Input) Reviewed(raw []byte, reviewHash, namespace string, r *difftest.R
 	if r == nil || !r.Verifiable() || artifact.Decode(raw, &d) != nil || d.FormatVersion != review.DocumentVersion ||
 		d.Safety.Sensitive || d.Safety.SecretScan.ReviewRequired || d.Safety.TargetScan.ReviewRequired ||
 		len(d.Items) != 0 || len(d.Waivers) != 0 || len(d.Uncovered) != 0 || d.Lint == nil || d.Lint.Status != "lint_ok" ||
-		d.Test == nil || d.Test.ResultHash != r.ResultHash || d.Test.SourceSide != difftest.SourceTwin || !d.Test.Passed() {
+		r.SourceSide != difftest.SourceTwin || !in.reviewMatches(d, *r) {
 		return MemberProof{}, artifact.ErrInvalid
 	}
 	b := d.Binding
@@ -44,4 +46,24 @@ func (in Input) Reviewed(raw []byte, reviewHash, namespace string, r *difftest.R
 	}
 	return MemberProof{SourceID: b.StableID, TargetID: r.Inputs[workspace.InObject], Definition: b.SourceDefHash,
 		Translation: b.TargetSQLHash, Readback: back, Dependencies: r.Inputs[workspace.InTestDependencies], Coverage: coverage}, nil
+}
+
+// A review is a second projection of the same private report. Check the
+// actual text, every file digest and the projected cases, including DML.
+func (in Input) reviewMatches(d review.Document, r difftest.Report) bool {
+	tests := map[string]string{}
+	for name, raw := range in.Draft {
+		if testFile.MatchString(name) {
+			tests[name] = artifact.SHA256(raw)
+		}
+	}
+	// Compare the wire projections. Optional empty slices can be omitted
+	// when the CLI writes the document and decoded back as nil.
+	want, err := artifact.Hash(review.SummarizeTest(r))
+	if err != nil {
+		return false
+	}
+	got, err := artifact.Hash(d.Test)
+	return err == nil && got == want && artifact.SHA256([]byte(d.Source)) == in.SourceHash && d.Target == string(in.Draft["target.sql"]) &&
+		maps.Equal(tests, d.TestFiles)
 }
