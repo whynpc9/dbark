@@ -16,6 +16,7 @@ type fixture struct {
 	queries
 	address                     string
 	control                     *session
+	test                        *programTest
 	guarded                     bool
 	lost                        atomic.Bool
 	created                     []string

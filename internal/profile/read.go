@@ -10,7 +10,7 @@ import (
 	"github.com/whynpc9/dbark/internal/artifact"
 )
 
-// Read checks the same three bindings as Publish. A missing profile or
+// Read checks the same bindings as Publish. A missing profile or
 // evidence file leaves all capabilities unverified. A present but corrupt
 // file is an integrity failure. Never follow a path supplied by the profile.
 func Read(path string) (Report, error) {
@@ -50,7 +50,14 @@ func Read(path string) (Report, error) {
 	if b, err := hex.DecodeString(e.ExecutableSHA256); err != nil || len(b) != 32 {
 		return Report{}, artifact.ErrInvalid
 	}
-	return Report{Profile: p, Evidence: e}, nil
+	r := Report{Profile: p, Evidence: e}
+	if !r.validPrograms() {
+		return Report{}, artifact.ErrInvalid
+	}
+	if err := r.readFunctions(filepath.Dir(path), limit); err != nil {
+		return Report{}, err
+	}
+	return r, nil
 }
 
 func (r Report) Tested(name string) bool {

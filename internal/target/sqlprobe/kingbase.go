@@ -15,21 +15,43 @@ import (
 	"github.com/whynpc9/dbark/internal/profile"
 	"github.com/whynpc9/dbark/internal/target"
 	"github.com/whynpc9/dbark/internal/target/kbdriver"
+	"github.com/whynpc9/dbark/internal/target/programs"
 )
 
 var KingbaseDriver = profile.KingbaseDriver
 
 type kingbase struct{ endpoint }
 
-func Kingbase(ctx context.Context, dsn, caFile string, n int) (*profile.Report, bool, error) {
-	e, err := parse(dsn, "kingbase", caFile)
+var kingbaseSession = []string{"SET TIME ZONE 'UTC'", "SET DateStyle='ISO, YMD'", "SET default_transaction_isolation='read committed'", "SET statement_timeout=12000"}
+
+func Kingbase(ctx context.Context, o target.Options) (*profile.Report, bool, error) {
+	e, err := parse(o.DSN, "kingbase", o.CAFile)
 	if err != nil {
 		return nil, false, err
 	}
 	if err := kbdriver.Environment(); err != nil {
 		return nil, false, err
 	}
-	return run(ctx, "kingbasees", KingbaseDriver, kingbase{e}, e.address, n)
+	test, err := accounts(o, "kingbase", e)
+	if err != nil {
+		return nil, false, err
+	}
+	test.dialect, test.mode = programs.Kingbase(kbdriver.SQLState), "pg"
+	test.open = func(ctx context.Context, e endpoint) (*sql.Conn, error) {
+		d, err := kbdriver.Connect(e.address, e.user, sandbox, e.password, e.caFile, "dbark_probe")
+		if err != nil {
+			return nil, err
+		}
+		return lease(ctx, d, func(c *sql.Conn) error {
+			for _, stmt := range append([]string{"SET search_path=" + e.user}, kingbaseSession...) {
+				if _, err := c.ExecContext(ctx, stmt); err != nil {
+					return err
+				}
+			}
+			return expect(ctx, c, "SELECT current_user::text,current_schema::text", e.user, e.user)
+		})
+	}
+	return run(ctx, "kingbasees", KingbaseDriver, kingbase{e}, e.address, test, o.ValueBytes)
 }
 
 func (k kingbase) connect(address string) (driver.Connector, error) {
@@ -69,7 +91,7 @@ func (k kingbase) initialize(ctx context.Context, s *session) error {
 	if mode != "pg" || empty != "off" {
 		return errSession
 	}
-	for _, stmt := range []string{"SET search_path=dbark_probe", "SET TIME ZONE 'UTC'", "SET DateStyle='ISO, YMD'", "SET default_transaction_isolation='read committed'", "SET statement_timeout=12000"} {
+	for _, stmt := range append([]string{"SET search_path=dbark_probe"}, kingbaseSession...) {
 		if _, err := s.ExecContext(ctx, stmt); err != nil {
 			return err
 		}

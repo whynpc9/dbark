@@ -26,7 +26,7 @@ func TestVendorArchiveAndSessionOptions(t *testing.T) {
 	for _, key := range []string{"KINGBASE_SERVICE", "KINGBASE_OPTIONS", "KINGBASE_SSLMODE", "KCITZ"} {
 		t.Run(key, func(t *testing.T) {
 			t.Setenv(key, "unsafe")
-			_, _, err := Kingbase(t.Context(), "kingbase://dbark_probe:secret@127.0.0.1:54321/dbark_probe", "", 1)
+			_, _, err := Kingbase(t.Context(), target.Options{DSN: "kingbase://dbark_probe:secret@127.0.0.1:54321/dbark_probe", ValueBytes: 1})
 			if !errors.Is(err, target.ErrDSN) {
 				t.Fatal("ambient driver settings accepted")
 			}

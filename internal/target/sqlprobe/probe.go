@@ -9,6 +9,7 @@ import (
 	"github.com/whynpc9/dbark/internal/profile"
 	"github.com/whynpc9/dbark/internal/target"
 	"github.com/whynpc9/dbark/internal/target/contract"
+	"github.com/whynpc9/dbark/internal/target/programs"
 )
 
 var required = []string{
@@ -20,7 +21,7 @@ var required = []string{
 	"deadlock_rollback", "cancel_semantics", "query_timeout", "write_strategy", "reliable_chunk_recovery",
 }
 
-func run(ctx context.Context, adapter string, d profile.Driver, engine backend, address string, n int) (*profile.Report, bool, error) {
+func run(ctx context.Context, adapter string, d profile.Driver, engine backend, address string, test *programTest, n int) (*profile.Report, bool, error) {
 	if n < 1 || n > 16<<20 {
 		return nil, false, errValue
 	}
@@ -37,6 +38,7 @@ func run(ctx context.Context, adapter string, d profile.Driver, engine backend, 
 	for _, k := range []string{"direct_empty_binary", "bulk_golden_write", "batch_stop_on_error", "transactional_bulk_with_ledger", "bulk_commit_reconciliation"} {
 		r.Record(k, profile.Unverified, "requires a successful live check", "not reached")
 	}
+	programs.Declare(r)
 	if adapter == "kingbasees" {
 		r.Record("redistribution_license", profile.Unverified, "manual review of the vendor terms required", "no source or binary redistribution decision")
 		r.Record("copy", profile.Unverified, "disabled by default", "not tested with the transactional ledger")
@@ -57,13 +59,14 @@ func run(ctx context.Context, adapter string, d profile.Driver, engine backend, 
 		return r, false, nil
 	}
 	c.record(r)
+	programs.Mode(r, c.mode, test.mode)
 	r.Record("tls_verify", profile.Supported, "native database protocol, loopback IP SAN", "server chain and address verified without plaintext fallback")
 	r.Record("authentication", profile.Supported, "disposable test account", "login succeeded")
 	if !record(r, "session_identity", "requires an initialized and verified session", "server identity, mode, account, encoding, UTC, isolation and writable route matched", err) {
 		return r, false, nil
 	}
 	defer c.Close()
-	f := &fixture{engine: engine, queries: engine.queries(), control: c, address: address}
+	f := &fixture{engine: engine, queries: engine.queries(), control: c, address: address, test: test}
 	f.exercise(ctx, r, n)
 	if rss := target.PeakRSS(); rss > 0 {
 		r.Record("process_peak_rss", profile.Supported, "process high-water mark before publication, not a memory bound", "Linux /proc/self/status VmHWM")
@@ -167,6 +170,7 @@ func (f *fixture) exercise(ctx context.Context, r *profile.Report, n int) {
 		record(r, name, "row lock wait, cancel or 1500 ms deadline, up to 5 seconds for server cleanup, no immediate cancellation guarantee",
 			"observed live transaction and wait, client interruption and transaction disappearance before releasing blocker", f.interrupt(ctx, name == "query_timeout"))
 	}
+	f.programs(ctx, r)
 }
 
 func (f *fixture) precision(ctx context.Context, r *profile.Report, n int) {

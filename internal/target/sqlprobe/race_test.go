@@ -23,11 +23,13 @@ func TestLiveSQLRace(t *testing.T) {
 		t.Run(tc.kind, func(t *testing.T) {
 			d := testkit.StartSQLTarget(t, tc.kind)
 			ctx := t.Context()
-			r, ok, err := tc.run(ctx, d.URL(), d.CAFile, 64<<10)
+			d.PreparePrograms(t)
+			sandboxURL, businessURL := d.ProgramURLs()
+			r, ok, err := tc.run(ctx, target.Options{DSN: d.URL(), Sandbox: sandboxURL, Business: businessURL, CAFile: d.CAFile, ValueBytes: 64 << 10})
 			if ok || err != nil {
 				t.Fatal("instrumented CGO build cannot be marked ready", err)
 			}
-			for _, k := range required {
+			for _, k := range append([]string{"prog_sandbox_isolation"}, required...) {
 				if k == "cgo_disabled" || k == "transactional_ddl" {
 					continue
 				}

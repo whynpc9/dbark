@@ -36,8 +36,12 @@ type endpoint struct {
 }
 
 func parse(dsn, scheme, caFile string) (endpoint, error) {
+	return parseAs(dsn, scheme, caFile, sandbox)
+}
+
+func parseAs(dsn, scheme, caFile, account string) (endpoint, error) {
 	u, err := url.Parse(dsn)
-	if err != nil || u.Scheme != scheme || u.Path != "/"+sandbox || u.RawPath != "" ||
+	if err != nil || u.Scheme != scheme || u.Path != "/"+database(scheme, account) || u.RawPath != "" ||
 		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(dsn, "#") {
 		return endpoint{}, target.ErrDSN
 	}
@@ -48,7 +52,7 @@ func parse(dsn, scheme, caFile string) (endpoint, error) {
 		return endpoint{}, target.ErrDSN
 	}
 	user, tenant, qualified := strings.Cut(u.User.Username(), "@")
-	if user != sandbox || qualified != (scheme == "oceanbase") || (qualified &&
+	if user != account || qualified != (scheme == "oceanbase") || (qualified &&
 		(!tenantName.MatchString(tenant) || strings.EqualFold(tenant, "sys"))) {
 		return endpoint{}, target.ErrDSN
 	}

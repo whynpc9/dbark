@@ -18,7 +18,7 @@ func TestMySQLLockAndOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := oceanbase{e}
-	cfg := o.config(e.address)
+	cfg := o.config(e.address, sandbox)
 	if cfg.Net != "tcp" || cfg.Addr != e.address || cfg.DBName != sandbox || cfg.User != "dbark_probe@tenant" ||
 		cfg.TLS == nil || cfg.TLS.MinVersion < tls.VersionTLS12 || cfg.TLS.InsecureSkipVerify || cfg.AllowFallbackToPlaintext ||
 		cfg.AllowAllFiles || cfg.AllowCleartextPasswords || cfg.AllowOldPasswords || cfg.ClientFoundRows || cfg.ParseTime ||

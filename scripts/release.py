@@ -489,6 +489,7 @@ MANUALS = (
     "evidence/README.md",
     "evidence/dm8/README.md",
     "evidence/targets/README.md",
+    "evidence/programmability/README.md",
     "evidence/source/README.md",
     "evidence/package/README.md",
     "evidence/transfer/README.md",

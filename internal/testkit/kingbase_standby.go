@@ -12,7 +12,7 @@ import (
 // container. Take the backup only after there is a real ledger to replay.
 func StartKingbasePrimary(t testing.TB) SQLTarget {
 	t.Helper()
-	return startSQLTarget(t, "kingbasees", true)
+	return startSQLTarget(t, "kingbasees", "pg", true)
 }
 
 // StaleStandby starts a physical backup in recovery with no WAL feed.

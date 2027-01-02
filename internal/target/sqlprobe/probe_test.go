@@ -42,6 +42,40 @@ func TestDisposableEndpoint(t *testing.T) {
 	}
 }
 
+// Both program accounts live on the same endpoint and have fixed names.
+func TestProgramAccounts(t *testing.T) {
+	for scheme, tenant := range map[string]string{"kingbase": "", "oceanbase": "%40test_tenant"} {
+		url := func(user string) string {
+			return scheme + "://" + user + tenant + ":p@127.0.0.1:54321/" + database(scheme, user)
+		}
+		main, err := parse(url(sandbox), scheme, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		good := target.Options{Sandbox: url(programSandbox), Business: url(programBusiness)}
+		if got, err := accounts(good, scheme, main); err != nil || got.sandbox.address != main.address || got.business.address != main.address {
+			t.Fatal("dedicated accounts rejected", err)
+		}
+		if got, err := accounts(target.Options{}, scheme, main); err != nil || got.sandbox.address != "" {
+			t.Fatal("accounts invented", err)
+		}
+		for _, bad := range []target.Options{
+			{Sandbox: good.Sandbox}, {Business: good.Business}, {Sandbox: good.Business, Business: good.Sandbox},
+			{Sandbox: url(sandbox), Business: good.Business}, {Sandbox: strings.Replace(good.Sandbox, ":54321", ":54322", 1), Business: good.Business},
+			{Sandbox: strings.Replace(good.Sandbox, "127.0.0.1", "database.invalid", 1), Business: good.Business},
+		} {
+			if _, err := accounts(bad, scheme, main); !errors.Is(err, target.ErrDSN) {
+				t.Error("unsafe program accounts accepted", scheme)
+			}
+		}
+	}
+	main, _ := parse("oceanbase://dbark_probe%40one:p@127.0.0.1:2881/dbark_probe", "oceanbase", "")
+	if _, err := accounts(target.Options{Sandbox: "oceanbase://dbark_sandbox%40two:p@127.0.0.1:2881/dbark_sandbox",
+		Business: "oceanbase://dbark_business%40two:p@127.0.0.1:2881/dbark_business"}, "oceanbase", main); !errors.Is(err, target.ErrDSN) {
+		t.Error("accounts of another tenant accepted")
+	}
+}
+
 func TestSessionDrift(t *testing.T) {
 	base := identity{"v1", "pg", 17, map[string]string{"ora_input_emptystr_isnull": "off", "session_timezone": "UTC"}}
 	for _, mutate := range []func(*identity){

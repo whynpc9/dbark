@@ -6,35 +6,66 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/whynpc9/dbark/internal/profile"
+	"github.com/whynpc9/dbark/internal/target"
 	"github.com/whynpc9/dbark/internal/target/obdriver"
+	"github.com/whynpc9/dbark/internal/target/programs"
 )
 
 var OceanBaseDriver = profile.OceanBaseDriver
 
 type oceanbase struct{ endpoint }
 
-func OceanBase(ctx context.Context, dsn, caFile string, n int) (*profile.Report, bool, error) {
-	e, err := parse(dsn, "oceanbase", caFile)
+func OceanBase(ctx context.Context, o target.Options) (*profile.Report, bool, error) {
+	e, err := parse(o.DSN, "oceanbase", o.CAFile)
 	if err != nil {
 		return nil, false, err
 	}
-	return run(ctx, "oceanbase_mysql", OceanBaseDriver, oceanbase{e}, e.address, n)
+	test, err := accounts(o, "oceanbase", e)
+	if err != nil {
+		return nil, false, err
+	}
+	test.dialect, test.mode = programs.OceanBase(obCode), "MYSQL"
+	test.open = func(ctx context.Context, e endpoint) (*sql.Conn, error) {
+		account := strings.TrimSuffix(e.user, "@"+e.tenant)
+		d, err := mysql.NewConnector(oceanbase{e}.config(e.address, account))
+		if err != nil {
+			return nil, err
+		}
+		return lease(ctx, d, func(c *sql.Conn) error {
+			if err := obdriver.Configure(ctx, c); err != nil {
+				return err
+			}
+			return expect(ctx, c, "SELECT SUBSTRING_INDEX(CURRENT_USER(),'@',1),DATABASE()", account, account)
+		})
+	}
+	return run(ctx, "oceanbase_mysql", OceanBaseDriver, oceanbase{e}, e.address, test, o.ValueBytes)
+}
+
+func obCode(err error) string {
+	var e *mysql.MySQLError
+	if errors.As(err, &e) {
+		return strconv.Itoa(int(e.Number))
+	}
+	return ""
 }
 
 // v1.11.0 advertises CLIENT_LOCAL_FILES even with AllowAllFiles=false.
 // No file or reader handler is registered. Only fixed prepared SQL is used.
-func (o oceanbase) config(address string) *mysql.Config {
-	c := obdriver.Config(address, o.user, o.password, sandbox, o.tls)
+func (o oceanbase) config(address, database string) *mysql.Config {
+	c := obdriver.Config(address, o.user, o.password, database, o.tls)
 	c.ReadTimeout, c.WriteTimeout = 15*time.Second, 15*time.Second
 	return c
 }
 
 func (o oceanbase) connect(address string) (driver.Connector, error) {
-	return mysql.NewConnector(o.config(address))
+	return mysql.NewConnector(o.config(address, sandbox))
 }
 
 func (o oceanbase) initialize(ctx context.Context, s *session) error {

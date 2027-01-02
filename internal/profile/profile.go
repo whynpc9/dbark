@@ -61,6 +61,9 @@ type Profile struct {
 	EvidenceFile           string                `json:"evidence_file"`
 	EvidenceSHA256         string                `json:"evidence_sha256"`
 	Capabilities           map[string]Capability `json:"capabilities"`
+	// Absent in profiles published before the program probe. Omitting it
+	// keeps their canonical form, and therefore their identity, unchanged.
+	Programs *Programs `json:"programs,omitempty"`
 }
 
 type Evidence struct {
@@ -72,8 +75,9 @@ type Evidence struct {
 }
 
 type Report struct {
-	Profile  Profile
-	Evidence Evidence
+	Profile   Profile
+	Evidence  Evidence
+	Functions *Functions
 }
 
 func (d Driver) Linked(info *debug.BuildInfo) bool {
@@ -174,6 +178,19 @@ func (r *Report) Publish(dir string) error {
 	}
 	data = append(data, '\n')
 	p.EvidenceSHA256 = digest(data)
+	var functions []byte
+	if p.Programs != nil {
+		*p.Programs = Programs{Version: ProgramsVersion, Restrictions: r.restrictions(r.Functions != nil)}
+		p.Programs.Restricted = len(p.Programs.Restrictions) > 0
+		if f := r.Functions; f != nil {
+			f.EnvironmentFingerprint = p.EnvironmentFingerprint
+			if functions, err = json.MarshalIndent(f, "", "  "); err != nil {
+				return err
+			}
+			functions = append(functions, '\n')
+			p.Programs.FunctionsSHA256, p.Programs.FunctionCount = digest(functions), f.count()
+		}
+	}
 	p.ID = ""
 	canonical, err := json.Marshal(p)
 	if err != nil {
@@ -189,6 +206,11 @@ func (r *Report) Publish(dir string) error {
 	}
 	if err := writeNew(filepath.Join(dir, p.EvidenceFile), data); err != nil {
 		return err
+	}
+	if functions != nil {
+		if err := writeNew(filepath.Join(dir, functionsFile), functions); err != nil {
+			return err
+		}
 	}
 	return writeNew(filepath.Join(dir, "profile.json"), append(document, '\n'))
 }

@@ -16,6 +16,7 @@ import (
 
 func TestDM8Fixture(t *testing.T) {
 	db := testkit.StartDM8(t)
+	db.PreparePrograms(t)
 	bin := testkit.BuildTagged(t, "adapter-probe", "dm8")
 	root := os.Getenv("DBARK_DM8_EVIDENCE")
 	if root == "" {
@@ -25,13 +26,14 @@ func TestDM8Fixture(t *testing.T) {
 		t.Helper()
 		args := []string{"--target", "dm8", "--disposable-loopback", "--dsn-env", "DM8_TEST_URL", "--out", dir}
 		work := t.TempDir()
-		got := bin.RunIn(t, work, []string{"DM8_TEST_URL=" + dsn, "HOME=" + work, "TMPDIR=" + work}, append(args, extra...)...)
+		sandbox, business := db.ProgramURLs(dsn)
+		got := bin.RunIn(t, work, []string{"DM8_TEST_URL=" + dsn, "DM8_SANDBOX_URL=" + sandbox, "DM8_BUSINESS_URL=" + business, "HOME=" + work, "TMPDIR=" + work}, append(args, extra...)...)
 		if files, err := os.ReadDir(work); err != nil || len(files) != 0 {
 			t.Fatal("unexpected driver log or residual temporary file")
 		}
 		u, _ := url.Parse(dsn)
 		secret, _ := u.User.Password()
-		p, e := readReport(t, dir, got, db.Database, secret, u.Host, "DBARK_PROBE", "dm://", "dm+tls://", "dbark_probe", "0011223344")
+		p, e := readReport(t, dir, got, db.Database, secret, u.Host, "DBARK_PROBE", "DBARK_SANDBOX", "DBARK_BUSINESS", "DBARK_WITNESS", "dm://", "dm+tls://", "dbark_probe", "0011223344")
 		return got, p, e
 	}
 	got, p, e := run(filepath.Join(root, "direct"), db.URL())
@@ -43,6 +45,12 @@ func TestDM8Fixture(t *testing.T) {
 			t.Errorf("direct %s: %s", k, e.Observations[k])
 		}
 	}
+	// Without the extra accounts nothing is claimed and the profile cannot
+	// be used for programs.
+	if got := p.Programs; got == nil || !got.Restricted || p.Capabilities["prog_sandbox_isolation"].State != profile.Unverified ||
+		e.Observations["prog_sandbox_isolation"] != "not reached" {
+		t.Error("program claims without the sandbox account")
+	}
 	directFingerprint := p.EnvironmentFingerprint
 	gateway, ca := db.Gateway(t)
 	untrusted, rejected, rejection := run(filepath.Join(t.TempDir(), "untrusted"), gateway)
@@ -50,7 +58,12 @@ func TestDM8Fixture(t *testing.T) {
 		rejected.Capabilities["authentication"].State != profile.Unverified || rejection.Observations["disposable_schema"] != "not reached" {
 		t.Fatal("untrusted gateway must fail before login or DDL")
 	}
-	got, p, e = run(filepath.Join(root, "gateway"), gateway, "--ca-file", ca)
+	sandboxFlags := []string{"--ca-file", ca, "--sandbox-dsn-env", "DM8_SANDBOX_URL", "--business-dsn-env", "DM8_BUSINESS_URL"}
+	got, p, e = run(filepath.Join(root, "gateway"), gateway, sandboxFlags...)
+	checkPrograms(t, filepath.Join(root, "gateway"), got, e)
+	// The native client sees no leftovers and the protected row unchanged.
+	db.AssertSQL(t, `(SELECT COUNT(*) FROM ALL_OBJECTS WHERE OWNER IN ('DBARK_SANDBOX','DBARK_PROBE') AND OBJECT_TYPE<>'SCH')=0
+		AND (SELECT COUNT(*) FROM DBARK_BUSINESS.DBARK_WITNESS WHERE ID=1 AND V=1)=1 AND (SELECT COUNT(*) FROM DBARK_BUSINESS.DBARK_WITNESS)=1`)
 	if got.Code != 0 || !strings.Contains(got.Stdout, "target_contract_passed") || p.Capabilities["tls_verify"].State != profile.Supported ||
 		p.Capabilities["native_tls_verify"].State != profile.Unverified || p.EnvironmentFingerprint == directFingerprint {
 		for name, c := range p.Capabilities {
@@ -83,6 +96,17 @@ func TestDM8Fixture(t *testing.T) {
 		p.Capabilities["max_statement_bytes"].VerifiedBytes != 64<<10 || p.Capabilities["max_bind_parameters"].VerifiedCount != 1024 {
 		t.Fatal("incorrect DDL, resource or license claim")
 	}
+	sandboxURL, businessURL := db.ProgramURLs(db.URL())
+	checkProgramUsage(t, bin, "dm8", db.URL(), sandboxURL, businessURL)
+	// One additional grant is enough to withdraw the sandbox.
+	db.Admin(t, "GRANT SELECT ON DBARK_BUSINESS.DBARK_WITNESS TO DBARK_SANDBOX;")
+	leaky := filepath.Join(t.TempDir(), "leaky")
+	got, p, _ = run(leaky, gateway, sandboxFlags...)
+	checkRestricted(t, leaky, got, p, profile.Unsupported, "prog_sandbox_isolation")
+	db.Admin(t, "REVOKE SELECT ON DBARK_BUSINESS.DBARK_WITNESS FROM DBARK_SANDBOX;\nGRANT SELECT ANY TABLE TO DBARK_SANDBOX;")
+	leaky += "-any"
+	got, p, _ = run(leaky, gateway, sandboxFlags...)
+	checkRestricted(t, leaky, got, p, profile.Unsupported, "prog_sandbox_isolation")
 	// Only the native client seeds this table. A refused probe must not
 	// modify existing objects or attempt to clean the test user's schema.
 	db.Admin(t, "CREATE TABLE DBARK_PROBE.DO_NOT_TOUCH (ID INT PRIMARY KEY);\nINSERT INTO DBARK_PROBE.DO_NOT_TOUCH VALUES (42);\nCOMMIT;")
