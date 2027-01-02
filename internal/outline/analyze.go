@@ -525,6 +525,11 @@ func (b *builder) invoke(i, open, j int, parts []string, e env, kind string) int
 	if b.pg() && dynamicFunctions[key] {
 		b.dynamic(Dynamic{Kind: "sql_argument_function", Name: parts, Constant: b.literals(open+1, b.match[open])}, i, next, e)
 	}
+	// A quoted name is never syntax: "cast"(x) calls a function. It can still
+	// name one of the functions above.
+	if b.kind(i) == sqlsyntax.TokenQuoted {
+		key = ""
+	}
 	if len(parts) > 1 || key != "CAST" && key != "TREAT" {
 		b.call(c, i, next, e)
 	}

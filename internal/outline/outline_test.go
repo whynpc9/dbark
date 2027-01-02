@@ -847,3 +847,19 @@ func TestUncommonWrites(t *testing.T) {
 		t.Errorf("column named receive: %+v", o.Accesses)
 	}
 }
+
+func TestQuotedNamesAreNotSyntax(t *testing.T) {
+	pg := func(s string) *outline.Outline {
+		return build(t, sqlsyntax.PostgreSQL, "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$BEGIN "+s+" END$$")
+	}
+	for sql, calls := range map[string]int{
+		`PERFORM "cast"(s.g());`: 2, `PERFORM "treat"(1);`: 1, "PERFORM CAST(s.g() AS int);": 1, "PERFORM TREAT(1 AS int);": 0,
+	} {
+		if o := pg(sql); o.Status != outline.Complete || len(o.Calls) != calls {
+			t.Errorf("%s: %+v", sql, o.Calls)
+		}
+	}
+	if o := pg(`PERFORM "dblink"('c', q);`); len(o.Dynamic) != 1 {
+		t.Errorf("quoted dynamic function: %+v", o.Dynamic)
+	}
+}
