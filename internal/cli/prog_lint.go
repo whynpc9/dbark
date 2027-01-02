@@ -2,8 +2,8 @@ package cli
 
 import (
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/lint"
-	"github.com/whynpc9/dbark/internal/prog/review"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
 )
 
@@ -60,8 +60,10 @@ func (s *subject) check() (lint.Report, error) {
 	if err != nil {
 		return r, err
 	}
-	if _, err := review.ParseDisposition(raw); err != nil {
-		at("disposition_not_supported", workspace.DispositionFile, "declare translate or reimplement without behavioral differences")
+	if plan, err := disposition.Parse(raw, s.risks()); err != nil {
+		at("invalid_disposition", workspace.DispositionFile, "check strategy, catalog id, impact and exact scope")
+	} else if !plan.SQL() {
+		at("human_exclusion_required", workspace.DispositionFile, "move_to_app and exclude require prog exclude")
 	}
 	switch {
 	case s.oversize:

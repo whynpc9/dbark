@@ -48,6 +48,8 @@ var progCommands = map[string]struct {
 	"report":           {"", progReport},
 	"test":             {"OBJECT --config FILE [--side source|target|both] [--production-readonly]", progTest},
 	"readonly approve": {"OBJECT --config FILE [--approver NAME] [--reason TEXT]", progReadonlyApprove},
+	"differences":      {"", progDifferences},
+	"consent":          {"OBJECT (--difference CASE | --testing-strategy RISK | --compiled-only) --approver NAME --reason TEXT", progConsent},
 	"waive":            {"OBJECT (--branch ID | --nondeterministic CASE) --reason TEXT", progWaive},
 	"twin init":        {"--config FILE", progTwinInit},
 	"sandbox init":     {"--config FILE", progSandboxInit},
@@ -57,7 +59,7 @@ var progCommands = map[string]struct {
 	"status":           {"[OBJECT ...] [--limit N]", progStatus},
 }
 
-const progUsage = "usage: dbark prog inspect | triage | exclude | workspace init | workspace sample | context | lint | compile | test | readonly approve | review | approve | bundle | deploy | report | waive | twin init | sandbox init | sandbox cleanup | next | release | status [--dir DIR] [--wait DURATION] [--json]"
+const progUsage = "usage: dbark prog inspect | triage | exclude | workspace init | workspace sample | context | lint | compile | test | differences | consent | readonly approve | review | approve | bundle | deploy | report | waive | twin init | sandbox init | sandbox cleanup | next | release | status [--dir DIR] [--wait DURATION] [--json]"
 
 // progCall is one invocation: its streams, common flags and object names.
 type progCall struct {
@@ -95,7 +97,7 @@ func prog(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		defer c.unlock()
 		return cmd.run(c)
 	}
-	if name == "exclude" || name == "waive" || name == "workspace sample" || name == "approve" || name == "readonly approve" {
+	if name == "exclude" || name == "consent" || name == "waive" || name == "workspace sample" || name == "approve" || name == "readonly approve" {
 		// It waits for a person. An interrupt must end it at once.
 		return run(context.Background(), args, stdout, stderr)
 	}
@@ -162,6 +164,7 @@ func (c *progCall) fail(err error, fallback int) int {
 		{sandbox.ErrBreached, Unsafe}, {sandbox.ErrUnknown, Unknown}, {sandbox.ErrNotAdmitted, Blocked}, {sandbox.ErrInUse, Blocked},
 		{sandbox.ErrForeign, Blocked}, {sandbox.ErrDependency, Blocked}, {sandbox.ErrUnproven, Blocked}, {sandbox.ErrNotCompiled, Blocked},
 		{twin.ErrProduction, Unsafe}, {twin.ErrOther, Unsafe}, {twin.ErrDirty, Unsafe}, {twin.ErrNotRegistered, Blocked}, {twin.ErrIdentity, Blocked},
+		{twin.ErrProcedure, Blocked}, {twin.ErrFixtures, Blocked}, {difftest.ErrObservation, Blocked},
 		{twin.ErrReplica, Blocked}, {twin.ErrDefinition, Blocked}, {twin.ErrTooLarge, Blocked},
 		{readonly.ErrApproval, Unsafe}, {readonly.ErrImpure, Unsafe}, {readonly.ErrSuite, Unsafe}, {readonly.ErrProtection, Unsafe},
 	} {

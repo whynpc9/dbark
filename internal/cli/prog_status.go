@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/progctx"
 	"github.com/whynpc9/dbark/internal/prog/queue"
@@ -14,7 +15,7 @@ import (
 
 const (
 	// StatusVersion covers the JSON of prog status and prog next.
-	StatusVersion = 2
+	StatusVersion = 3
 
 	defaultItems = 100
 	maxItems     = 10000
@@ -109,7 +110,17 @@ type advice struct {
 	Command string `json:"command,omitempty"`
 }
 
+// A separate list of pre-deployment decisions. It makes no assertion
+// about deployment, and does not promote a compiled object to tested.
+type untestedConsent struct {
+	StableID string `json:"stable_id"`
+	Name     string `json:"qualified_name"`
+	Warning  string `json:"warning"`
+	Approval string `json:"approval_hash"`
+}
+
 type statusResult struct {
+	Untested      []untestedConsent       `json:"compiled_only_consents,omitempty"`
 	FormatVersion int                     `json:"format_version"`
 	Status        string                  `json:"status"`
 	RunID         string                  `json:"run_id"`
@@ -173,7 +184,16 @@ func progStatus(c *progCall) int {
 		}
 	}
 	for _, id := range listed[:min(len(listed), *limit)] {
-		r.Items = append(r.Items, c.item(v, id))
+		item := c.item(v, id)
+		r.Items = append(r.Items, item)
+		if item.State == workspace.Compiled && item.Reason == "test_not_run" && v.builder != nil {
+			if s, err := v.builder.peek(v.registry, v.twin, id); err == nil {
+				if grant, err := s.releaseConditions(true); err == nil && grant.Mode == disposition.CompiledOnly {
+					r.Untested = append(r.Untested, untestedConsent{id, item.Name, grant.Warning, grant.Decisions[0]})
+				}
+				s.Close()
+			}
+		}
 	}
 	r.Omitted = len(listed) - len(r.Items)
 	code := OK
@@ -197,6 +217,9 @@ func progStatus(c *progCall) int {
 	}
 	for _, i := range r.Items {
 		text += i.text() + "\n"
+	}
+	for _, item := range r.Untested {
+		text += fmt.Sprintf("compiled_only consent  %s  %s\n", item.Warning, item.Name)
 	}
 	if r.Omitted > 0 {
 		text += fmt.Sprintf("%d more objects, see --limit\n", r.Omitted)
