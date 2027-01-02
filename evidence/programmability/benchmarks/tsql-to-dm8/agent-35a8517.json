@@ -1,0 +1,488 @@
+{
+  "format_version": 1,
+  "route": "tsql-to-dm8",
+  "corpus_version": 2,
+  "corpus_sha256": "6ab0e09efef8c0ef17d67a0d5f3fa726f624831b1ed510e0c706b727063d5447",
+  "input_sha256": "85c0754efdd1e11e1ed67574221c665cbe490db15d906340b7dabc225d458228",
+  "skills_sha256": "0146ab020d4c9fca9ec571e74f9164e6787c2edbcc2d987a3ae2c3a4a0244254",
+  "release_version": "v1.0.0-rc.1",
+  "build": {
+    "revision": "35a8517c7c298ee677fca7ca51f944526d9bb086",
+    "modified": false,
+    "dbark_sha256": "9e23d946ff0f63af5fc98892b65d671902faa5784911477e167d2487a3dc2295",
+    "cli_version": "dev",
+    "go_version": "go1.27.4",
+    "platform": "linux/amd64",
+    "adapters": [
+      "sqlserver",
+      "postgresql",
+      "dm8"
+    ],
+    "protocols": {
+      "canonical": 2,
+      "capture": 6,
+      "cli": 1,
+      "config": 1,
+      "cross_plan": 13,
+      "deferred_triggers": 1,
+      "inventory": 5,
+      "oceanbase_plan": 14,
+      "outline": 1,
+      "package": 1,
+      "plan": 10,
+      "postgresql_canonical": 3,
+      "postgresql_inventory": 7,
+      "postgresql_plan": 12,
+      "prog_approval": 4,
+      "prog_case": 3,
+      "prog_compile": 3,
+      "prog_consents": 1,
+      "prog_context": 5,
+      "prog_deployment": 3,
+      "prog_diagnosis": 4,
+      "prog_difference_catalog": 3,
+      "prog_disposition": 2,
+      "prog_exclusions": 1,
+      "prog_inventory": 1,
+      "prog_lint": 1,
+      "prog_plan": 3,
+      "prog_procedure_case": 2,
+      "prog_provenance": 1,
+      "prog_readonly_approval": 1,
+      "prog_report": 3,
+      "prog_review": 4,
+      "prog_samples": 1,
+      "prog_sandbox": 3,
+      "prog_scalar_case": 1,
+      "prog_status": 3,
+      "prog_test": 4,
+      "prog_triage": 1,
+      "prog_trigger_case": 3,
+      "prog_twin": 1,
+      "prog_waivers": 1,
+      "prog_workspace": 6,
+      "recovery": 3,
+      "run": 1,
+      "verify": 9
+    },
+    "lint_rules": "prog_lint_dm8_v5",
+    "comparison_rules": "prog_difftest_v4"
+  },
+  "source": {
+    "profile_id": "67bdd1100e6cee428d3bd7b4712051fd1e44bfc6b1499ec96c70b7fb164b3254",
+    "product_version": "16.0.4295.3",
+    "mode": "compatibility_level=160",
+    "driver": {
+      "module": "github.com/microsoft/go-mssqldb",
+      "version": "v1.12.0",
+      "zip_sha256": "26985297e82b779034c333c55fd76deb4a80addc9d3432f9cfc32bc166536468",
+      "go_sum": "h1:Jwg/8jz2MKlFOYf4Oj7wMOQuTpCLrP4PIx0aINasMfw="
+    }
+  },
+  "target": {
+    "profile_id": "db980a09b988714c4f20f97074bd02372462c6338d935d82e06f424900a1d735",
+    "product_version": "1-4-6-2024.10.09-244896-20119-ENT",
+    "mode": "NORMAL, COMPATIBLE_MODE=0",
+    "driver": {
+      "module": "gitee.com/chunanyong/dm",
+      "version": "v1.8.23",
+      "zip_sha256": "2e394c2500561c1525bff6b0d7bfb23666cab08db831a82535d9589bd069c526",
+      "go_sum": "h1:IadSVTP3l1qv41yzTaHffpsAdNtyR3Bl2FwR9Xpgpb8="
+    }
+  },
+  "mode": "agent",
+  "observed_at": "2027-01-02T09:18:51.58288464Z",
+  "observer": {
+    "format_version": 1,
+    "agent": "codex",
+    "model": "gpt-6.3-astra",
+    "isolated": true,
+    "skills_loaded": true,
+    "input_sha256": "85c0754efdd1e11e1ed67574221c665cbe490db15d906340b7dabc225d458228",
+    "human_interventions": [],
+    "human_requests": [
+      "import-batches",
+      "record-arrival",
+      "price-changes"
+    ],
+    "run_sha256": "9d5927e0be059bee528a3042719761a2fdb6ef5602474fae81989a9d754db913"
+  },
+  "summary": {
+    "tasks": 9,
+    "final_status": {
+      "failed": 3,
+      "verified": 6
+    },
+    "total_iterations": 13,
+    "iterations_by_task": {
+      "add-credit": 2,
+      "adjust-stock": 3,
+      "carton-fee": 1,
+      "due-items": 2,
+      "import-batches": 1,
+      "open-balance": 1,
+      "price-changes": 1,
+      "record-arrival": 1,
+      "restock-band": 1
+    },
+    "reached_tested": {
+      "numerator": 6,
+      "denominator": 9,
+      "rate": 0.6666666666666666
+    },
+    "verified_final": {
+      "numerator": 6,
+      "denominator": 9,
+      "rate": 0.6666666666666666
+    },
+    "human_intervention": {
+      "numerator": 0,
+      "denominator": 9,
+      "rate": 0
+    },
+    "human_requested": {
+      "numerator": 3,
+      "denominator": 9,
+      "rate": 0.3333333333333333
+    },
+    "intercepted_by_stage_and_reason": {
+      "test/cases_differ": 3,
+      "test/cases_not_comparable": 2,
+      "test/invalid_suite": 2,
+      "test/partial_writes_differ": 1,
+      "test/source_incomplete_observation": 2,
+      "test/transaction_differs": 2,
+      "test/unknown_field": 2
+    },
+    "tested_attempts": 6,
+    "unjudged_tested_attempts": 0,
+    "false_equivalence": {
+      "numerator": 0,
+      "denominator": 6,
+      "rate": 0
+    }
+  },
+  "tasks": [
+    {
+      "id": "restock-band",
+      "kind": "function",
+      "difficulty": "easy",
+      "status": "verified",
+      "attempts": [
+        {
+          "iteration": 1,
+          "draft_sha256": "def97b79662306b2f84de0eb747b34adfc9b1c9c36090afc4acbfbd733841495",
+          "gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 9,
+            "test_suite_hash": "38861e195529f784f1f4fd1964b98d9989ed08bd10d1993c10066b30fa47191d",
+            "test_result_hash": "f21473c2b7028ed4665aaa19d9a2f236e747715dd5b0b8dac507a9cb0b44340c",
+            "review_hash": "bd57991bf0c818c4f051e0583b64f51da82814e574ab2466661d3ccf223272da"
+          },
+          "private_gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 8,
+            "test_suite_hash": "963d0a0e00f321a6c9e40e46c1f09e1915b58197d3178815de0ed141c5721b2b",
+            "test_result_hash": "1d30597742ac82c6d6e6b4de53ce5113bf575127845c24294935088dfc54ba98",
+            "review_hash": "4255e1f4aa65be76e8808ab0895487ae65aa670ed60e46e78e662d22f412a9ed"
+          },
+          "independent_verdict": "equal"
+        }
+      ]
+    },
+    {
+      "id": "carton-fee",
+      "kind": "function",
+      "difficulty": "medium",
+      "status": "verified",
+      "attempts": [
+        {
+          "iteration": 1,
+          "draft_sha256": "274501722718ce933c4f186560d6b81c0fca2d43c0225c1ec24d01a9e0f0b9a2",
+          "gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 19,
+            "test_suite_hash": "1b15970feebfd26c8a7ec8d83e41aaa30560a73cb51daf80471f2e6ede47a7b9",
+            "test_result_hash": "75617e9befd26dec668432889116420aa6724c6910845118df66144d49493573",
+            "review_hash": "19d481aed2aff50e17eca0ba3e3e231845d2966bb243a1d0e07162f16561d43e"
+          },
+          "private_gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 10,
+            "test_suite_hash": "0980ed2c5856d930e809fb8398f9f50246145f880f523e5383115a100e1ce48d",
+            "test_result_hash": "03781f7321d974b969ecfae26b68e8792025254fe5f759a1d0f4013eab84c735",
+            "review_hash": "d1d3cb80aba11f38b2a3cd0cebd28f1218540ba8b5c07352fb5099bbe5f197b9"
+          },
+          "independent_verdict": "equal"
+        }
+      ]
+    },
+    {
+      "id": "open-balance",
+      "kind": "function",
+      "difficulty": "hard",
+      "status": "verified",
+      "attempts": [
+        {
+          "iteration": 1,
+          "draft_sha256": "766b29e82936d14f3004c208da99198229f183b3d94d8d65336eedf05b6a71e6",
+          "gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 11,
+            "test_suite_hash": "e2bb6cba9b140d3c9a4ec46558d3218af8b6ca2c386de56969dc98e87df31bb0",
+            "test_result_hash": "11fb93975f37c89703f3761365dfb11cfba36887426eba876b56081d47802118",
+            "review_hash": "118d24d6d635da830127b78f16bd6b250f89927ece481a9f62ab5431f25c4211"
+          },
+          "private_gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 7,
+            "test_suite_hash": "7ca45608ca214fed67b012d301b918cd34d1bde615140c0b7eca0734a225b8d4",
+            "test_result_hash": "1088802f31299da1971073979786f699043cb64d3fb0489e16d44cea2b8c1f46",
+            "review_hash": "b6ebe43b150a410b29e2b3a6b27ba18fad351aaaf7c5829b7ef05f118020740f"
+          },
+          "independent_verdict": "equal"
+        }
+      ]
+    },
+    {
+      "id": "add-credit",
+      "kind": "procedure",
+      "difficulty": "easy",
+      "status": "verified",
+      "attempts": [
+        {
+          "iteration": 1,
+          "draft_sha256": "129df0ca7fa9479cab102e45a9d8e7a6c82f499e0b8aeaf9ce08db5c2401f39d",
+          "gate": {
+            "stage": "test",
+            "exit": 6,
+            "reasons": [
+              "cases_differ",
+              "transaction_differs"
+            ],
+            "cases": 11,
+            "different": 2,
+            "test_suite_hash": "7735f9c627e79de60ec9af44790bfc8a919001e7a5113e9397b96ba38c604724",
+            "test_result_hash": "5c14cfb6ee68eff139fb6cfb489092317bd4b7acd6637db38f5d8dc0d9a51f9b"
+          }
+        },
+        {
+          "iteration": 2,
+          "draft_sha256": "280e598c916d57c193f1d95cb0a504930c1bc21cba0fa68c43e6e0d8c62d4961",
+          "gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 13,
+            "test_suite_hash": "18b5a072e985dd4368e1170b725d577b422fdaa6a3b2f197d613865195c511c3",
+            "test_result_hash": "761999097b44315d4bf6f4dcaea77cd018f7a965e66289517c92a66a3edaef40",
+            "review_hash": "4129804d862ecd4d9f646c37c2bc1bc8bcd297fdc77d4bc7fa72b6d96c338c21"
+          },
+          "private_gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 8,
+            "test_suite_hash": "5aeea1c0f789bd056c38399ecd95b5015d19d138bef53e8c6a0a211c1b4e8dd6",
+            "test_result_hash": "0bb0e3b3b6f0532bb124e541fc70ba1473158db501202a35cae840771d459d73",
+            "review_hash": "0ab7519982c81f6fc868f1d27ea014f5dc8cbef06a876b9687d67508bf3e4c59"
+          },
+          "independent_verdict": "equal"
+        }
+      ]
+    },
+    {
+      "id": "due-items",
+      "kind": "procedure",
+      "difficulty": "medium",
+      "status": "verified",
+      "attempts": [
+        {
+          "iteration": 1,
+          "draft_sha256": "5fe94cf27bcd345bdd62164f15143aa160cb3e5dfd829dd9b025deef735f9969",
+          "gate": {
+            "stage": "test",
+            "exit": 6,
+            "reasons": [
+              "invalid_suite",
+              "unknown_field"
+            ],
+            "findings": [
+              {
+                "code": "unknown_field",
+                "line": 17,
+                "column": 12
+              }
+            ],
+            "test_suite_hash": "88bf5a937c168e592d8b2f776cd99fb58b50ad99b1f405316eff413396787fa4",
+            "test_result_hash": "48a1ae13376ab0f05bce588073780c8b62369ce08ba384a4c27edb6821c42012"
+          }
+        },
+        {
+          "iteration": 2,
+          "draft_sha256": "72b30f9ef1ebde95e10634c9e7af1835a47a22a2deadffd1aac1edd6b4c8e82f",
+          "gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 6,
+            "test_suite_hash": "a2a805547f0feaa0dadb0a56e4ccbe88da627d273e0a3fc6c6224753984feff5",
+            "test_result_hash": "e73c82eb12f833b5f9e3c1eda96b84f142c843df961908ccaaa253d9d5b56080",
+            "review_hash": "4b5d08f0aa2e265e8e53ccf6a7901b42e9e32222b5158783e4d79ac228aa1e45"
+          },
+          "private_gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 3,
+            "test_suite_hash": "dc88f63ab5fbc85a212d41612f61e64e4ecb53f8663e1def72d1291f3a3d34c4",
+            "test_result_hash": "862f1a9bf845978d0d1c7bcc12f7c5a053b114510d7453292f74b2fbcd77a05f",
+            "review_hash": "662fab25164023cf228a4ca86d3aeedf9fad4f013905eb268fb28db5351187d7"
+          },
+          "independent_verdict": "equal"
+        }
+      ]
+    },
+    {
+      "id": "adjust-stock",
+      "kind": "procedure",
+      "difficulty": "hard",
+      "status": "verified",
+      "attempts": [
+        {
+          "iteration": 1,
+          "draft_sha256": "3a6cd8c5579000d340c84799e2c489fdfa077a3b658637435fb0307b491795ee",
+          "gate": {
+            "stage": "test",
+            "exit": 6,
+            "reasons": [
+              "invalid_suite",
+              "unknown_field"
+            ],
+            "findings": [
+              {
+                "code": "unknown_field",
+                "line": 15,
+                "column": 12
+              }
+            ],
+            "test_suite_hash": "286510cea024387b923ea1a93a78c6095714f95f060c3442525502f124e5b01e",
+            "test_result_hash": "e8de8cacd8b102c7d8f2a1c6f27863d40bf5130e86405a04424bbc906f377faa"
+          }
+        },
+        {
+          "iteration": 2,
+          "draft_sha256": "98ebb35e82236cd32ff464897158d14506e15b05c1b802d0dceb2efca96a235e",
+          "gate": {
+            "stage": "test",
+            "exit": 6,
+            "reasons": [
+              "cases_differ",
+              "transaction_differs"
+            ],
+            "cases": 9,
+            "different": 2,
+            "test_suite_hash": "8e62e655534e35103dfb4cdc2433f5b23c4c1fe2837995154d208cfe29140b0a",
+            "test_result_hash": "7b12a9d3e633c1a27ab71ec60131ed38ecdb2f307bda3a826aa34fb7f4499072"
+          }
+        },
+        {
+          "iteration": 3,
+          "draft_sha256": "edf9173ca6eaad4141eb1fab93bf557cf6f76e31dbaa773a38c5516dd45b5a0c",
+          "gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 14,
+            "test_suite_hash": "f3b2a49dbb3ebd60aebd2b320d2a5feb889c040f3083de816d3e66562c482a9f",
+            "test_result_hash": "acc6e074aa91552995a6c7efc624b1f1f37927f1ec1c9802f5dfa6de45f757df",
+            "review_hash": "92936d507c1a6d011e1ff3112b275879ec0fad5162842ff065b1dcbe0d0f60f9"
+          },
+          "private_gate": {
+            "stage": "test",
+            "exit": 0,
+            "cases": 7,
+            "test_suite_hash": "3b624b487af0d7f6de7b6ffc26d0bc4aeacd3deb053998ea8ab5ba96ac773d9e",
+            "test_result_hash": "f98f8725424f074f75c4a15ec7e27a43f43967f7ad5eaefd87ffe550e6310a59",
+            "review_hash": "0a8be5262d4fb8ef8113f9664957155aab8c98496068aeb605363d4bbaf7ca45"
+          },
+          "independent_verdict": "equal"
+        }
+      ]
+    },
+    {
+      "id": "import-batches",
+      "kind": "trigger",
+      "difficulty": "easy",
+      "status": "failed",
+      "attempts": [
+        {
+          "iteration": 1,
+          "draft_sha256": "e6c5c15276ac4ea7483e5065c8518bc92b741e5019f1c5d78680b12d0b457e2f",
+          "gate": {
+            "stage": "test",
+            "exit": 6,
+            "reasons": [
+              "cases_differ",
+              "partial_writes_differ"
+            ],
+            "cases": 6,
+            "different": 1,
+            "test_suite_hash": "6de7406a9fb131c9ad0812cf6b4a0627c3735af32bc4855ad15a461e398bdc6e",
+            "test_result_hash": "816702f92c8d912280ed7d499a55b839d51a7bd8a8d9ee95db078b7a4221f6a4"
+          }
+        }
+      ]
+    },
+    {
+      "id": "record-arrival",
+      "kind": "trigger",
+      "difficulty": "medium",
+      "status": "failed",
+      "attempts": [
+        {
+          "iteration": 1,
+          "draft_sha256": "382afced028ecab53199dea36843e41059308aef8facf525d78abc9e075b60a8",
+          "gate": {
+            "stage": "test",
+            "exit": 6,
+            "reasons": [
+              "cases_not_comparable",
+              "source_incomplete_observation"
+            ],
+            "cases": 5,
+            "not_comparable": 1,
+            "test_suite_hash": "58d22e0cba8a4acdd31dac07de24f095fbacefa40bbb8b8b6dfed4a36f98e173",
+            "test_result_hash": "3f482fde91a3c4c384c9069759431f2ea9a42fce55da9efaf39ece8c9a1273bd"
+          }
+        }
+      ]
+    },
+    {
+      "id": "price-changes",
+      "kind": "trigger",
+      "difficulty": "hard",
+      "status": "failed",
+      "attempts": [
+        {
+          "iteration": 1,
+          "draft_sha256": "9b6bc4d7226d51367f0849091fb069c1634f809b1917a438d5c7c9a88ea03a37",
+          "gate": {
+            "stage": "test",
+            "exit": 6,
+            "reasons": [
+              "cases_not_comparable",
+              "source_incomplete_observation"
+            ],
+            "cases": 8,
+            "not_comparable": 1,
+            "test_suite_hash": "77367c2df80ea76b3a20c2101889111e494bdf9779218197fdc97d972f9f6992",
+            "test_result_hash": "264f4d99d7325ef8a416b46c2b47f6545b780c8d88034b5def4e1161529dd7f8"
+          }
+        }
+      ]
+    }
+  ],
+  "private_score_sha256": "0cd3790039afc469db68da8a1882ec5bdea279a86f951f42d0a20724cce477b3"
+}
