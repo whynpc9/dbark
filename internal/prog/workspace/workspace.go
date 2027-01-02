@@ -10,6 +10,8 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
+	"github.com/whynpc9/dbark/internal/prog/samples"
+	"github.com/whynpc9/dbark/internal/prog/secretscan"
 	"github.com/whynpc9/dbark/internal/prog/triage"
 )
 
@@ -33,7 +35,7 @@ const (
 func ResultFile(stage string) string { return "results/" + stage + ".json" }
 
 func owned(file string) bool {
-	return file == SourceFile || file == OutlineFile || file == ContextFile || strings.HasPrefix(file, "results/") && strings.HasSuffix(file, ".json")
+	return file == SourceFile || file == OutlineFile || file == ContextFile || file == samples.File || strings.HasPrefix(file, "results/") && strings.HasSuffix(file, ".json")
 }
 
 // Meta is the state file of a workspace, stored inside its manifest.
@@ -45,6 +47,7 @@ type Meta struct {
 	ObjectDigest  string              `json:"object_digest"` // the source object as inspected
 	State         State               `json:"state"`
 	Reason        string              `json:"reason"`
+	Privacy       *Privacy            `json:"privacy,omitempty"`
 	Evidence      map[string]Evidence `json:"evidence"`
 }
 
@@ -53,8 +56,9 @@ type Workspace struct {
 	Object  inventory.Object
 	Verdict triage.Item
 
-	root *os.Root
-	seal *sealed
+	planHash string
+	root     *os.Root
+	seal     *sealed
 }
 
 func (w *Workspace) Close() error { return w.root.Close() }
@@ -62,6 +66,7 @@ func (w *Workspace) Close() error { return w.root.Close() }
 // Draft is what `workspace init` writes for one object.
 type Draft struct {
 	Source, Outline, Context []byte
+	SecretScan               secretscan.Report
 }
 
 // Init creates a workspace or refreshes its owned files. It never touches
@@ -84,7 +89,7 @@ func (r *Root) Init(o inventory.Object, d Draft) (created bool, err error) {
 		}
 		s := &sealed{root: dir, name: MetaFile, manifest: manifest{FormatVersion: FormatVersion, Kind: "prog_workspace"}}
 		meta := Meta{StableID: o.StableID, QualifiedName: o.QualifiedName, Kind: o.Kind, RunID: r.RunID, ObjectDigest: digest,
-			State: Pending, Reason: "no_target", Evidence: map[string]Evidence{}}
+			State: Pending, Reason: "no_target", Privacy: defaultPrivacyPtr(d.SecretScan), Evidence: map[string]Evidence{}}
 		err = errors.Join(dir.Mkdir("tests", 0700), dir.Mkdir("results", 0700), s.commit(files, meta), dir.Close())
 		if err == nil {
 			err = r.root.Rename(temp, o.StableID)
@@ -99,6 +104,17 @@ func (r *Root) Init(o inventory.Object, d Draft) (created bool, err error) {
 		return false, err
 	}
 	defer w.Close()
+	keepSamples := w.ObjectDigest == digest && w.ActiveSampleApproval() != nil
+	if !keepSamples {
+		// Real sample approvals bind to both the source digest and bound plan.
+		// Drop stale or interrupted samples and force fresh approval.
+		w.Privacy = defaultPrivacyPtr(d.SecretScan)
+		if w.seal.Files[samples.File] != "" || w.SamplePending() {
+			files[samples.File] = nil
+		}
+	} else {
+		w.Privacy.SecretScan = normalizeScan(d.SecretScan)
+	}
 	w.ObjectDigest, w.QualifiedName = digest, o.QualifiedName
 	return false, w.seal.commit(files, w.Meta)
 }
@@ -115,7 +131,7 @@ func (r *Root) open(id string) (*Workspace, error) {
 	if err != nil {
 		return nil, artifact.ErrInvalid
 	}
-	w := &Workspace{root: root}
+	w := &Workspace{root: root, planHash: r.PlanHash}
 	now, err := root.Stat(".")
 	if err == nil && !os.SameFile(st, now) {
 		err = artifact.ErrInvalid
@@ -126,8 +142,34 @@ func (r *Root) open(id string) (*Workspace, error) {
 	if err == nil && (w.StableID != id || w.RunID != r.RunID || w.seal.Files[SourceFile] == "" || w.seal.Files[OutlineFile] == "" || w.seal.Files[ContextFile] == "") {
 		err = artifact.ErrInvalid
 	}
+	if err == nil {
+		if w.seal.FormatVersion < 3 {
+			// Legacy v1/v2 manifests carry no privacy block and no samples file.
+			// Always derive secret_scan from source.sql instead of assuming clean.
+			if w.Meta.Privacy != nil || w.seal.Files[samples.File] != "" {
+				err = artifact.ErrInvalid
+			} else if src, readErr := w.Read(SourceFile); readErr != nil {
+				err = artifact.ErrInvalid
+			} else {
+				quotedOff := false
+				if o, ok := r.Inventory.Find(id); ok && o.Session != nil {
+					quotedOff = !o.Session.QuotedIdentifier
+				}
+				scan := secretscan.Scan(string(src), secretscan.Options{
+					Dialect:             r.Inventory.Source.Kind,
+					QuotedIdentifierOff: quotedOff,
+				})
+				w.Meta.Privacy = defaultPrivacyPtr(scan)
+			}
+		} else {
+			err = w.validatePrivacy()
+		}
+	}
 	if err != nil {
 		root.Close()
+		if errors.Is(err, ErrSensitivePermissions) {
+			return nil, err
+		}
 		return nil, artifact.ErrInvalid
 	}
 	if w.Evidence == nil {
@@ -168,7 +210,8 @@ func (w *Workspace) Read(name string) ([]byte, error) {
 
 // Agent reads a file that the agent owns. The result is nil when absent.
 func (w *Workspace) Agent(name string) ([]byte, error) {
-	data, err := readAgent(w.root, name, MaxTarget)
+	sensitive := w.Privacy != nil && w.Privacy.Sensitive
+	data, err := readAgent(w.root, name, MaxTarget, sensitive)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -206,6 +249,8 @@ func (w *Workspace) current(in Inputs) (State, string, error) {
 		return Excluded, strings.Join(w.Verdict.Reasons, ","), nil
 	case digest != w.ObjectDigest:
 		return Pending, SourceChanged, nil
+	case w.SamplesStale():
+		return Pending, PlanChanged, nil
 	case w.Verdict.Verdict == triage.Blocked:
 		return Blocked, strings.Join(w.Verdict.Reasons, ","), nil
 	}
@@ -228,12 +273,12 @@ func (w *Workspace) Refresh(in Inputs) error {
 	if err := w.Assess(in); err != nil {
 		return err
 	}
-	return w.seal.commit(nil, w.Meta)
+	return w.seal.commit(w.cleanupOrphanSample(nil), w.Meta)
 }
 
 // Workable refuses objects that no stage may process.
 func (w *Workspace) Workable() error {
-	if w.State == Pending && w.Reason == SourceChanged {
+	if w.State == Pending && NeedsInitReason(w.Reason) {
 		return ErrStale
 	}
 	if w.State == Blocked || w.State == Excluded {
@@ -274,7 +319,7 @@ func (w *Workspace) Record(name string, passed bool, in Inputs, report any) erro
 	if w.State, w.Reason, err = w.current(in); err != nil {
 		return err
 	}
-	return w.seal.commit(files, w.Meta)
+	return w.seal.commit(w.cleanupOrphanSample(files), w.Meta)
 }
 
 // Overlay returns the digests that the owned inputs would have after Derive.
@@ -285,5 +330,11 @@ func (d Draft) Overlay() Inputs {
 // Derive replaces the owned inputs with freshly computed ones. Unchanged
 // files are not written.
 func (w *Workspace) Derive(d Draft) error {
-	return w.seal.commit(map[string][]byte{SourceFile: d.Source, OutlineFile: d.Outline, ContextFile: d.Context}, w.Meta)
+	if w.Privacy == nil {
+		w.Privacy = defaultPrivacyPtr(d.SecretScan)
+	} else {
+		w.Privacy.SecretScan = normalizeScan(d.SecretScan)
+	}
+	files := w.cleanupOrphanSample(map[string][]byte{SourceFile: d.Source, OutlineFile: d.Outline, ContextFile: d.Context})
+	return w.seal.commit(files, w.Meta)
 }

@@ -24,9 +24,10 @@ import (
 )
 
 // FormatVersion covers both manifests, the file layout and the states.
-// Version 2 added the holder. Version 1 is still read, and the next command
-// that writes the directory stores it as version 2.
-const FormatVersion = 2
+// Version 2 added the holder. Version 3 added privacy metadata and the
+// controlled samples directory. Versions 1 and 2 are still read, and the
+// next command that commits the directory stores it as version 3.
+const FormatVersion = 3
 
 const tempPrefix = ".dbark-"
 
@@ -238,10 +239,10 @@ func (s *sealed) noStrangers(owned func(string) bool) error {
 
 // reservedNames must keep their spelling in every directory.
 var reservedNames = []string{RootFile, MetaFile, InventoryFile, TriageFile, ExclusionFile, PlanFile, DDLFile, ProfileFile, "plan", "profile", "sandbox",
-	SourceFile, OutlineFile, ContextFile, TargetFile, DispositionFile, NotesFile, ProvenanceFile, "tests", "results"}
+	SourceFile, OutlineFile, ContextFile, TargetFile, DispositionFile, NotesFile, ProvenanceFile, "tests", "results", "samples"}
 
 // ownedDirs hold nothing but files written by dbark.
-var ownedDirs = []string{"results", "plan", "profile"}
+var ownedDirs = []string{"results", "plan", "profile", "samples"}
 
 // commit replaces, creates or removes (nil) owned files and then the manifest.
 func (s *sealed) commit(files map[string][]byte, data any) error {
@@ -331,12 +332,12 @@ func replace(root *os.Root, file string, data []byte) error {
 	return artifact.SyncDirectory(root)
 }
 
-// readAgent reads a file that the agent owns. Its mode may be anything, but
-// it must be a plain file in the workspace itself. Editors often save by
+// readAgent reads a file that the agent owns. In a sensitive workspace it
+// also enforces restricted owner-only permissions. Editors often save by
 // renaming, so a file that was just replaced is looked at again.
-func readAgent(root *os.Root, name string, limit int64) (data []byte, err error) {
+func readAgent(root *os.Root, name string, limit int64, restricted bool) (data []byte, err error) {
 	for range 20 {
-		if data, err = readAgentOnce(root, name, limit); !errors.Is(err, errReplaced) {
+		if data, err = readAgentOnce(root, name, limit, restricted); !errors.Is(err, errReplaced) {
 			return data, err
 		}
 	}
@@ -345,7 +346,7 @@ func readAgent(root *os.Root, name string, limit int64) (data []byte, err error)
 
 var errReplaced = errors.New("file was replaced while it was opened")
 
-func readAgentOnce(root *os.Root, name string, limit int64) ([]byte, error) {
+func readAgentOnce(root *os.Root, name string, limit int64, restricted bool) ([]byte, error) {
 	st, err := root.Lstat(name)
 	if err != nil {
 		return nil, err
@@ -361,8 +362,12 @@ func readAgentOnce(root *os.Root, name string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	if now, err := f.Stat(); err != nil || !os.SameFile(st, now) {
+	now, err := f.Stat()
+	if err != nil || !os.SameFile(st, now) {
 		return nil, errReplaced
+	}
+	if restricted && !artifact.Restricted(f, now) {
+		return nil, errors.Join(artifact.ErrInvalid, ErrSensitivePermissions)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err == nil && int64(len(data)) > limit {

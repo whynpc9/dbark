@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -118,6 +119,12 @@ func TestVersion1IsUpgradedByTheNextWrite(t *testing.T) {
 	}
 	defer w.Close()
 	old := w.seal.manifest
+	meta := w.Meta
+	meta.Privacy = nil // version 1 had no privacy block
+	old.Data, err = json.Marshal(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
 	old.FormatVersion = 1
 	if err := w.seal.publish(&old); err != nil {
 		t.Fatal(err)

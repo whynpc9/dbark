@@ -92,7 +92,10 @@ func (w *Workspace) Claim(h Holder) error {
 
 func (w *Workspace) hold(h *Holder) error {
 	m := w.seal.manifest
-	m.FormatVersion, m.Holder = FormatVersion, h
+	if m.FormatVersion < 2 {
+		m.FormatVersion = 2
+	}
+	m.Holder = h
 	return w.seal.publish(&m)
 }
 

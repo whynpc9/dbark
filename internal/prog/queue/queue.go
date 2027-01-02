@@ -93,7 +93,7 @@ func (q *Queue) Place(id string) Place {
 		return Claimed
 	case e.Verdict != triage.Eligible:
 		return Human
-	case !e.Workspace || e.Reason == workspace.SourceChanged:
+	case !e.Workspace || workspace.NeedsInitReason(e.Reason):
 		return NeedsInit
 	case len(q.Unmet(id)) > 0:
 		return Waiting
@@ -109,7 +109,7 @@ func (q *Queue) Claimable(id string) bool {
 	case Ready:
 		return true
 	case Human, Done:
-		return e.Workspace && e.Holder == nil && e.Reason != workspace.SourceChanged && len(q.Unmet(id)) == 0
+		return e.Workspace && e.Holder == nil && !workspace.NeedsInitReason(e.Reason) && len(q.Unmet(id)) == 0
 	}
 	return false
 }

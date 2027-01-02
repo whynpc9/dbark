@@ -336,6 +336,7 @@ make integration-scope       # 目录权限、同名表、长名称、依赖和�
 make integration-views       # 视图绑定、人工覆盖、预检、发布恢复和结果分级
 make integration-prog        # 程序盘点、分诊、静态检查、沙箱编译与清理
 make integration-prog-queue  # 两个代理共用一个沙箱时的领取、等待与崩溃恢复
+make integration-prog-privacy # 程序密钥扫描、敏感工作区加密样本与越界语料沙箱拒绝
 make integration-structure   # 整数键、约束、生成列、外键恢复与结构篡改
 make integration-generators  # 自增值、序列预留、续接中断和首次插入
 make integration-ownership   # 控制器失锁、所有权和 DDL 中断恢复
