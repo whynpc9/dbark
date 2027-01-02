@@ -809,3 +809,37 @@ func TestTemporalPeriods(t *testing.T) {
 		}
 	}
 }
+
+func TestUncommonWrites(t *testing.T) {
+	for _, tt := range []struct {
+		dialect sqlsyntax.Dialect
+		sql     string
+		want    []string
+	}{
+		{sqlsyntax.SQLServer, "RECEIVE TOP (dbo.n()) CAST(message_body AS xml) FROM dbo.q INTO @m WHERE conversation_handle = @h;", []string{"receive dbo.q", "receive_into @m"}},
+		{sqlsyntax.SQLServer, "WAITFOR (RECEIVE * FROM dbo.q), TIMEOUT 100;", []string{"receive dbo.q"}},
+		{sqlsyntax.SQLServer, "UPDATETEXT BULK dbo.t.c @p 0 NULL 'x';", []string{"updatetext dbo.t"}},
+		{sqlsyntax.SQLServer, "WRITETEXT t.c @p 'x';", []string{"writetext t"}},
+		{sqlsyntax.SQLServer, "ALTER TABLE dbo.a SWITCH PARTITION 1 TO dbo.b PARTITION 2;", []string{"alter dbo.a", "switch dbo.b"}},
+		{sqlsyntax.PostgreSQL, "REFRESH MATERIALIZED VIEW CONCURRENTLY s.m;", []string{"refresh s.m"}},
+	} {
+		sql := "CREATE PROC p @h uniqueidentifier AS DECLARE @m TABLE (a int); " + tt.sql
+		if tt.dialect == sqlsyntax.PostgreSQL {
+			sql = "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$BEGIN " + tt.sql + " END$$"
+		}
+		o := build(t, tt.dialect, sql)
+		var got []string
+		for _, a := range o.Accesses {
+			if a.Mode != "read" {
+				got = append(got, a.Op+" "+strings.Join(a.Name, "."))
+			}
+		}
+		if o.Status != outline.Complete || !slices.Equal(got, tt.want) {
+			t.Errorf("%s: %s %v %+v", tt.sql, o.Status, got, o.Problems)
+		}
+	}
+	o := build(t, sqlsyntax.SQLServer, "CREATE PROC p AS SELECT receive FROM t WHERE (receive = 1)")
+	if o.Status != outline.Complete || len(o.Accesses) != 1 || o.Accesses[0].Mode != "read" {
+		t.Errorf("column named receive: %+v", o.Accesses)
+	}
+}

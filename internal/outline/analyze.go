@@ -144,6 +144,14 @@ func (b *builder) level(i, j int, e env, q *query) {
 		case "SELECT":
 			q.verb, q.clause = "SELECT", "SELECT"
 			i++
+		case "RECEIVE":
+			// It removes messages from a queue, also inside WAITFOR (...).
+			if b.pg() || !start || b.find(i, j, "FROM") == j {
+				i = b.reference(i, j, e, q)
+				continue
+			}
+			q.verb, q.clause = "RECEIVE", ""
+			i++
 		case "UNION", "EXCEPT", "INTERSECT":
 			q.clause = ""
 			i++
@@ -191,6 +199,10 @@ func (b *builder) level(i, j int, e env, q *query) {
 			}
 		case "FROM":
 			i++
+			if q.verb == "RECEIVE" {
+				i = b.target(i, j, e, q, "receive")
+				continue
+			}
 			// EXTRACT(year FROM x), IS DISTINCT FROM and FOR SYSTEM_TIME FROM
 			// name no table.
 			if q.verb != "" && !(b.is(i-2, "DISTINCT") && b.is(i-3, "IS", "NOT")) && !b.is(i-2, "SYSTEM_TIME") {
@@ -212,6 +224,8 @@ func (b *builder) level(i, j int, e env, q *query) {
 			i++
 			if b.pg() {
 				q.clause = "INTO"
+			} else if q.verb == "RECEIVE" {
+				i = b.target(i, j, e, q, "receive_into")
 			} else if q.clause == "SELECT" || q.clause == "OUTPUT" {
 				op := "select_into"
 				if q.clause == "OUTPUT" {

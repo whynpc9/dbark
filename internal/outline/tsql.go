@@ -27,7 +27,7 @@ var tsqlKinds = map[string]string{
 	"GRANT": "permission", "REVOKE": "permission", "DENY": "permission", "REVERT": "security_context", "SETUSER": "security_context",
 	"BULK": "bulk_insert", "SEND": "service_broker", "RECEIVE": "service_broker", "MOVE": "service_broker", "GET": "service_broker",
 	"END": "service_broker", "USE": "other", "CHECKPOINT": "other", "DBCC": "other", "KILL": "other", "RECONFIGURE": "other",
-	"BACKUP": "other", "RESTORE": "other", "SHUTDOWN": "other", "READTEXT": "other", "WRITETEXT": "other", "UPDATETEXT": "other",
+	"BACKUP": "other", "RESTORE": "other", "SHUTDOWN": "other", "READTEXT": "other", "WRITETEXT": "text_write", "UPDATETEXT": "text_write",
 }
 
 func (b *builder) tsql() {
@@ -331,6 +331,20 @@ func (b *builder) tsqlSimple(a *arm, parent int) {
 		} else if k := b.selectItem(b.find(i, b.pos, "SELECT")+1, b.pos); b.kind(k) == sqlsyntax.TokenVariable && b.assigns(k+1) {
 			b.out.Statements[s].Kind = "select_assign"
 		}
+	case "text_write":
+		b.skip(i, b.pos)
+		k := i + 1
+		if b.is(k, "BULK") {
+			k++
+		}
+		// The last part is the column.
+		if name, next := b.name(k, b.pos); len(name) > 1 {
+			name = name[:len(name)-1]
+			b.access(Access{Mode: "write", Op: strings.ToLower(key), Kind: b.relation(name, k, e), Name: name}, k, next, e)
+		} else {
+			b.problem("unrecognized_statement", i, b.pos)
+		}
+		return
 	case "permission", "security_context", "other", "goto", "break", "continue", "transaction", "set_option", "cursor":
 		b.skip(i, b.pos)
 		return
@@ -396,6 +410,16 @@ func (b *builder) ddl(i, j int, e env) {
 	for b.is(k, "TEMP", "TEMPORARY", "UNLOGGED", "GLOBAL", "LOCAL", "EXTERNAL", "FOREIGN") {
 		k++
 	}
+	if b.is(i, "REFRESH") && b.is(k, "MATERIALIZED") && b.is(k+1, "VIEW") {
+		if k += 2; b.is(k, "CONCURRENTLY") {
+			k++
+		}
+		name, next := b.name(k, j)
+		if len(name) > 0 {
+			b.access(Access{Mode: "ddl", Op: op, Kind: b.relation(name, k, e), Name: name}, k, next, e)
+		}
+		return
+	}
 	if !b.is(k, "TABLE") {
 		return
 	}
@@ -408,6 +432,15 @@ func (b *builder) ddl(i, j int, e env) {
 		}
 		b.access(Access{Mode: "ddl", Op: op, Kind: b.relation(parts, k, e), Name: parts}, k, next, e)
 		if k = next + 1; op != "drop" || !b.is(next, ",") {
+			// ALTER TABLE ... SWITCH moves the rows of a partition.
+			if s := b.find(next, j, "SWITCH"); op == "alter" && s < j {
+				if to := b.find(s, j, "TO") + 1; to < j {
+					name, end := b.name(to, j)
+					if len(name) > 0 {
+						b.access(Access{Mode: "ddl", Op: "switch", Kind: b.relation(name, to, e), Name: name}, to, end, e)
+					}
+				}
+			}
 			return
 		}
 	}
@@ -498,6 +531,8 @@ func (b *builder) tsqlEnd(i int, verb string) int {
 			continue
 		case key == "UPDATE" && b.is(k+1, "("):
 			continue // the trigger function UPDATE(column)
+		case key == "BULK" && (prev == "WRITETEXT" || prev == "UPDATETEXT"):
+			continue
 		case key == "WITH" && !b.cteAt(k):
 			continue
 		case key == "WITH" && prev == "FOR":
