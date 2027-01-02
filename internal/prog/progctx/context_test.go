@@ -31,7 +31,9 @@ func input(t *testing.T) *Input {
 		{Schema: "dbo", Name: "g", Kind: "sql_scalar_function", StableID: "g", State: inventory.Resolved},
 		{Name: "objects", Kind: "view", State: inventory.System},
 	}
-	in := &Input{Object: o, Profile: p, LintRules: "r"}
+	in := &Input{Object: o, Profile: p, LintRules: "r", Functions: []string{}}
+	in.Verdict.Reasons = []string{}
+	in.Object.Fingerprint.Features = []string{}
 	in.Inventory.Objects = []inventory.Object{o, object("g", inventory.ScalarFunction), object("s", inventory.Synonym)}
 	in.Plan.Source.Kind, in.Plan.Target.Kind = "sqlserver", "dm8"
 	col := catalog.Column{Ordinal: 1, Name: "i", Type: "int", MaxBytes: 4, Precision: 10}
@@ -70,7 +72,10 @@ func TestContextUsesPlannedNames(t *testing.T) {
 	if text, _ := again.Encode(); string(text) != string(data) {
 		t.Fatal("not deterministic")
 	}
-	if _, err := Decode([]byte(strings.Replace(string(data), `"format_version": 2`, `"format_version": 3`, 1))); err == nil {
+	if _, err := Decode(data); err != nil {
+		t.Fatal("cannot read current context", err)
+	}
+	if _, err := Decode([]byte(strings.Replace(string(data), `"format_version": 4`, `"format_version": 3`, 1))); err == nil {
 		t.Fatal("accepted another version")
 	}
 	if c.SecretScan.Status != "clean" || c.SecretScan.Limitation == "" || c.Fixtures.Mode != "synthetic_only" || c.Fixtures.Sensitive {
@@ -126,6 +131,25 @@ func TestUnresolvedInputsBlock(t *testing.T) {
 		}
 		if got := blockers(c); got != want && (want != "profile_restricted" || !strings.HasPrefix(got, want)) {
 			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+func TestProcedureNeedsMeasuredCapabilities(t *testing.T) {
+	for _, key := range []string{"prog_language", "prog_commit_in_procedure", "prog_exception_model", "prog_multiple_result_sets", "prog_object_status", "prog_object_recheck", "prog_procedure_inout_parameters", "prog_default_parameters"} {
+		in := input(t)
+		in.Object.Kind = inventory.Procedure
+		in.Object.Signature.Returns = nil
+		in.Object.Signature.Parameters[0].Mode = "inout"
+		in.Object.Signature.Parameters[0].HasDefault = true
+		before, err := Build(*in)
+		if err != nil || len(before.Blockers) > 0 {
+			t.Fatal("tested profile refused", err, blockers(before))
+		}
+		delete(in.Profile.Profile.Capabilities, key)
+		after, err := Build(*in)
+		if err != nil || !strings.Contains(blockers(after), "procedure_capability_not_proven "+key) {
+			t.Error("accepted missing procedure proof", key, err)
 		}
 	}
 }

@@ -62,6 +62,7 @@ const (
 	InSourceSide       = "source_side"
 	InReadonlyApproval = "readonly_approval_hash" // one signed decision, only for the production route
 	InWaivers          = "waivers"                // what a person accepted without a passing case
+	InConsents         = "consents"               // individual operator approvals
 )
 
 // Stage is one gate. Its evidence counts only while every input is unchanged
@@ -75,7 +76,7 @@ type Stage struct {
 var (
 	lintInputs       = []string{InSource, InOutline, InContext, InTarget, InDisposition, InProfile, InLintRules}
 	compileInputs    = append(slices.Clone(lintInputs), InSandbox, InObject, InDependencies)
-	testInputs       = append(slices.Clone(compileInputs), InTests, InTestRules, InTwin, InWaivers, InTestDependencies, InSourceSide, InReadonlyApproval)
+	testInputs       = append(slices.Clone(compileInputs), InTests, InTestRules, InTwin, InWaivers, InConsents, InTestDependencies, InSourceSide, InReadonlyApproval)
 	approvalInputs   = append(slices.Clone(testInputs), InResult, InCatalog, InApprovalRules)
 	deploymentInputs = append(slices.Clone(approvalInputs), InApproval)
 )
