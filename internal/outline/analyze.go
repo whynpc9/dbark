@@ -144,6 +144,25 @@ func (b *builder) level(i, j int, e env, q *query) {
 		case "SELECT":
 			q.verb, q.clause = "SELECT", "SELECT"
 			i++
+		case "GET":
+			// GET CONVERSATION GROUP reads and locks a group without
+			// consuming messages. It may also appear inside WAITFOR (...).
+			if b.pg() || !start || i+1 >= j || !b.is(i+1, "CONVERSATION") {
+				i = b.reference(i, j, e, q)
+				continue
+			}
+			if i+5 >= j || !b.is(i+2, "GROUP") || b.kind(i+3) != sqlsyntax.TokenVariable || !b.is(i+4, "FROM") {
+				b.problem("unrecognized_statement", i, j)
+				i++
+				continue
+			}
+			name, next := b.name(i+5, j)
+			if len(name) == 0 || len(name) > 3 || b.is(next-1, ".") || b.kind(next-1) == sqlsyntax.TokenVariable {
+				b.problem("unrecognized_statement", i, j)
+			} else {
+				b.access(Access{Mode: "read", Op: "get_conversation_group", Kind: "relation", Name: name}, i+5, next, e)
+			}
+			i = next
 		case "RECEIVE":
 			// It removes messages from a queue, also inside WAITFOR (...).
 			if b.pg() || !start || b.find(i, j, "FROM") == j {
