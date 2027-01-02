@@ -191,9 +191,6 @@ func progNext(c *progCall) int {
 	if err != nil {
 		return c.fail(err, Unsafe)
 	}
-	if err := c.lock(locks.Queue, locks.Exclusive); err != nil {
-		return c.fail(err, Unsafe)
-	}
 	if asked.StableID != "" {
 		id := asked.StableID
 		if err := c.lock(id, locks.Exclusive); err != nil {
@@ -217,6 +214,9 @@ func progNext(c *progCall) int {
 			}{"not_available", i}, i.text(), code)
 		}
 		return c.take(v, id, *name)
+	}
+	if err := c.lock(locks.Queue, locks.Exclusive); err != nil {
+		return c.fail(err, Unsafe)
 	}
 	busy := 0
 	for _, id := range v.In(queue.Ready) {
