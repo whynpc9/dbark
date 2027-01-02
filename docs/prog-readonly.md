@@ -6,7 +6,7 @@
 
 ## 使用步骤
 
-沿用[程序工作流](prog.md#操作步骤)的盘点、分诊、工作区和沙箱。可以省略 `programs.twin` 和 `prog twin init`。由代理完成译文、合成用例、静态检查和沙箱编译，交还领取。操作员在受控环境中逐项核对源端及依赖的定义、用例的参数、运行次数和预期负载。测试只使用用例中给出的参数，不读取样本行，不建表、不清表、不写夹具。
+沿用[程序工作流](prog.md#操作步骤)的盘点、分诊、工作区和沙箱。可以省略 `programs.twin` 和 `prog twin init`。代理完成译文、合成用例、静态检查和沙箱编译后，用 `prog release` 交还领取。生产只读测试不接受 `--claim`。操作员在受控环境中逐项核对源端及依赖的定义、用例的参数、运行次数和预期负载。测试只使用用例中给出的参数，不读取样本行，不建表、不清表、不写夹具。
 
 操作员使用受信二进制和配置，独立保管源端凭据和 `security.encryption_key_env` 指定的工件主密钥。双侧测试和部署审批复测还需沙箱凭据。不要把源端凭据、审批私钥或主密钥交给代理，也不要从可由代理改写的工作区选择配置。普通孪生测试、离线状态和审阅均不需要这些秘密。
 
@@ -38,7 +38,7 @@ dbark prog approve dbo.pure40 --approver reviewer --config migration.yaml --prod
 ### SQL Server 2022
 
 - 仅接受调用者权限的 T-SQL 标量函数和内联表值函数，要求保存定义时开启 `ANSI_NULLS` 和 `QUOTED_IDENTIFIER`。只采信支持的内置类型和列明的内置函数。拒绝 CLR、扩展过程、用户自定义类型和未知内置函数。SQL Server 的[函数限制](https://learn.microsoft.com/en-us/sql/relational-databases/user-defined-functions/create-user-defined-functions-database-engine?view=sql-server-ver16)仍允许某些扩展过程调用，所以单凭对象类型不足以批准。
-- 使用专用受限账号，需数据库 `VIEW DEFINITION`、`sys.sql_expression_dependencies` 的 `SELECT`、访问运行身份所需的目录可见性以及入口函数的执行权限。拒绝切换登录身份、`sysadmin`、`securityadmin`、`CONTROL SERVER`、`db_owner`、`db_securityadmin` 和数据库级 `CONTROL` 或 `ALTER`。无需夹具写权限。
+- 使用专用受限账号，需数据库 `VIEW DEFINITION`、`sys.sql_expression_dependencies` 的 `SELECT` 和读取运行身份所需的目录可见性。标量函数入口要求 `EXECUTE`，内联表值函数入口要求 `SELECT`。拒绝切换登录身份、`sysadmin`、`securityadmin`、`CONTROL SERVER`、`db_owner`、`db_securityadmin` 和数据库级 `CONTROL` 或 `ALTER`。无需夹具写权限。
 - [go-mssqldb v1.12.0](https://github.com/microsoft/go-mssqldb/blob/v1.12.0/mssql.go) 不支持通过 `TxOptions.ReadOnly` 创建只读事务。执行器检查当前数据库的 `is_read_only` 和 `DATABASEPROPERTYEX`、活动事务、数据库 GUID 与恢复分支、实际登录身份及对象实体。[数据库读写状态切换需要独占访问](https://learn.microsoft.com/en-us/sql/t-sql/statements/alter-database-transact-sql-set-options?view=sql-server-ver16)。连接意向或普通事务末尾回滚都不能提供这项保护。
 - [锁等待](https://learn.microsoft.com/en-us/sql/t-sql/statements/set-lock-timeout-transact-sql?view=sql-server-ver16)限制为 4 秒。每次调用另有 5 秒的驱动取消期限，超时后 [驱动发送取消请求](https://github.com/microsoft/go-mssqldb/blob/v1.12.0/token.go)。断网等情况下不能保证服务端在第 5 秒独立停下，要求服务端硬时限的现场请使用孪生库。
 - 源侧执行器实测了单列、恰好一行的内联表值函数，空结果或多行会被拒绝。CLI 尚无表值结果比较和目标端适配。
@@ -46,7 +46,8 @@ dbark prog approve dbo.pure40 --approver reviewer --config migration.yaml --prod
 ### PostgreSQL 17
 
 - 已验证独立的源侧执行器。当前 `prog` 尚无 PostgreSQL 全量盘点、工作区与目标适配，不能走上述 CLI 流程。
-- 使用原生[只读事务](https://www.postgresql.org/docs/17/sql-set-transaction.html)，检查 `transaction_read_only`、固定的 `pg_catalog` 搜索路径和实际生效的事务局部 [5 秒语句超时](https://www.postgresql.org/docs/17/runtime-config-client.html#GUC-STATEMENT-TIMEOUT)。账号须能读取 `pg_control_system()` 的集群身份，须有模式使用和函数执行权限。拒绝超级用户、可切换到函数所有者权限的账号及可在该模式创建对象的账号。
+- 沿用源端身份检查，要求 PostgreSQL 17、UTF-8 和非恢复状态，不接受处于恢复状态的备库。使用原生[只读事务](https://www.postgresql.org/docs/17/sql-set-transaction.html)，检查 `transaction_read_only`、固定的 `pg_catalog` 搜索路径和实际生效的事务局部 [5 秒语句超时](https://www.postgresql.org/docs/17/runtime-config-client.html#GUC-STATEMENT-TIMEOUT)。
+- 账号须能读取 `pg_control_system()` 的集群身份，须有模式使用和函数执行权限。拒绝超级用户、可创建角色或数据库、有复制或绕过行安全权限的账号。也拒绝[拥有或能切换到函数所有者权限](https://www.postgresql.org/docs/17/functions-info.html)的账号及可在该模式创建对象的账号。
 - 仅接受调用者权限的 SQL 或 PL/pgSQL 整数函数，要求声明 `IMMUTABLE` 或 `STABLE`。[易变性声明](https://www.postgresql.org/docs/17/xfunc-volatility.html)本身不能证明无外部副作用。当前支持简单整数表达式，拒绝重载、默认参数、函数级设置、支持钩子和未证明的函数调用。[字符串形式的函数体不记录完整目录依赖](https://www.postgresql.org/docs/17/ddl-depend.html)，因此仅接受在 SQL 标准 `RETURN` 函数体中有目录绑定、且与解析结果一致的被调函数。
 
 实测命令、拒绝用例和环境见[只读测试证据](../evidence/programmability/readonly.md)。
