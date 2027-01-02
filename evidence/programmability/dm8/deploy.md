@@ -13,7 +13,7 @@
 | 目标驱动 | `gitee.com/chunanyong/dm` v1.8.23，模块压缩包 SHA-256 `2e394c2500561c1525bff6b0d7bfb23666cab08db831a82535d9589bd069c526` |
 | 数据协议 | 清单 5，计划 10，封存 6，封存包 1，独立复核 9 |
 | 程序协议 | 工作区 4，上下文 3，状态输出 2。审阅、处置、来源、差异目录、批准、计划、运行凭证、部署回执、报告、双侧测试、单侧诊断和样本均为 1 |
-| 规则 | `prog_lint_dm8_v3`、`prog_secret_scan_v1`、`prog_difftest_v1` |
+| 规则 | `prog_lint_dm8_v3`、`prog_secret_scan_v1`、`prog_difftest_v2` |
 | 部署语料 v1 | [真实夹具准备](../../../cmd/dbark/prog_deploy_fixture_test.go)、[代理与批准](../../../cmd/dbark/prog_deploy_approval_test.go)、[逐步强杀及全量复核](../../../cmd/dbark/prog_deploy_dm8_test.go)、[回包丢失及写入前复核](../../../cmd/dbark/prog_deploy_reply_test.go) |
 
 ```sh
@@ -27,6 +27,8 @@ DBARK_VERIFY_V8_ROOT=/path/to/previous-build make integration-prog-deploy
 ## 现场观察
 
 ### 两个有依赖关系的函数
+
+差分规则升级为 `prog_difftest_v2` 后，以当前工具和提交 `94e5b9e` 构建的旧工具分别签发首次数据全量校验报告，重跑了下列端到端部署与恢复检查。另运行 `TestApprovalRequiresFreshGatesAfterChange/test_dependencies`，确认间接依赖记录变化会撤销原批准，恢复输入也不会恢复批准。
 
 `TestDeployProgramsSQLServerDM8` 从 `prog inspect` 起步。数据计划保留一张表，五个程序对象分别经数据计划排除。程序侧两个函数通过审阅批准，一个过程移到应用，一个过程明确排除，一个受阻。部署次序与对象编号排序相反，先部署被调用函数。两个函数在实际目标目录均为 `VALID`。测试通过原生 SQL 调用并检查返回结果，同时联查 `MIGRATION_JOBS`、`DDL_STEPS` 和 `DBA_OBJECTS`，验证每条完成记录属于本次数据运行且实体编号没有变化。
 

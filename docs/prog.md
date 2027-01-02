@@ -366,7 +366,7 @@ dbark prog test 对象 --config migration.yaml --side source
 - `prog_review`、`prog_approval`、`prog_provenance`、`prog_disposition`、`prog_difference_catalog`、`prog_plan`、`prog_deployment` 和 `prog_report` 均从版本 1 开始。未知字段、未知版本或未获批准的差异均不予采信。
 - 数据运行的 `verify` 升为 9，增加可选 `programmability`。已有数据计划和运行格式不变。继续按原兼容条件读取版本 8 及更早的复核报告，它们不能包含程序复核结论。旧版程序不能读取版本 9 或继续处理新增程序的运行。
 - **上下文**：版本 2 新增 `secret_scan` 与 `fixtures`。版本 3 把字符参数由 `VARCHAR(n CHAR)` 改为 `VARCHAR(3n)`，因为 DM8 程序中按字节计长，原来的类型会拒绝中文。已有工作区会在下一条命令中改写 `context.json`，状态退回并注明 `context_changed`，译文中的参数类型须相应修改。
-- 测试规则 `prog_difftest_v2` 逐用例检查目标端的时间依赖，并把间接调用的例程和访问的表纳入测试证据。使用 v1 测试规则得到的 `tested` 会退回 `compiled`，需要重新运行 `prog test`。
+- 测试规则 `prog_difftest_v2` 逐用例检查目标端的时间依赖，并把间接调用的例程和访问的表纳入测试证据。仅测试规则变化时，原有的 `tested` 退回 `compiled`。如果检查规则也有变化，须从 `lint` 重新开始。已批准对象的任一审批输入变化都会使批准失效，状态退回 `drafting`。
 
 规则版本是各阶段的输入，规则变化会让已有状态退回。修改判断逻辑时必须同时更新规则版本。
 
