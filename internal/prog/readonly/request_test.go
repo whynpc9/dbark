@@ -98,6 +98,31 @@ func edge(o inventory.Object) inventory.Dependency {
 	return inventory.Dependency{Schema: o.Schema, Name: o.Name, Kind: o.NativeKind, StableID: o.StableID, State: inventory.Resolved, Uses: []string{"execute"}, Catalog: true, Parsed: true}
 }
 
+func TestSQLServerBodyDistinguishesGlobalReadsFromText(t *testing.T) {
+	inv, k := sqlObjects(t)
+	o, ok := inv.Find(k.StableID)
+	if !ok {
+		t.Fatal("missing fixture function")
+	}
+	for _, tc := range []struct {
+		body string
+		pure bool
+	}{
+		{"RETURN @@LoCk_TiMeOuT", false},
+		{"RETURN @@unknown_future_global", false},
+		{"DECLARE @y int; SELECT @y = @@LOCK_TIMEOUT; RETURN @y", false},
+		{"DECLARE @y int; SELECT @y = @x; RETURN @y", true},
+		{"RETURN @x /* @@LOCK_TIMEOUT */", true},
+		{"RETURN LEN(N'@@VERSION')", true},
+	} {
+		text := "CREATE FUNCTION dbo.outer40(@x int) RETURNS int AS BEGIN " + tc.body + " END"
+		o.Definition.Bytes, o.Definition.SHA256 = len(text), artifact.SHA256([]byte(text))
+		if sqlServerBody(inv.Source, o, text) != tc.pure {
+			t.Errorf("unexpected purity decision for %q", tc.body)
+		}
+	}
+}
+
 func TestPurityRequiresEveryReachableObject(t *testing.T) {
 	for name, change := range map[string]func(*inventory.Object){
 		"procedure":              func(o *inventory.Object) { o.Kind = inventory.Procedure },
@@ -173,9 +198,11 @@ func TestSignedApprovalIsNotWorkspaceTrust(t *testing.T) {
 	b := r.binding
 	b.IdentityHash = artifact.SHA256([]byte("actual identity"))
 	other := b
-	other.Rules = "prog_readonly_v1"
-	if _, err := other.Confirm(keyName, "operator", "test"); !errors.Is(err, ErrApproval) {
-		t.Fatal("accepted an obsolete purity decision")
+	for _, obsolete := range []string{"prog_readonly_v1", "prog_readonly_v2"} {
+		other.Rules = obsolete
+		if _, err := other.Confirm(keyName, "operator", "test"); !errors.Is(err, ErrApproval) {
+			t.Fatal("accepted an obsolete purity decision", obsolete)
+		}
 	}
 	other = b
 	other.Repetitions++

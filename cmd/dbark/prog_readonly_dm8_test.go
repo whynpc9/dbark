@@ -12,6 +12,7 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
+	"github.com/whynpc9/dbark/internal/prog/readonly"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
 	"github.com/whynpc9/dbark/internal/testkit"
 )
@@ -29,6 +30,8 @@ GO
 CREATE FUNCTION dbo.other40(@x int) RETURNS int AS BEGIN RETURN @x+1 END
 GO
 CREATE FUNCTION dbo.read40(@x int) RETURNS int AS BEGIN RETURN (SELECT MAX(id) FROM dbo.canary40) END
+GO
+CREATE FUNCTION dbo.global40(@x int) RETURNS int AS BEGIN RETURN @@LOCK_TIMEOUT END
 GO
 CREATE PROCEDURE dbo.write40 AS INSERT dbo.canary40 VALUES (52)
 GO
@@ -121,10 +124,16 @@ func (r *readonlyRun) command(t *testing.T, a testkit.Agent, code int, args ...s
 	return out
 }
 
+func (r *readonlyRun) tryApprove(t *testing.T, object string, answer func() string) testkit.Output {
+	t.Helper()
+	out := r.bin.RunTTYWith(t, r.dir, r.operator.Env, "to authorize: ", answer, "prog", "readonly", "approve", object, "--config", "migration.yaml", "--approver", "operator40", "--reason", "synthetic inputs", "--json")
+	r.operator.Check(t, out)
+	return out
+}
+
 func (r *readonlyRun) approve(t *testing.T, code int, answer func() string) string {
 	t.Helper()
-	out := r.bin.RunTTYWith(t, r.dir, r.operator.Env, "to authorize: ", answer, "prog", "readonly", "approve", readonlyObject, "--config", "migration.yaml", "--approver", "operator40", "--reason", "synthetic inputs", "--json")
-	r.operator.Check(t, out)
+	out := r.tryApprove(t, readonlyObject, answer)
 	if out.Code != code {
 		t.Fatalf("approval expected %d, got %d (%s)", code, out.Code, out.Stderr)
 	}
@@ -222,6 +231,19 @@ func TestReadonlySQLServerDM8(t *testing.T) {
 	r.command(t, r.operator, 2, "readonly", "approve", object, "--yes")
 	r.approve(t, 7, answer) // still writable
 	r.db.SQL(t, "ALTER DATABASE prog35 SET READ_ONLY")
+	const global = "dbo.global40"
+	r.a.Write(t, global, "tests/basic.yaml", strings.Replace(readonlyCases, object, global, 1))
+	refused := r.tryApprove(t, global, func() string {
+		t.Error("prompted for a function that reads global state")
+		return ""
+	})
+	if refused.Code != 7 || refused.Stdout != "" || !strings.Contains(refused.Stderr, readonly.ErrImpure.Error()) {
+		t.Fatalf("expected purity refusal, got %d (%s)", refused.Code, refused.Stderr)
+	}
+	if _, err := os.Stat(filepath.Join(r.a.Workspace(t, global), workspace.ReadonlyApprovalFile)); !os.IsNotExist(err) {
+		t.Fatal("unexpected approval for a global state read")
+	}
+	r.command(t, r.operator, 7, "test", global, "--production-readonly", "--side", "source")
 	noKey := *r
 	noKey.operator.Env = []string{"SRC35=" + r.reader, "KEY35="}
 	noKey.approve(t, 7, func() string {

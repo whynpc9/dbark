@@ -164,6 +164,18 @@ CREATE FUNCTION dbo.add40(@x int) RETURNS int AS BEGIN DECLARE @y int = @x; SELE
 GO
 CREATE FUNCTION dbo.lookup40(@x int) RETURNS int AS BEGIN DECLARE @y int; SELECT @y = v FROM dbo.canary40; RETURN @y END
 GO
+CREATE FUNCTION dbo.global40(@x int) RETURNS int AS BEGIN RETURN @@LOCK_TIMEOUT END
+GO
+CREATE FUNCTION dbo.nested40(@x int) RETURNS int AS BEGIN RETURN dbo.global40(@x) END
+GO
+CREATE FUNCTION dbo.version40(@x int) RETURNS int AS BEGIN DECLARE @y int; SELECT @y = LEN(@@VERSION); RETURN @y END
+GO
+CREATE FUNCTION dbo.dbts40(@x int) RETURNS int AS BEGIN RETURN DATALENGTH(@@DBTS) END
+GO
+CREATE FUNCTION dbo.server40(@x int) RETURNS int AS BEGIN RETURN LEN(@@SERVERNAME) END
+GO
+CREATE FUNCTION dbo.literal40(@x int) RETURNS int AS BEGIN /* @@LOCK_TIMEOUT */ DECLARE @s nvarchar(20) = N'@@VERSION'; RETURN @x+1 END
+GO
 CREATE FUNCTION dbo.inline40(@x int) RETURNS TABLE AS RETURN (SELECT @x+1 AS v)
 GO
 CREATE FUNCTION dbo.empty40(@x int) RETURNS TABLE AS RETURN (SELECT @x+1 AS v WHERE 1=0)
@@ -243,7 +255,15 @@ GO
 	refuseLive(t, alt, r, a)
 	refuseLive(t, fixture(t, db, "sa"), r, a)
 	cfg = fixture(t, db, "reader40")
-	for _, name := range []string{"assign40", "add40"} {
+	for _, name := range []string{"global40", "nested40", "version40", "dbts40", "server40"} {
+		t.Run(name, func(t *testing.T) {
+			req, _ := request(name)
+			if _, err := req.Inspect(t.Context(), cfg, keyName); !errors.Is(err, ErrImpure) {
+				t.Fatalf("global state read was not rejected as impure: %v", err)
+			}
+		})
+	}
+	for _, name := range []string{"assign40", "add40", "literal40"} {
 		t.Run(name, func(t *testing.T) {
 			req, call := request(name)
 			assertCalls(t, cfg, req, approved(t, cfg, req), call)

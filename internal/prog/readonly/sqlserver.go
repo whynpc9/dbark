@@ -7,10 +7,12 @@ import (
 	"strings"
 
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/outline"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/sqlcall"
+	"github.com/whynpc9/dbark/internal/sqlsyntax"
 )
 
 // go-mssqldb does not support TxOptions.ReadOnly. Only a database already
@@ -63,8 +65,7 @@ func inspectSQLServer(ctx context.Context, tx *sql.Tx, schemas []string, id stri
 	identity := []any{g.Source, guid, family, fork, created, sid, user, login}
 	for _, o := range g.Objects {
 		text, ok := live.Text(o.StableID)
-		out, err := o.Outline(g.Source, text)
-		if !ok || err != nil || !sqlServerBody(o, out) {
+		if !ok || !sqlServerBody(g.Source, o, text) {
 			return graph{}, "", ErrImpure
 		}
 		var physical int64
@@ -78,10 +79,19 @@ func inspectSQLServer(ctx context.Context, tx *sql.Tx, schemas []string, id stri
 	return g, hash, err
 }
 
-func sqlServerBody(o inventory.Object, out *outline.Outline) bool {
-	if out.Status != outline.Complete || out.SourceSHA256 != o.Definition.SHA256 || out.Object.Kind != o.Kind ||
+func sqlServerBody(src catalog.Source, o inventory.Object, text string) bool {
+	out, err := o.Outline(src, text)
+	if err != nil || out.Status != outline.Complete || out.SourceSHA256 != o.Definition.SHA256 || out.Object.Kind != o.Kind ||
 		out.Object.Language != "tsql" || len(out.Dynamic) != 0 || len(out.Accesses) != 0 {
 		return false
+	}
+	// The inventory tags some globals for triage. No @@ variable is a
+	// pure input, including ones it does not recognize. QUOTED_IDENTIFIER
+	// is ON for every candidate, so comments and quoted text stay inert.
+	for _, t := range sqlsyntax.Tokens(sqlsyntax.SQLServer, text, sqlsyntax.Modes{}) {
+		if t.Kind == sqlsyntax.TokenVariable && strings.HasPrefix(t.Text, "@@") {
+			return false
+		}
 	}
 	returns := false
 	for _, s := range out.Statements {

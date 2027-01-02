@@ -16,7 +16,7 @@ import (
 )
 
 // Rules covers the accepted programs, dependency proof and execution policy.
-const Rules = "prog_readonly_v2"
+const Rules = "prog_readonly_v3"
 
 var (
 	ErrImpure     = errors.New("cannot prove that the function and everything it calls are pure")

@@ -361,9 +361,9 @@ dbark prog test 对象 --config migration.yaml --side source
 
 ## 版本与兼容
 
-`dbark version --verbose` 列出各格式版本。工作区 `prog_workspace` 为 5，上下文 `prog_context` 为 3，状态输出 `prog_status` 为 2。清单、分诊、排除、真实样本载荷、检查报告、编译报告、沙箱登记、测试用例、豁免和测试库登记均为 1。分诊和扫描规则为 `prog_triage_v1`、`prog_secret_scan_v1`。测试规则为 `prog_difftest_v2`，只读规则为 `prog_readonly_v2`。
+`dbark version --verbose` 列出各格式版本。工作区 `prog_workspace` 为 5，上下文 `prog_context` 为 3，状态输出 `prog_status` 为 2。清单、分诊、排除、真实样本载荷、检查报告、编译报告、沙箱登记、测试用例、豁免和测试库登记均为 1。分诊和扫描规则为 `prog_triage_v1`、`prog_secret_scan_v1`。测试规则为 `prog_difftest_v2`，只读规则为 `prog_readonly_v3`。
 
-- 只读规则 v2 接受不访问关系的 SQL Server 局部变量 `SELECT` 赋值。旧规则下的授权需重新签发，依赖它的测试和审批须重做。孪生库路径不受影响。
+- 只读规则 v3 允许不读取表或视图的 SQL Server 局部变量赋值，拒绝在入口函数或任何被调函数中读取 `@@` 全局变量。v1 和 v2 的授权须重新签发，相关测试和审批须重做。孪生库路径不受影响。
 
 - 工作区版本 2 增加领取记录 `holder`，版本 3 增加 `privacy` 与受控的 `samples/`。版本 4 增加审阅、批准、打包、部署和复核文件。版本 5 增加执行侧和逐对象只读授权。可读取版本 1 至 4，旧版无扫描记录时从源文件重新扫描。下一条写入命令升级清单并保留领取及仍有效的证据。旧版程序拒绝版本 5。
 - 处置声明开始参与判断，DM8 检查规则升为 `prog_lint_dm8_v3`。请重新运行检查、编译和双侧测试。状态输出版本 2 在队列中增加程序最终状态和未决项。
