@@ -63,7 +63,7 @@ func draftPrereq(t *testing.T, objects ...catalog.Object) prereqCase {
 		t.Fatal(err)
 	}
 	for _, o := range inv.Objects {
-		if o.Kind == "sql_scalar_function" {
+		if o.Kind == "sql_scalar_function" || o.Kind == "sql_trigger" {
 			c.Policy.Exclusions = append(c.Policy.Exclusions, config.Exclusion{ObjectID: o.StableID, Reason: "independent review", Approval: config.Approval{Ref: "DB-43"}})
 		}
 	}

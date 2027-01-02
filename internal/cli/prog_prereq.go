@@ -121,7 +121,7 @@ func exactCalls(routines []progctx.Routine, needs []string, actual []sandbox.Dep
 func testedPrerequisite(d review.Document) bool {
 	g, t := d.Binding.Conditions(), d.Test
 	return d.Context.Target.Kind == inventory.ScalarFunction &&
-		g.Valid() && g.Mode == disposition.Tested && t != nil && t.Passed() &&
+		g.Valid() && g.Mode == disposition.Tested && t != nil && t.Trigger == nil && t.Passed() &&
 		review.Digest(t.ResultHash) && t.ResultHash == d.Binding.TestResultHash &&
 		review.Digest(t.SuiteHash) && t.SuiteHash == d.Binding.TestSuiteHash
 }

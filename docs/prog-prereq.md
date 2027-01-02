@@ -65,6 +65,12 @@ dbark plan --config migration.yaml --inventory work/inventory.json --out work/pl
 - 进程中断或回包丢失时，保留整个运行目录。确认原控制器退出后执行 `dbark resume --run-dir work/run`。离线时另给 `--package work/package`。只在本次运行的意图和标记均相符时补登旧实体。遇到同名外来对象、身份或内容变化须停下核查。不要改用新运行接管或手动编辑账本。
 - 执行 `dbark verify --run-dir work/run --level full`，离线时仍给同一个包。核对 `verify.json` 中的 `prerequisites.prog_plan_hash` 和 `prerequisites.objects`。它们单列前置函数、测试方式、差异目录版本及已批准差异，`compiled_only` 列表必须为空。数据范围报告仍保留已批准的排除，`programmability` 继续用于[全量校验后部署](prog-deploy.md)的对象。`migrated_verified` 表示已通过批准的用例和声明覆盖要求，并通过本次目录和数据复核。
 
+## 同一计划中还有延期触发器
+
+若表或视图还带有触发器，先按[数据阶段的排除规则](prog-deploy.md)逐项审批。在草案和附包计划中核对相同的 `deferred_triggers` v1。规划和复建都会从清单与排除批准重新推导宿主、定义和批准摘要。更改任何一项都需要重新规划。抽样演练可以记录延期，不能生成前置函数包或授权程序发布。
+
+延期只允许数据阶段暂不安装对应触发器。若要在装载后发布程序，用最终数据计划和摘要重新初始化所需对象的工作区，按[全量校验后部署](prog-deploy.md)重新测试、审阅和批准。前置包中的函数已经归属数据运行，后续程序包不能覆盖它们。复核时分别查看 `prerequisites` 和 `programmability`。
+
 ## 支持边界
 
 | 场景 | 本版裁决 |
