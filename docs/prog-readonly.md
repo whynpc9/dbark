@@ -35,9 +35,11 @@ dbark prog approve dbo.pure40 --approver reviewer --config migration.yaml --prod
 
 ## 源端执行器的范围
 
-每个调用使用独立连接和事务。执行器在发出调用的同一事务中复查身份和整条调用链，只能回滚。当前规则 `prog_readonly_v1` 拒绝不完整指纹、不明特征、无法解析或绑定的引用、循环、表和视图访问、动态 SQL、写入、提权、跨库和外部调用。目录依赖和语法分析必须相符。授权前后及测试前后也要复查。现场须在审批和执行期间冻结相关 DDL、权限及扩展变更，不能依靠客户端目录检查排除并发管理员操作。
+每个调用使用独立连接和事务。执行器在发出调用的同一事务中复查身份和整条调用链，只能回滚。当前规则 `prog_readonly_v2` 拒绝不完整指纹、不明特征、无法解析或绑定的引用、循环、表和视图访问、动态 SQL、写入、提权、跨库和外部调用。目录依赖和语法分析必须相符。授权前后及测试前后也要复查。现场须在审批和执行期间冻结相关 DDL、权限及扩展变更，不能依靠客户端目录检查排除并发管理员操作。
 
 ### SQL Server 2022
+
+- 允许纯表达式通过 `SET` 或 `SELECT` 给局部变量赋值，包括 `SELECT @y += 1`。赋值语句如果从表或视图取值，仍会被拒绝。
 
 - 仅接受调用者权限的 T-SQL 标量函数和内联表值函数，要求保存定义时开启 `ANSI_NULLS` 和 `QUOTED_IDENTIFIER`。只采信支持的内置类型和列明的内置函数。拒绝 CLR、扩展过程、用户自定义类型和未知内置函数。SQL Server 的[函数限制](https://learn.microsoft.com/en-us/sql/relational-databases/user-defined-functions/create-user-defined-functions-database-engine?view=sql-server-ver16)仍允许某些扩展过程调用，所以单凭对象类型不足以批准。
 - 使用专用受限账号，需数据库 `VIEW DEFINITION`、`sys.sql_expression_dependencies` 的 `SELECT` 和读取运行身份所需的目录可见性。标量函数入口要求 `EXECUTE`，内联表值函数入口要求 `SELECT`。拒绝切换登录身份、`sysadmin`、`securityadmin`、`CONTROL SERVER`、`db_owner`、`db_securityadmin` 和数据库级 `CONTROL` 或 `ALTER`。无需夹具写权限。

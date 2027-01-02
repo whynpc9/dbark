@@ -88,7 +88,7 @@ func sqlServerBody(o inventory.Object, out *outline.Outline) bool {
 		switch s.Kind {
 		case "return":
 			returns = true
-		case "block", "if", "declare", "assign", "select":
+		case "block", "if", "declare", "assign", "select_assign", "select":
 		default:
 			return false
 		}

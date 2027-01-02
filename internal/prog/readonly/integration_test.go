@@ -158,6 +158,12 @@ CREATE FUNCTION dbo.plusone(@x int) RETURNS int AS BEGIN RETURN @x+1 END
 GO
 CREATE FUNCTION dbo.calls(@x int) RETURNS int AS BEGIN RETURN dbo.plusone(@x) END
 GO
+CREATE FUNCTION dbo.assign40(@x int) RETURNS int AS BEGIN DECLARE @y int; SELECT @y = @x+1; RETURN @y END
+GO
+CREATE FUNCTION dbo.add40(@x int) RETURNS int AS BEGIN DECLARE @y int = @x; SELECT @y += 1; RETURN @y END
+GO
+CREATE FUNCTION dbo.lookup40(@x int) RETURNS int AS BEGIN DECLARE @y int; SELECT @y = v FROM dbo.canary40; RETURN @y END
+GO
 CREATE FUNCTION dbo.inline40(@x int) RETURNS TABLE AS RETURN (SELECT @x+1 AS v)
 GO
 CREATE FUNCTION dbo.empty40(@x int) RETURNS TABLE AS RETURN (SELECT @x+1 AS v WHERE 1=0)
@@ -195,8 +201,12 @@ GO
 	for _, o := range res.Objects {
 		objects[o.Name] = o
 	}
-	for _, name := range []string{"table40", "writes40", "reads40", "indirect", "owner40"} {
-		if _, err := closure(res.Inventory, objects[name].StableID); !errors.Is(err, ErrImpure) {
+	for _, name := range []string{"table40", "writes40", "reads40", "lookup40", "indirect", "owner40"} {
+		o, ok := objects[name]
+		if !ok {
+			t.Fatalf("missing catalog object %s", name)
+		}
+		if _, err := closure(res.Inventory, o.StableID); !errors.Is(err, ErrImpure) {
 			t.Errorf("admitted %s", name)
 		}
 	}
@@ -233,6 +243,12 @@ GO
 	refuseLive(t, alt, r, a)
 	refuseLive(t, fixture(t, db, "sa"), r, a)
 	cfg = fixture(t, db, "reader40")
+	for _, name := range []string{"assign40", "add40"} {
+		t.Run(name, func(t *testing.T) {
+			req, call := request(name)
+			assertCalls(t, cfg, req, approved(t, cfg, req), call)
+		})
+	}
 	for _, name := range []string{"inline40", "empty40", "multiple40"} {
 		t.Run(name, func(t *testing.T) {
 			req, call := request(name)

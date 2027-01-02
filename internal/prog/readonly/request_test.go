@@ -173,6 +173,11 @@ func TestSignedApprovalIsNotWorkspaceTrust(t *testing.T) {
 	b := r.binding
 	b.IdentityHash = artifact.SHA256([]byte("actual identity"))
 	other := b
+	other.Rules = "prog_readonly_v1"
+	if _, err := other.Confirm(keyName, "operator", "test"); !errors.Is(err, ErrApproval) {
+		t.Fatal("accepted an obsolete purity decision")
+	}
+	other = b
 	other.Repetitions++
 	if _, err := other.Confirm(keyName, "operator", "test"); !errors.Is(err, ErrApproval) {
 		t.Fatal("unexpected execution count")
