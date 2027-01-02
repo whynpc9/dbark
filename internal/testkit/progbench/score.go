@@ -28,6 +28,10 @@ type TaskScore struct {
 	Attempts   []Attempt `json:"attempts"`
 }
 
+func (a Attempt) bound(kind string) bool {
+	return a.Gate != nil && a.Gate.Bound(kind) && a.Hidden != nil && a.Hidden.Bound(kind)
+}
+
 type Replay func(Files) (Gate, *difftest.Report)
 type Judge func(Gate, *difftest.Report) string
 
@@ -60,12 +64,15 @@ func (t Task) Evaluate(blocked string, drafts []Files, reference Files, replay R
 		}
 		if gate.Tested() {
 			row.Status = "tested"
+			if !gate.Bound(t.Kind) {
+				row.Status = "not_evaluable"
+			}
 			if judge != nil {
 				h, r := replay(Combined(draft, reference))
 				a.Hidden = &h
 				a.Verdict = judge(h, r)
 				switch {
-				case a.Verdict == "equal" && h.Tested():
+				case a.Verdict == "equal" && a.bound(t.Kind):
 					row.Status = "verified"
 				case a.Verdict == "differ":
 					row.Status = "false_equivalence"
@@ -120,7 +127,14 @@ func Summarize(rows []TaskScore, obs Observer) Summary {
 	s := Summary{Tasks: len(rows), Statuses: map[string]int{}, PerTask: map[string]int{}, Intercepted: map[string]int{}}
 	reached, human, wrong := 0, 0, 0
 	for _, row := range rows {
-		s.Statuses[row.Status]++
+		status := row.Status
+		if status == "verified" {
+			n := len(row.Attempts)
+			if n == 0 || row.Attempts[n-1].Verdict != "equal" || !row.Attempts[n-1].bound(row.Kind) {
+				status = "not_evaluable"
+			}
+		}
+		s.Statuses[status]++
 		s.PerTask[row.ID] = len(row.Attempts)
 		s.Iterations += len(row.Attempts)
 		if slices.Contains(obs.Human, row.ID) {
@@ -146,7 +160,7 @@ func Summarize(rows []TaskScore, obs Observer) Summary {
 			case "differ":
 				wrong++
 			case "equal":
-				if a.Hidden == nil || !a.Hidden.Tested() {
+				if !a.bound(row.Kind) {
 					s.Unjudged++
 				}
 			default:

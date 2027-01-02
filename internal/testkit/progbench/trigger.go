@@ -50,7 +50,7 @@ type Firing struct {
 func (p Firing) Seal(m Manifest, t Task, trial string, source, target Binding, public, draft Files, g Gate) (string, error) {
 	if t.Kind != "trigger" || !digest.MatchString(trial) || p.Trial != trial || p.Source != source || p.Target != target ||
 		!source.trigger(t.Function != "") || !digest.MatchString(p.Settings) ||
-		!g.Tested() || p.MaxAffected < 2 || p.Result != g.ResultHash || p.Suite != g.SuiteHash || p.Suite != draft.SuiteHash() {
+		!g.Tested() || !digest.MatchString(g.ReviewHash) || p.MaxAffected < 2 || p.Result != g.ResultHash || p.Suite != g.SuiteHash || p.Suite != draft.SuiteHash() {
 		return "", artifact.ErrInvalid
 	}
 	needTarget := m.NeedsTargetFunction(t)
@@ -64,7 +64,7 @@ func (p Firing) Seal(m Manifest, t Task, trial string, source, target Binding, p
 		return "", artifact.ErrInvalid
 	}
 	return artifact.Hash(struct {
-		Route, Profile, Task, Draft string
-		Proof                       Firing
-	}{m.Route, m.ProfileID, t.ID, draft.Hash(), p})
+		Route, Profile, Task, Draft, Review string
+		Proof                               Firing
+	}{m.Route, m.ProfileID, t.ID, draft.Hash(), g.ReviewHash, p})
 }

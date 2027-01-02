@@ -84,7 +84,7 @@ func (s Session) Finish(dir string, rows []TaskScore, obs Observer) (Summary, er
 				return Summary{}, artifact.ErrInvalid
 			}
 			for _, a := range row.Attempts {
-				if a.Hidden != nil || a.Verdict != "" {
+				if a.Hidden != nil || a.Verdict != "" || a.Gate != nil && a.Gate.Tested() && !a.Gate.Bound(row.Kind) {
 					return Summary{}, artifact.ErrInvalid
 				}
 			}

@@ -42,6 +42,13 @@ func (g Gate) Tested() bool {
 		len(g.Reasons) == 0 && digest.MatchString(g.SuiteHash) && digest.MatchString(g.ResultHash)
 }
 
+// Bound is checked after the CLI passes and the adapter obtains a fresh
+// review. Tested must stay independent: Seal itself relies on Tested.
+func (g Gate) Bound(kind string) bool {
+	return g.Tested() && digest.MatchString(g.ReviewHash) &&
+		(kind != "trigger" || digest.MatchString(g.FiringHash))
+}
+
 // Input comes from the trusted catalog and the exact snapshot installed
 // for this replay. The suite digest follows workspace.Tests.
 type Input struct {

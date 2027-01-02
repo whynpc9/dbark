@@ -12,7 +12,7 @@ import (
 )
 
 func passed() Gate {
-	return Gate{Stage: "test", Exit: 0, Cases: 1, SuiteHash: hash("public"), ResultHash: hash("result")}
+	return Gate{Stage: "test", Exit: 0, Cases: 1, SuiteHash: hash("public"), ResultHash: hash("result"), ReviewHash: hash("review")}
 }
 
 func TestScoreDoesNotHideErrors(t *testing.T) {
@@ -199,5 +199,70 @@ func TestHumanRequestsAndActualInterventionsAreSeparate(t *testing.T) {
 	obs.Requests = &requests
 	if _, err := m.Observer(encoded(t, obs), obs.InputHash); err == nil {
 		t.Fatal("duplicate request id")
+	}
+}
+
+func TestTriggerScoreNeedsCurrentEvidence(t *testing.T) {
+	task := Task{ID: "inventory", Kind: "trigger", Difficulty: "easy"}
+	draft := Files{"target.sql": []byte("new"), "tests/cases.yaml": []byte("public")}
+	private := Files{"tests/private.yaml": []byte("holdout")}
+	publicGate, privateGate := passed(), passed()
+	publicGate.ReviewHash, publicGate.FiringHash = hash("review1"), hash("proof1")
+	privateGate.ReviewHash, privateGate.FiringHash = hash("review2"), hash("proof2")
+	equal := func(Gate, *difftest.Report) string { return "equal" }
+	judge := func(pub, hidden Gate) TaskScore {
+		gates := []Gate{pub, hidden}
+		return task.Evaluate("", []Files{draft}, private, func(Files) (Gate, *difftest.Report) { g := gates[0]; gates = gates[1:]; return g, nil }, equal)
+	}
+	valid := judge(publicGate, privateGate)
+	if valid.Status != "verified" || !Summarize([]TaskScore{valid}, Observer{}).Complete() {
+		t.Fatal("valid trial rejected")
+	}
+	for _, which := range []string{"public", "private"} {
+		for _, edit := range []func(*Gate){
+			func(g *Gate) { g.ReviewHash = "" },
+			func(g *Gate) { g.FiringHash = "" },
+			func(g *Gate) { g.FiringHash = "expired" },
+		} {
+			pub, hidden := publicGate, privateGate
+			if which == "public" {
+				edit(&pub)
+			} else {
+				edit(&hidden)
+			}
+			row := judge(pub, hidden)
+			s := Summarize([]TaskScore{row}, Observer{})
+			if row.Status != "not_evaluable" || row.Attempts[0].Verdict != "not_comparable" || s.Complete() || s.Unjudged != 1 || s.TestedAttempts != 1 || s.Reached.Numerator != 1 || s.FalseEquivalence.Denominator != 0 {
+				t.Errorf("%s missing evidence marked %s, unjudged=%d", which, row.Status, s.Unjudged)
+			}
+			row.Status = "verified"
+			row.Attempts[0].Verdict = "equal"
+			if s := Summarize([]TaskScore{row}, Observer{}); s.Complete() || s.Verified.Numerator != 0 || s.Unjudged != 1 {
+				t.Error("summary trusted caller status")
+			}
+		}
+	}
+	failed := Gate{Stage: "test", Exit: 6, Cases: 1, Different: 1, Reasons: []string{"table_state_differs"}}
+	feedback := task.Evaluate("", []Files{draft}, nil, func(Files) (Gate, *difftest.Report) { return failed, nil }, nil)
+	if feedback.Status != "failed" || Summarize([]TaskScore{feedback}, Observer{}).Intercepted["test/table_state_differs"] != 1 {
+		t.Fatal("failure without seal hidden")
+	}
+	if _, err := (Session{}).Finish(t.TempDir(), []TaskScore{feedback}, Observer{}); err != nil {
+		t.Fatal(err)
+	}
+	pubMissing := publicGate
+	pubMissing.FiringHash = ""
+	for _, pub := range []Gate{publicGate, pubMissing} {
+		gates := []Gate{pub, failed, publicGate, privateGate}
+		row := task.Evaluate("", []Files{draft, draft}, private, func(Files) (Gate, *difftest.Report) { g := gates[0]; gates = gates[1:]; return g, nil }, func(g Gate, _ *difftest.Report) string {
+			if g.Different > 0 {
+				return "differ"
+			}
+			return "equal"
+		})
+		s := Summarize([]TaskScore{row}, Observer{})
+		if row.Status != "verified" || s.Complete() || s.FalseEquivalence.Numerator != 1 || s.FalseEquivalence.Denominator != 2 || s.Unjudged != 0 {
+			t.Fatal("forgot a measured contradiction")
+		}
 	}
 }
