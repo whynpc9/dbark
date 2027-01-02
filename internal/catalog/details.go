@@ -102,10 +102,17 @@ func (s *Snapshot) details(ctx context.Context, conn *sql.Conn, byID map[int]Key
 	return each(ctx, conn, `SELECT referencing_id, referencing_minor_id,
 		CASE WHEN referenced_class=1 AND referenced_database_name IS NULL AND referenced_server_name IS NULL
 			AND is_caller_dependent=0 THEN COALESCE(referenced_id,0) ELSE 0 END,
-		referenced_minor_id, is_ambiguous FROM sys.sql_expression_dependencies WHERE referencing_class=1`, func(r *sql.Rows) error {
-		var id, from, target, to int
+		referenced_minor_id, is_ambiguous,
+		CASE WHEN referenced_class=1 AND referenced_id IS NULL AND referenced_server_name IS NULL
+			AND referenced_database_name IS NULL AND referenced_schema_name IS NULL AND is_caller_dependent=0
+			AND is_ambiguous=0 AND referencing_minor_id=0 AND referenced_minor_id=0
+			AND UPPER(referenced_entity_name COLLATE Latin1_General_100_BIN2) IN (N'INSERTED',N'DELETED')
+			AND DATALENGTH(referenced_entity_name)=DATALENGTH(RTRIM(referenced_entity_name))
+			THEN 1 ELSE 0 END
+		FROM sys.sql_expression_dependencies WHERE referencing_class=1`, func(r *sql.Rows) error {
+		var id, from, target, to, transition int
 		var ambiguous bool
-		if err := r.Scan(&id, &from, &target, &to, &ambiguous); err != nil {
+		if err := r.Scan(&id, &from, &target, &to, &ambiguous, &transition); err != nil {
 			return err
 		}
 		if index, ok := inScope[id]; ok {
@@ -114,6 +121,8 @@ func (s *Snapshot) details(ctx context.Context, conn *sql.Conn, byID map[int]Key
 			// referenced_id and is_ambiguous=1. Keep the catalog identity
 			// without resolving the call. Older inventories stored no ID.
 			switch {
+			case transition == 1 && version >= ViewVersion && s.Objects[index].Kind == "sql_trigger":
+				kind = TriggerTransition
 			case ambiguous && version >= ViewVersion && s.Objects[index].Kind == "view" && byID[target].Kind == "sql_scalar_function":
 				kind = AmbiguousFunction
 			case ambiguous:

@@ -164,6 +164,9 @@ func (p *structurePlanner) layouts(entries []Entry) {
 				}
 				continue
 			}
+			if o.Kind == "sql_trigger" && c.TriggerDeferred(o.StableID, t.StableID) {
+				continue
+			}
 			if o.Decision == Excluded || o.Rule == nil || o.Rule.Kind != o.Kind {
 				t.refuse("unsupported_or_excluded_member")
 				continue

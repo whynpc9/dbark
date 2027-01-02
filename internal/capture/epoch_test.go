@@ -56,3 +56,34 @@ func TestMatchLiveInventoryForExcludedViews(t *testing.T) {
 		t.Fatal("accepted lost function identities")
 	}
 }
+
+func TestMatchLiveInventoryForLegacyExcludedTriggers(t *testing.T) {
+	makeInventory := func(digest, kind string) catalog.Inventory {
+		t.Helper()
+		inv, err := catalog.Seal(catalog.Snapshot{Source: catalog.Source{Kind: "sqlserver", ServerFingerprint: "instance", Database: "db", ProductVersion: "16"},
+			Objects: []catalog.Object{{Schema: "dbo", Name: "tr", Parent: "t", Kind: "sql_trigger", DefinitionDigest: digest,
+				Structure: catalog.Structure{Dependencies: []catalog.Dependency{{Kind: kind}, {Kind: "parent", ObjectID: "host"}}}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return inv
+	}
+	old := makeInventory("body", "expression")
+	p := plan.Plan{Contract: plan.Contract{FormatVersion: plan.ViewVersion, InventoryHash: old.InventoryHash, Objects: []plan.Entry{{Object: old.Objects[0], Decision: plan.Excluded, Exclusion: &plan.Exclusion{Approval: plan.Approval{Approved: true}}}}}}
+	got, err := matchLiveInventory(p, makeInventory("body", catalog.TriggerTransition))
+	if err != nil || got.InventoryHash != p.InventoryHash || !slices.Equal(got.Objects[0].Dependencies, old.Objects[0].Dependencies) {
+		t.Fatal("legacy transition not recovered", err)
+	}
+	if _, err := matchLiveInventory(p, makeInventory("new body", catalog.TriggerTransition)); err == nil {
+		t.Error("definition drift")
+	}
+	p.DeferredTriggers = &plan.DeferredTriggers{FormatVersion: plan.DeferredTriggerVersion}
+	if _, err := matchLiveInventory(p, makeInventory("body", catalog.TriggerTransition)); err == nil {
+		t.Error("legacy projection used for deferred trigger")
+	}
+	p.DeferredTriggers = nil
+	p.Objects[0].Exclusion.Approved = false
+	if _, err := matchLiveInventory(p, makeInventory("body", catalog.TriggerTransition)); err == nil {
+		t.Error("legacy projection without explicit exclusion")
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -260,7 +261,37 @@ func matchLiveInventory(p plan.Plan, live catalog.Inventory) (catalog.Inventory,
 	if p.PostgresSource() || p.FormatVersion != plan.ViewVersion || live.FormatVersion != catalog.ViewVersion || !live.Complete {
 		return catalog.Inventory{}, artifact.ErrInvalid
 	}
+	// Only a pre-deferral, explicitly excluded SQL trigger could have
+	// recorded INSERTED/DELETED as a plain anonymous expression. A new
+	// deferral must never consume this weaker representation.
 	legacy := make(map[string]bool)
+	if p.DeferredTriggers == nil {
+		for _, o := range p.Objects {
+			if o.Kind == "sql_trigger" && o.Decision == plan.Excluded && o.Exclusion != nil && o.Exclusion.Approved &&
+				slices.Contains(o.Dependencies, catalog.Dependency{Kind: "expression"}) &&
+				!slices.Contains(o.Dependencies, catalog.Dependency{Kind: catalog.TriggerTransition}) {
+				legacy[o.StableID] = true
+			}
+		}
+	}
+	changed := false
+	for _, o := range live.Objects {
+		if !legacy[o.StableID] || o.Kind != "sql_trigger" {
+			continue
+		}
+		for i, d := range o.Dependencies {
+			if d == (catalog.Dependency{Kind: catalog.TriggerTransition}) {
+				o.Dependencies[i].Kind = "expression"
+				changed = true
+			}
+		}
+	}
+	if changed {
+		if inv, err := catalog.Seal(live.Snapshot); err == nil && inv.InventoryHash == p.InventoryHash {
+			return inv, nil
+		}
+	}
+	clear(legacy)
 	for _, o := range p.Objects {
 		if o.Kind != "view" {
 			continue
@@ -274,7 +305,7 @@ func matchLiveInventory(p plan.Plan, live catalog.Inventory) (catalog.Inventory,
 			}
 		}
 	}
-	changed := false
+	changed = false
 	for _, o := range live.Objects {
 		if !legacy[o.StableID] {
 			continue
