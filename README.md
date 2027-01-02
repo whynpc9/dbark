@@ -264,7 +264,7 @@ bin/adapter-probe --target oceanbase_mysql --disposable-loopback --dsn-env OB_PR
 
 ## 程序迁移工作流
 
-`dbark prog` 盘点 SQL Server 的存储过程、函数和触发器，判断哪些可以交给编码代理，并检查代理写出的目标 SQL。标量函数及[支持的存储过程](docs/prog-procedures.md)可在 DM8 沙箱编译，默认与操作员提供的源端测试库逐用例对比结果。没有测试库时，操作员可对符合条件的纯函数[逐个批准生产源只读测试](docs/prog-readonly.md)，要求源数据库已经只读。多个代理可以用 `prog next` 分头领取对象，中断后用 `prog status` 接着做。操作员逐项审阅、批准和打包后，可在数据运行通过全量校验且仍未向应用开放时部署函数和过程。过程只能在隔离的双端测试环境中调用。部署会登记到同一运行的 DDL 账本，完成后再次全量校验。明确批准为 `compiled_only` 的程序在切换清单中单列“未经差分测试”。见[程序工作流](docs/prog.md)和[审批、部署与中断恢复](docs/prog-deploy.md)。
+`dbark prog` 盘点 SQL Server 的存储过程、函数和触发器，判断哪些可以交给编码代理，并检查代理写出的目标 SQL。标量函数、[存储过程](docs/prog-procedures.md)和[受限 DML 触发器](docs/prog-triggers.md)可在 DM8 沙箱编译，默认与操作员提供的源端测试库逐用例对比结果。没有测试库时，操作员可对符合条件的纯函数[逐个批准生产源只读测试](docs/prog-readonly.md)，要求源数据库已经只读。多个代理可以用 `prog next` 分头领取对象，中断后用 `prog status` 接着做。操作员逐项审阅、批准和打包后，可在数据运行通过全量校验且仍未向应用开放时部署程序。触发器须以双端实测的多行 DML 验证，排在函数和过程之后。过程和触发器只在隔离的双端测试环境中执行。部署会登记到同一运行的 DDL 账本，完成后再次全量校验。明确批准为 `compiled_only` 的程序在切换清单中单列“未经差分测试”。见[程序工作流](docs/prog.md)和[审批、部署与中断恢复](docs/prog-deploy.md)。
 
 ## 视图转换与验收
 
@@ -341,6 +341,7 @@ make integration-prog-test   # 标量函数差分测试、错误译文语料和�
 make integration-prog-readonly # 只读事务、逐对象授权、执行侧审阅和回放
 make integration-prog-deploy # 真实审批复跑、逐步强杀、回包丢失、部署及全量复核
 make integration-prog-procedures  # 过程差分、变异拒绝、逐项确认、部署恢复和无孪生库审批
+make integration-prog-triggers    # 表和视图触发器、多行与嵌套写入、部署中断和复核
 make integration-structure   # 整数键、约束、生成列、外键恢复与结构篡改
 make integration-generators  # 自增值、序列预留、续接中断和首次插入
 make integration-ownership   # 控制器失锁、所有权和 DDL 中断恢复
