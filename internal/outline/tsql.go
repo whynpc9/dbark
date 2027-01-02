@@ -353,7 +353,7 @@ func (b *builder) tsqlSimple(a *arm, parent int) {
 		b.skip(i, b.pos)
 		return
 	case "service_broker":
-		if key != "RECEIVE" {
+		if key != "RECEIVE" && key != "GET" {
 			// Names here may be followed by the message in parentheses.
 			b.pair(i, b.pos)
 			for k := i; k < b.pos; k++ {

@@ -78,8 +78,34 @@ func TestCatalog(t *testing.T) {
 				if t.Logf("%d catalog dependencies compared", checked); checked < 30 {
 					t.Error("too few catalog dependencies")
 				}
+				t.Run("conversation_group", func(t *testing.T) { checkConversationGroup(t, db) })
 			}
 		})
+	}
+}
+
+func checkConversationGroup(t *testing.T, db testkit.Database) {
+	// Create the queue in a user database, outside the fixture's master.
+	db.SQL(t, `CREATE DATABASE broker_test;
+GO
+USE broker_test;
+GO
+CREATE QUEUE dbo.Inbox;
+GO
+CREATE PROC dbo.read_group AS
+    DECLARE @g uniqueidentifier;
+    GET CONVERSATION GROUP @g FROM dbo.Inbox;
+    WAITFOR (GET CONVERSATION GROUP @g FROM dbo.[Inbox]), TIMEOUT 1;`)
+	back := db.SQL(t, `SELECT CAST(definition AS nvarchar(4000)) FROM broker_test.sys.sql_modules
+		WHERE object_id = OBJECT_ID(N'broker_test.dbo.read_group');`)
+	o := outline.Build(outline.Source{Dialect: sqlsyntax.SQLServer, SQL: back})
+	if o.Status != outline.Complete || len(o.Accesses) != 2 {
+		t.Fatalf("conversation group: %s %+v %+v", o.Status, o.Accesses, o.Problems)
+	}
+	for _, a := range o.Accesses {
+		if a.Mode != "read" || a.Kind != "relation" || strings.Join(a.Name, ".") != "dbo.Inbox" {
+			t.Errorf("queue read: %+v", a)
+		}
 	}
 }
 

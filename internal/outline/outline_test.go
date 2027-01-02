@@ -424,6 +424,9 @@ func TestAccesses(t *testing.T) {
 		{sqlsyntax.SQLServer, "SELECT NEXT VALUE FOR dbo.seq, x.a FROM @v x JOIN (a CROSS JOIN b) ON 1 = 1, c", []string{"sequence next_value relation dbo.seq", "read select table_variable @v", "read select relation a", "read select relation b", "read select relation c"}},
 		{sqlsyntax.SQLServer, "SELECT * FROM CONTAINSTABLE(docs, *, 'x') k JOIN h FOR SYSTEM_TIME AS OF @d AS q ON 1 = 1, i", []string{"read containstable relation docs", "read select relation h", "read select relation i"}},
 		{sqlsyntax.SQLServer, "BULK INSERT dbo.t FROM 'f' WITH (TABLOCK)", []string{"write bulk_insert relation dbo.t"}},
+		{sqlsyntax.SQLServer, "GET CONVERSATION GROUP @g FROM dbo.q;", []string{"read get_conversation_group relation dbo.q"}},
+		{sqlsyntax.SQLServer, "WAITFOR (GET CONVERSATION GROUP @g FROM [db].[dbo].[Inbox]), TIMEOUT 10;", []string{"read get_conversation_group relation db.dbo.Inbox"}},
+		{sqlsyntax.SQLServer, "SELECT get FROM dbo.t WHERE [get] = 3;", []string{"read select relation dbo.t"}},
 		{sqlsyntax.PostgreSQL, "WITH t AS (SELECT * FROM t) SELECT * FROM t;", []string{"read select relation t", "read select cte t"}},
 		{sqlsyntax.PostgreSQL, "WITH RECURSIVE t AS (SELECT 1 UNION SELECT * FROM t) SELECT * FROM T;", []string{"read select cte t", "read select cte t"}},
 		{sqlsyntax.PostgreSQL, `SELECT substring(a FROM 2), trim(both FROM b) INTO v FROM "T" AS x(c), ONLY s.u;`, []string{"read select relation T", "read select relation s.u"}},
@@ -810,6 +813,19 @@ func TestTemporalPeriods(t *testing.T) {
 		}
 		if o.Status != outline.Complete || !slices.Equal(names, []string{"dbo.t", "dbo.u", "dbo.v"}) || len(o.Calls) != 0 {
 			t.Errorf("%s: %s %v %+v %+v", period, o.Status, names, o.Calls, o.Problems)
+		}
+	}
+}
+
+func TestIncompleteConversationGroup(t *testing.T) {
+	for _, sql := range []string{
+		"GET CONVERSATION GROUP @g FROM",
+		"WAITFOR (GET CONVERSATION GROUP @g FROM), TIMEOUT 1",
+		"GET CONVERSATION GROUP @g FROM @q",
+		"GET CONVERSATION GROUP @g FROM dbo.",
+	} {
+		if o := build(t, sqlsyntax.SQLServer, "CREATE PROC p AS "+sql); o.Status != outline.Partial {
+			t.Errorf("%s: expected a partial outline, got %+v", sql, o.Accesses)
 		}
 	}
 }
