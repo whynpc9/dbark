@@ -63,11 +63,13 @@ func LoadTests(path string) (Config, error) {
 // LoadTwin is for a test on the source side alone. The sandbox account stays
 // unknown to it.
 func LoadTwin(path string) (Config, error) {
-	c, err := LoadTests(path)
+	c, err := load(path, twinOnly)
 	if err != nil {
 		return Config{}, err
 	}
-	c.Programs.Sandbox.Credential = Credential{}
+	if c.Programs == nil || c.Programs.Twin == nil {
+		return Config{}, errTwin
+	}
 	return c, nil
 }
 
@@ -92,8 +94,24 @@ func (c *Credential) locate(dir string) error {
 	return nil
 }
 
-func (p *Programs) validate(dir, target string) error {
+func (p *Programs) validate(dir, target string, secrets access) error {
 	if p == nil {
+		return nil
+	}
+	if t := p.Twin; t != nil {
+		if err := t.locate(dir); err != nil {
+			return err
+		}
+		if t.CAFile != "" && !filepath.IsAbs(t.CAFile) {
+			t.CAFile = filepath.Join(dir, t.CAFile)
+		}
+	}
+	if secrets == twinOnly {
+		// Neither target account is required. Still reject malformed or
+		// inline credentials if the operator supplied a shared config.
+		if p.Sandbox.withhold() != nil || p.Witness.withhold() != nil {
+			return errCredential
+		}
 		return nil
 	}
 	for _, a := range []*ProgramAccount{&p.Sandbox, &p.Witness} {
@@ -102,14 +120,6 @@ func (p *Programs) validate(dir, target string) error {
 		}
 		if err := a.locate(dir); err != nil {
 			return err
-		}
-	}
-	if t := p.Twin; t != nil {
-		if err := t.locate(dir); err != nil {
-			return err
-		}
-		if t.CAFile != "" && !filepath.IsAbs(t.CAFile) {
-			t.CAFile = filepath.Join(dir, t.CAFile)
 		}
 	}
 	if p.Sandbox.Table != "" || p.Witness.Table == "" || strings.EqualFold(p.Sandbox.Namespace, p.Witness.Namespace) {

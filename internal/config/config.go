@@ -130,9 +130,10 @@ func LoadOffline(path string) (Config, error) { return load(path, offline) }
 type access int
 
 const (
-	online  access = iota // source and target
-	offline               // target only
-	sandbox               // neither
+	online   access = iota // source and target
+	offline                // target only
+	sandbox                // sandbox, optionally with a twin
+	twinOnly               // the source twin alone
 )
 
 func load(path string, secrets access) (Config, error) {
@@ -218,14 +219,14 @@ func (c *Config) validate(dir string, secrets access) error {
 	} else if err := c.Source.Credential.validate(dir); err != nil {
 		return err
 	}
-	if secrets == sandbox {
+	if secrets == sandbox || secrets == twinOnly {
 		if c.Target.withhold() != nil {
 			return errCredential
 		}
 	} else if err := c.Target.Credential.validate(dir); err != nil {
 		return err
 	}
-	if err := c.Programs.validate(dir, c.Target.Namespace); err != nil {
+	if err := c.Programs.validate(dir, c.Target.Namespace, secrets); err != nil {
 		return err
 	}
 	if err := c.Policy.loadOverrides(dir); err != nil {

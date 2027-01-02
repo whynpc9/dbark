@@ -93,6 +93,19 @@ func corpusEntry(name string) corpusObject {
 func (d *diffRun) sides(t *testing.T) {
 	t.Helper()
 	const open, share, band = "dbo.fn_open", "dbo.fn_share", "dbo.fn_band"
+	// This configuration does not even declare a sandbox or witness.
+	minimal := strings.Replace(readFile(t, filepath.Join(d.dir, "migration.yaml")), progAccounts, "programs:\n", 1)
+	if strings.Contains(minimal, "BOX35") || strings.Contains(minimal, "WIT35") {
+		t.Fatal("source-only configuration still contains target accounts")
+	}
+	writeFile(t, filepath.Join(d.dir, "source-only.yaml"), []byte(minimal))
+	single := d.only("source")
+	for _, side := range []string{"source", "target", "both"} {
+		out := single.CLI(t, "test", open, "--config", "source-only.yaml", "--side", side)
+		if side == "source" && (out.Code != 0 || !strings.Contains(out.Stdout, `"status":"diagnosed"`)) || side != "source" && out.Code != 2 {
+			t.Fatalf("twin configuration, side %s: %+v", side, out)
+		}
+	}
 	refused := func(code int, a testkit.Agent, side, object, want string) {
 		t.Helper()
 		if out := a.CLI(t, d.config("test", object, "--side", side)...); out.Code != code || out.Stdout != "" || !strings.Contains(out.Stderr, want) {

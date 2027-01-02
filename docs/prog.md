@@ -302,7 +302,7 @@ dbark prog test 对象 --config migration.yaml --side source
 
 `--side` 可为 `source`、`target` 或 `both`，默认 `both`。只有 `both` 是测试。单侧运行用来查清一端自身的行为：
 
-- 只解析并连接所选的一端，另一端的凭据可以缺失或失效。`source` 只在登记过的测试库运行，不会连接生产库，也不要求已有译文或沙箱。`target` 要求对象已编译，不要求登记测试库。
+- 只连接所选的一端。`source` 只在登记过的测试库运行，配置的 `programs` 段可以只写 `twin`，也不要求已有译文或沙箱。`target` 要求对象已编译，可以省略 `twin`。共用配置中给出的凭据声明仍须符合格式。
 - 所选一端的检查与完整测试相同：身份、定义或已编译对象、授权隔离、夹具核对、超时、每个用例执行两次并回滚，以及结束后的复核。领取和沙箱锁同样有效。
 - 每个用例给出观察到的结果种类 `value`、`null` 或 `error` 加类别，或没有得到结果的原因。没有 `equal` 等结论，不说明两端等价。覆盖情况标记为 `declared_single_side`，不计入人工批准。
 - 结果写入 `results/diagnosis_source.json` 或 `results/diagnosis_target.json`，输出带 `diagnostic_only`。它不含 `test_result_hash`，不改变对象状态和已有证据，也不覆盖 `results/test.json`。

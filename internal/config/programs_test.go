@@ -78,3 +78,38 @@ func TestTwinAccount(t *testing.T) {
 		}
 	}
 }
+
+func TestSourceOnlyNeedsJustTheTwin(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	const account = "  twin: {dsn_file: twin, ca_file: ca.pem}\n"
+	for _, section := range []string{
+		"programs:\n" + account,
+		strings.Replace(programs, "dsn_env: BOX, ", "", 1) + account,
+	} {
+		c, err := config.LoadTwin(write(t, path, minimal+section))
+		if err != nil {
+			t.Errorf("load twin: %v", err)
+			continue
+		}
+		none := config.Credential{}
+		if c.Programs.Twin == nil || c.Programs.Twin.File != filepath.Join(dir, "twin") || c.Programs.Twin.CAFile != filepath.Join(dir, "ca.pem") ||
+			c.Source.Credential != none || c.Target.Credential != none || c.Programs.Sandbox.Credential != none || c.Programs.Witness.Credential != none {
+			t.Error("source diagnosis did not isolate the twin credential")
+		}
+		for _, load := range []func(string) (config.Config, error){config.LoadTests, config.LoadSandbox, config.Load} {
+			if _, err := load(path); err == nil {
+				t.Error("missing sandbox accepted outside source diagnosis")
+			}
+		}
+	}
+	for _, bad := range []string{
+		"programs:\n  twin: {ca_file: ca.pem}\n",
+		"programs:\n  sandbox: {dsn_file: 'dm://u:NEVER_LOG@h'}\n" + account,
+		"programs:\n  witness: {dsn_file: x, dsn_env: W}\n" + account,
+	} {
+		if _, err := config.LoadTwin(write(t, path, minimal+bad)); err == nil || strings.Contains(err.Error(), "NEVER_LOG") {
+			t.Errorf("bad credential declaration: %v", err)
+		}
+	}
+}
