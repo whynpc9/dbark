@@ -2,10 +2,13 @@ package main_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/testkit"
 )
@@ -101,19 +104,29 @@ func (p *progRun) run(t *testing.T, code int, args ...string) map[string]any {
 // inventory. The plan stays blocked because it cannot create the programs.
 func startProg(t *testing.T, bin testkit.Binary, dsn, ca string) *progRun {
 	t.Helper()
+	return startProgWith(t, bin, dsn, ca, progSource, "")
+}
+
+// startProgWith takes the objects of the source database and more lines for
+// the programs section.
+func startProgWith(t *testing.T, bin testkit.Binary, dsn, ca, source, accounts string) *progRun {
+	t.Helper()
 	db := testkit.StartDatabase(t, "sqlserver")
-	db.SQL(t, "CREATE DATABASE prog35\nGO\nCREATE DATABASE other35\nGO\nUSE prog35\nGO\n"+progSource)
+	db.SQL(t, "CREATE DATABASE prog35\nGO\nCREATE DATABASE other35\nGO\nUSE prog35\nGO\n"+source)
 	profile, err := filepath.Abs("../../evidence/programmability/dm8/profile.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := &progRun{db: db, bin: bin, dir: t.TempDir()}
+	if err := os.Mkdir(filepath.Join(p.dir, "drafts"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	p.env = []string{"SRC35=" + strings.Replace(db.DSN("sa", db.Password), "database=master", "database=prog35", 1), "DST35=" + dsn}
 	yaml := `format_version: 1
 source: {kind: sqlserver, dsn_env: SRC35, schemas: [dbo], ca_file: '` + db.CAFile + `'}
 target: {` + dboMapping + `kind: dm8, dsn_env: DST35, namespace: DBARK_PROBE, ca_file: '` + ca + `', profile_file: '` + profile + `'}
 security: {encryption_key_env: KEY35}
-` + progAccounts
+` + progAccounts + strings.ReplaceAll(accounts, "CA_FILE", db.CAFile)
 	write := func(text string) { writeFile(t, filepath.Join(p.dir, "migration.yaml"), []byte(text)) }
 	write(yaml)
 	cli := func(code int, args ...string) string {
@@ -124,15 +137,43 @@ security: {encryption_key_env: KEY35}
 		return out.Stdout
 	}
 	cli(0, "inspect", "--config", "migration.yaml", "--out", "inv.json")
-	cli(3, "plan", "--config", "migration.yaml", "--inventory", "inv.json", "--out", "approved")
+	// The operator approves whatever the fixture tables need. An approval
+	// quotes a hash from the plan before it.
 	var got plan.Plan
-	if json.Unmarshal([]byte(readFile(t, filepath.Join(p.dir, "approved/plan.json"))), &got) != nil {
-		t.Fatal("invalid plan")
-	}
-	for _, o := range got.Objects {
-		if o.Kind == "table" && o.Decision != plan.Auto {
-			t.Fatalf("fixture table is %s: %v", o.Decision, o.Reasons)
+	for round, done := 0, false; !done; round++ {
+		out := filepath.Join("drafts", fmt.Sprint(round))
+		cli(3, "plan", "--config", "migration.yaml", "--inventory", "inv.json", "--out", out)
+		got = plan.Plan{}
+		if json.Unmarshal([]byte(readFile(t, filepath.Join(p.dir, out, "plan.json"))), &got) != nil {
+			t.Fatal("invalid plan")
 		}
+		done = true
+		types, changes := []string{}, []config.StructureApproval{}
+		for _, o := range got.Objects {
+			if o.TypeApprovalHash != "" {
+				types = append(types, o.TypeApprovalHash)
+			}
+			for _, c := range o.Changes {
+				changes = append(changes, config.StructureApproval{ObjectID: c.ObjectID, Column: c.Column, Action: c.Action, Approval: config.Approval{Ref: "DB-35", Hash: c.Hash}})
+			}
+			if o.Kind == "table" && o.Decision != plan.Auto {
+				done = false
+				if o.Decision != plan.OverrideRequired || round == 3 {
+					t.Fatalf("fixture table is %s: %v", o.Decision, o.Reasons)
+				}
+			}
+		}
+		if done {
+			if err := os.Rename(filepath.Join(p.dir, out), filepath.Join(p.dir, "approved")); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+		policy, err := json.Marshal(map[string]any{"type_approvals": types, "structure_approvals": changes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(yaml + "policy: " + string(policy) + "\n")
 	}
 	p.hash = got.PlanHash
 	p.agent = testkit.Agent{Binary: bin, Dir: p.dir, Prog: "prog", Config: "migration.yaml", Check: p.check}

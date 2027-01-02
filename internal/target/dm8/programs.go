@@ -35,7 +35,7 @@ func programEndpoint(a config.ProgramAccount, caFile string) (endpoint, error) {
 	if err != nil || e.gateway == nil || e.user != a.Namespace || !plainName.MatchString(e.user) || plan.ReservedDM8Namespace(e.user) {
 		return endpoint{}, artifact.ErrInvalid
 	}
-	e.compile = new(atomic.Bool)
+	e.compile, e.refused = new(atomic.Bool), new(atomic.Int32)
 	return e, nil
 }
 
@@ -142,6 +142,7 @@ type programBox struct {
 	endpoint
 	conn *sql.Conn
 	run  programs.Session
+	id   sandbox.Identity
 }
 
 // OpenSandbox uses no credential except the sandbox account's own.
@@ -166,6 +167,7 @@ func OpenSandbox(ctx context.Context, c config.Config, report profile.Report) (s
 		conn.Close()
 		return nil, err
 	}
+	b.id = id
 	return b, nil
 }
 
@@ -328,15 +330,13 @@ func (b *programBox) Readback(ctx context.Context, o sandbox.Physical, sent stri
 }
 
 // argumentType writes a catalog type like the plan does. The catalog gives a
-// decimal's precision as its length. It does not show the length unit of a
-// character type. Lint requires CHAR there.
+// decimal's precision as its length. The length of a character type counts
+// bytes here, whatever unit was declared.
 func argumentType(kind string, length, scale int) string {
 	switch kind {
 	case "DECIMAL", "NUMERIC", "NUMBER", "DEC":
 		return fmt.Sprintf("DECIMAL(%d,%d)", length, scale)
-	case "CHAR", "VARCHAR":
-		return fmt.Sprintf("%s(%d CHAR)", kind, length)
-	case "BINARY", "VARBINARY":
+	case "CHAR", "VARCHAR", "BINARY", "VARBINARY":
 		return fmt.Sprintf("%s(%d)", kind, length)
 	case "TIME", "TIMESTAMP":
 		return fmt.Sprintf("%s(%d)", kind, scale)

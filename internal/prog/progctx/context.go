@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	FormatVersion = 2
+	FormatVersion = 3
 	// MaxBytes keeps the context readable for a model in one piece.
 	MaxBytes = 256 << 10
 )
@@ -147,6 +147,13 @@ type Input struct {
 	Header    func(Target) string
 }
 
+// SandboxDependency selects the edges used both to build the context and
+// to bind a test to the objects it can reach. SQL Server alias types use
+// their base types and have no object of their own in the sandbox.
+func SandboxDependency(owner string, d inventory.Dependency) bool {
+	return d.StableID != "" && d.StableID != owner && d.Kind != "user_type"
+}
+
 // Build resolves every name through the plan and never invents one. What it
 // cannot resolve becomes a blocker instead of a guess.
 func Build(in Input) (Context, error) {
@@ -204,8 +211,8 @@ func Build(in Input) (Context, error) {
 		c.Target.Header = in.Header(c.Target)
 	}
 	for _, d := range o.Dependencies {
-		if d.StableID == "" || d.StableID == o.StableID {
-			continue // triage already judged names without an object
+		if !SandboxDependency(o.StableID, d) {
+			continue
 		}
 		if callee, ok := in.Inventory.Find(d.StableID); ok {
 			if callee.Kind == inventory.Synonym {
@@ -295,11 +302,7 @@ func describe(p inventory.Parameter) string {
 
 func (c *Context) relation(in Input, d inventory.Dependency) {
 	source := catalog.QuoteSQLServer(d.Schema) + "." + catalog.QuoteSQLServer(d.Name)
-	switch d.Kind {
-	case "user_type":
-		return // parameters and variables already show the base type
-	case "table":
-	default:
+	if d.Kind != "table" {
 		// A view needs its own sandbox copy and a sequence its position.
 		c.block("dependency_kind_not_supported", source)
 		return

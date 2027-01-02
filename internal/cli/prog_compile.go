@@ -103,7 +103,7 @@ func (c *progCall) job(s *subject, namespace string) (sandbox.Job, error) {
 			return j, sandbox.ErrDependency
 		}
 		// Another agent may hold the routine. Look at it without writing.
-		need, err := s.builder.peek(s.registry, r.StableID)
+		need, err := s.builder.peek(s.registry, s.twin, r.StableID)
 		if err != nil {
 			return j, err
 		}
@@ -116,7 +116,7 @@ func (c *progCall) job(s *subject, namespace string) (sandbox.Job, error) {
 		if !state.Reached(workspace.Compiled) {
 			return j, sandbox.ErrDependency
 		}
-		j.Routines = append(j.Routines, sandbox.RoutineSpec{StableID: r.StableID, Name: r.Name, SQLSHA256: sum})
+		j.Routines = append(j.Routines, sandbox.RoutineSpec{StableID: r.StableID, Name: r.Name, SQLSHA256: sum, Context: need.context, SQL: need.target})
 	}
 	return j, nil
 }

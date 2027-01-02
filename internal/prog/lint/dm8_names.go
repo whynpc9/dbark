@@ -23,6 +23,35 @@ var dm8Safe = set(`abs ceil ceiling floor round trunc truncate mod power sqrt ex
 	dateadd datediff datepart add_months add_days months_between last_day next_day year month day hour minute second dayofweek dayofyear quarter week
 	current_timestamp current_date sysdate systimestamp localtimestamp getdate curdate now bitand`)
 
+// dm8Clocks are the members of dm8Safe that do not depend on arguments only.
+var dm8Clocks = set("current_timestamp current_date sysdate systimestamp localtimestamp getdate curdate now")
+
+func dm8ReadsClock(sql []byte) (found bool) {
+	l := &lexer{s: string(sql)}
+	defer func() {
+		// Text that cannot be read might read a clock.
+		if r := recover(); r != nil {
+			if _, ok := r.(stop); !ok {
+				panic(r)
+			}
+			found = true
+		}
+	}()
+	l.tokens()
+	for i := range l.out {
+		if dm8ClockAt(l.out, i) {
+			return true
+		}
+	}
+	return false
+}
+
+func dm8ClockAt(tokens []token, i int) bool {
+	t := tokens[i]
+	name := strings.ToLower(t.key)
+	return t.kind == word && dm8Clocks[name] && (i == 0 || !tokens[i-1].is(".")) && (dm8Niladic[name] || tokens[i+1].is("("))
+}
+
 var dm8Aggregates = set("count sum avg min max stddev variance listagg")
 var dm8Windows = set("row_number rank dense_rank ntile lag lead first_value last_value")
 

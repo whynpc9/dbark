@@ -41,6 +41,12 @@ func (c *progCall) lintResult(s *subject, r lint.Report) int {
 // lint always runs again. It is cheap, and the recorded result then belongs
 // to exactly the bytes that the caller holds.
 func (s *subject) lint() (lint.Report, error) {
+	r := s.check()
+	return r, s.space.Record("lint", r.Status == "lint_ok", s.inputs, r)
+}
+
+// check is lint without a record.
+func (s *subject) check() lint.Report {
 	r := lint.Report{FormatVersion: lint.ReportVersion, Status: "lint_ok", StableID: s.space.StableID, Rules: s.dialect.Rules, Findings: []lint.Finding{}, Inputs: s.inputs}
 	at := func(code, file, hint string) {
 		r.Findings = append(r.Findings, lint.Finding{Code: code, File: file, Line: 1, Column: 1, Hint: hint})
@@ -60,5 +66,5 @@ func (s *subject) lint() (lint.Report, error) {
 	if len(r.Findings) > 0 {
 		r.Status = "lint_failed"
 	}
-	return r, s.space.Record("lint", len(r.Findings) == 0, s.inputs, r)
+	return r
 }

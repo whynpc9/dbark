@@ -238,8 +238,8 @@ func (s *sealed) noStrangers(owned func(string) bool) error {
 }
 
 // reservedNames must keep their spelling in every directory.
-var reservedNames = []string{RootFile, MetaFile, InventoryFile, TriageFile, ExclusionFile, PlanFile, DDLFile, ProfileFile, "plan", "profile", "sandbox",
-	SourceFile, OutlineFile, ContextFile, TargetFile, DispositionFile, NotesFile, ProvenanceFile, "tests", "results", "samples"}
+var reservedNames = []string{RootFile, MetaFile, InventoryFile, TriageFile, ExclusionFile, PlanFile, DDLFile, ProfileFile, "plan", "profile", "sandbox", "twin",
+	SourceFile, OutlineFile, ContextFile, WaiverFile, TargetFile, DispositionFile, NotesFile, ProvenanceFile, "tests", "results", "samples"}
 
 // ownedDirs hold nothing but files written by dbark.
 var ownedDirs = []string{"results", "plan", "profile", "samples"}
@@ -253,6 +253,10 @@ func (s *sealed) commit(files map[string][]byte, data any) error {
 	}
 	changed := map[string][]byte{}
 	for file, text := range files {
+		// Never publish a pending change that read cannot open again.
+		if len(text) > catalog.MaxBytes {
+			return ErrTooLarge
+		}
 		sum := ""
 		if text != nil {
 			sum = artifact.SHA256(text)
@@ -304,6 +308,9 @@ func (s *sealed) publish(m *manifest) error {
 	text, err := m.encode()
 	if err != nil {
 		return err
+	}
+	if len(text) > catalog.MaxBytes {
+		return ErrTooLarge
 	}
 	if err := replace(s.root, s.name, text); err != nil {
 		return err

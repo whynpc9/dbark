@@ -1,0 +1,70 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+
+	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/prog/progctx"
+)
+
+// ErrNotCompiled means that the sandbox no longer holds what compile proved.
+var ErrNotCompiled = errors.New("the sandbox does not hold this compiled object. Run prog compile again")
+
+// Verify proves that a job is still what the sandbox runs: the same server,
+// an intact isolation, no foreign object, and for the object and each routine
+// the recorded physical object with the exact text and a valid state. It
+// changes nothing, so it can run before and after a test.
+func (g *Registry) Verify(ctx context.Context, t Target, j Job) error {
+	if j.Context.ProfileID != g.ProfileID {
+		return artifact.ErrInvalid
+	}
+	if err := t.Check(ctx, g.Registration); err != nil {
+		return err
+	}
+	list, err := t.Objects(ctx)
+	if err != nil {
+		return err
+	}
+	live := map[string]Physical{}
+	for _, p := range list {
+		id := ""
+		for _, o := range g.Objects {
+			if o.Name == p.Name && o.Kind == p.Kind && o.PhysicalID == p.ID {
+				id = o.StableID
+			}
+		}
+		if id == "" {
+			return ErrForeign
+		}
+		live[id] = p
+	}
+	check := func(c progctx.Context, sql []byte) error {
+		p, ok := live[c.StableID]
+		if o := g.Objects[c.StableID]; !ok || !p.Valid || o.SQLSHA256 != artifact.SHA256(sql) {
+			return ErrNotCompiled
+		}
+		back, err := t.Readback(ctx, p, string(sql))
+		if err != nil {
+			return err
+		}
+		if !back.Valid || len(judge(c, g.Identity.Namespace, back)) > 0 {
+			return ErrNotCompiled
+		}
+		return nil
+	}
+	if err := check(j.Context, j.SQL); err != nil {
+		return err
+	}
+	for _, r := range j.Routines {
+		if err := check(r.Context, r.SQL); err != nil {
+			return err
+		}
+	}
+	for _, spec := range j.Tables {
+		if _, ok := live[spec.StableID]; !ok || g.Objects[spec.StableID].SQLSHA256 != artifact.SHA256([]byte(spec.DDL)) {
+			return ErrNotCompiled
+		}
+	}
+	return nil
+}

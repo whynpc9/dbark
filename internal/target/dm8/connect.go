@@ -36,6 +36,9 @@ type endpoint struct {
 	// Only sessions that create programs set this. It records the warning
 	// of an object created with compilation errors instead of disconnecting.
 	compile *atomic.Bool
+	// refused keeps the code of any other warning. The session is gone then,
+	// and a test has to say why.
+	refused *atomic.Int32
 }
 
 func parse(dsn, caFile string) (endpoint, error) {

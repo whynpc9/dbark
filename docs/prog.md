@@ -1,14 +1,14 @@
 # 程序迁移工作流 `dbark prog`
 
-对应 [#35](https://github.com/whynpc9/dbark/issues/35)、[#41](https://github.com/whynpc9/dbark/issues/41) 和 [#42](https://github.com/whynpc9/dbark/issues/42)，总体设计见 [#32](https://github.com/whynpc9/dbark/issues/32)。`dbark prog` 不翻译 SQL。它盘点源端程序、给编码代理准备资料，再检查代理写出的目标 SQL 能否在隔离沙箱里编译成预期的对象。
+对应 [#35](https://github.com/whynpc9/dbark/issues/35)、[#36](https://github.com/whynpc9/dbark/issues/36) 、[#41](https://github.com/whynpc9/dbark/issues/41) 和 [#42](https://github.com/whynpc9/dbark/issues/42)，总体设计见 [#32](https://github.com/whynpc9/dbark/issues/32)。`dbark prog` 不翻译 SQL。它盘点源端程序、给编码代理准备资料，再检查代理写出的目标 SQL 能否在隔离沙箱里编译成预期的对象，以及它的结果是否与源端相同。
 
-当前版本只打通一条路径：**SQL Server 标量函数 → DM8，从盘点到沙箱编译**。`compiled` 只说明对象有效且签名一致，不说明结果与源端相同，不能据此上线。结果对比、审批和部署由 [#36](https://github.com/whynpc9/dbark/issues/36)、[#37](https://github.com/whynpc9/dbark/issues/37) 实现。
+当前版本只打通一条路径：**SQL Server 标量函数 → DM8，从盘点到结果测试**。`compiled` 只说明对象有效且签名一致。`tested` 说明测试用例的结果逐一相同，它的可信度取决于用例。审批和部署由 [#37](https://github.com/whynpc9/dbark/issues/37) 实现，完成前不能据此上线。
 
 | 环节 | 当前范围 |
 | --- | --- |
 | `inspect`、`triage` | SQL Server 的存储过程、标量函数、两种表值函数、DML 和 DDL 触发器、同义词、CLR、扩展过程、SQL Agent 作业。后四类只登记 |
 | `workspace init`、`context` | 源定义可读且未被阻断的对象 |
-| `lint`、`compile` | 仅 DM8 标量函数。其他类型退出 3，原因为 `object_kind_not_supported` |
+| `lint`、`compile`、`test` | 仅 DM8 标量函数。其他类型退出 3，原因为 `object_kind_not_supported` |
 
 ## 操作步骤
 
@@ -18,10 +18,12 @@
 programs:
   sandbox: {dsn_env: DBARK_SANDBOX_DSN, namespace: DBARK_SANDBOX}
   witness: {dsn_env: DBARK_WITNESS_DSN, namespace: DBARK_BUSINESS, table: DBARK_WITNESS}
+  twin: {dsn_env: DBARK_TWIN_DSN, ca_file: certs/twin-ca.pem}
 ```
 
-- `sandbox` 是专用的空账号，只用于编译。除 `CREATE SESSION` 和建表、视图、过程、触发器的权限外不授予任何权限。
+- `sandbox` 是专用的空账号，只用于编译和测试。除 `CREATE SESSION` 和建表、视图、过程、触发器的权限外不授予任何权限。
 - `witness` 是受保护业务数据的代表：一个业务账号和它的一张表。沙箱账号必须访问不到它。
+- `twin` 是源端测试库，只有 `prog test` 需要。要求见[源端测试库](#源端测试库)。
 - 三个命名空间必须互不相同。每个凭据用 `dsn_env` 或 `dsn_file` 二选一，DM8 只接受经验证的 `dm+tls` 网关。
 
 | 步骤 | 命令 | 执行者和所需凭据 |
@@ -32,16 +34,19 @@ programs:
 | 4 | `dbark prog workspace init [对象 ...] --config migration.yaml --plan plan/plan.json --expected-plan-hash SHA256` | 操作员，源端只读账号 |
 | 4b | `dbark prog workspace sample 对象 --config migration.yaml --reason 原因 [--table 表 ...] [--limit 行数]` | 可选，操作员，源端只读账号、密钥环境变量，须在终端确认 |
 | 5 | `dbark prog sandbox init --config migration.yaml` | 操作员，目标、沙箱和见证三个账号 |
-| 6 | `dbark prog context 对象` | 代理，无须连接 |
-| 7 | `dbark prog lint 对象` | 代理，无须连接 |
-| 8 | `dbark prog compile 对象 --config migration.yaml` | 代理，仅沙箱账号 |
-| 9 | `dbark prog sandbox cleanup --config migration.yaml` | 操作员或代理，仅沙箱账号 |
+| 6 | `dbark prog twin init --config migration.yaml` | 操作员，源端只读账号和测试库账号 |
+| 7 | `dbark prog context 对象` | 代理，无须连接 |
+| 8 | `dbark prog lint 对象` | 代理，无须连接 |
+| 9 | `dbark prog compile 对象 --config migration.yaml` | 代理，仅沙箱账号 |
+| 10 | `dbark prog test 对象 --config migration.yaml` | 代理，仅沙箱和测试库账号 |
+| 11 | `dbark prog waive 对象 (--branch 分支 \| --nondeterministic 用例) --reason 原因` | 操作员，必须在终端中输入完整对象名 |
+| 12 | `dbark prog sandbox cleanup --config migration.yaml` | 操作员或代理，仅沙箱账号 |
 
-步骤 6 至 8 由多个代理并行时，先用 `prog next` 领取对象，见[多代理并行](#多代理并行)。
+步骤 7 至 10 由多个代理并行时，先用 `prog next` 领取对象，见[多代理并行](#多代理并行)。
 
 所有命令支持 `--json`、`--dir`（默认 `prog`）和 `--wait`（默认 1 分钟，最长 10 分钟）。JSON 写到 stdout，提示写到 stderr。对象可写 `dbo.fn`、`[dbo].[fn]`、`stable_id` 或它至少 8 位的唯一前缀，区分大小写。
 
-运行代理的环境只应提供沙箱凭据。`compile` 和 `sandbox cleanup` 不解析配置中的其他凭据，但它们无法阻止同一系统账号读取别处的文件。
+运行代理的环境只应提供沙箱和测试库凭据。`compile`、`test` 和 `sandbox cleanup` 不解析配置中的其他凭据，但它们无法阻止同一系统账号读取别处的文件。
 
 源端账号需要 `VIEW DEFINITION` 和 `sys.sql_expression_dependencies` 的 `SELECT` 权限。缺少时盘点仍会输出，并把 `inventory_complete` 记为 `false`。
 
@@ -77,9 +82,10 @@ prog/
   sandbox/registration.json     沙箱身份和隔离检查结果
   sandbox/objects/<id>.json     本次运行在沙箱中创建的对象，每个对象一份
   locks/*.lock                  空文件，只用于进程间加锁。请勿删除
+  twin/registration.json        源端测试库与生产库的身份
   <stable_id>/
-    source.sql  outline.json  context.json  results/*.json  samples/rows.enc  meta.json  由 dbark 维护
-    target.sql  disposition.json  tests/  notes.md  provenance.json                      由代理编写
+    source.sql  outline.json  context.json  results/*.json  samples/rows.enc  waivers.json  meta.json  由 dbark 维护
+    target.sql  disposition.json  tests/  notes.md  provenance.json                                    由代理编写
 ```
 
 `stable_id` 与迁移计划中同一对象的编号相同。路径只使用这个编号，不使用对象名。
@@ -94,7 +100,7 @@ prog/
 
 哈希能发现改动，不能证明是谁改的。同一系统账号可以连同清单一起伪造。因此命令每次都从清单、计划和档案重新推导 `outline.json` 与 `context.json`，`compile` 总是重新执行 `lint`。后续审批与部署也必须重新计算，不能只读 `meta.json`。
 
-`source.sql` 含源端正文，可能带有敏感字面量，应始终按敏感文件保管。`workspace init` 会在生成工作区时扫描源定义中的疑似口令、连接串、私钥头、认证令牌和密钥赋值，并在 `context.json` 的 `secret_scan` 与 `meta.json` 的 `privacy.secret_scan`（供后续审阅包消费）中标出文件、行、列、区域、类别和规则编号，同时在 stderr 发出提醒。扫描结果与所有普通输出、错误和摘要均不包含命中原文、源定义字面量或夹具业务值。DM8 的错误原文可能引用 SQL，只写入 `results/compile.json`。
+`source.sql` 含源端正文，可能带有敏感字面量，应始终按敏感文件保管。`workspace init` 会在生成工作区时扫描源定义中的疑似口令、连接串、私钥头、认证令牌和密钥赋值，并在 `context.json` 的 `secret_scan` 与 `meta.json` 的 `privacy.secret_scan`（供后续审阅包消费）中标出文件、行、列、区域、类别和规则编号，同时在 stderr 发出提醒。扫描结果与所有普通输出、错误和摘要均不包含命中原文、源定义字面量或夹具业务值。DM8 的错误原文可能引用 SQL，只写入 `results/compile.json`。`results/test.json` 和 `results/diagnosis_*.json` 含用例的结果值和错误原文，同样须按敏感文件保管。
 
 **扫描局限**：密钥扫描只是启发式辅助手段，`clean` 不保证源代码中没有口令、密钥或其他敏感信息，也不替代人工复核。
 
@@ -109,13 +115,15 @@ prog/
 - 工作区在 `meta.json` 与 `context.json` 中标为敏感（`sensitive=true`、`fixture_mode=real_samples_approved`），并记录不含任何业务值的批准哈希与各表行数；
 - 样本行沿用迁移包的敏感工件规则：使用 `security.encryption_key_env` 经 HKDF-SHA256 派生的密钥做 AES-256-GCM 认证加密（随机 nonce，AAD 绑定运行编号、对象编号、定义摘要与计划哈希），以 `0600` 权限写入受控文件 `samples/rows.enc`（目录 `0700`）；
 - 敏感工作区同时对 `tests/` 和代理编写的文件强制检查仅当前用户可访问的受限权限（`0600`/`0700`，拒绝符号链接、额外硬链接及放宽权限）；`dbark` 不会自动对用户文件执行 `chmod`，发现权限过宽时直接拒绝并提示；
+- 敏感工作区的测试报告和诊断报告不写结果值与服务端错误原文，只写结论、结果种类和错误类别，并标记 `values_withheld`。此时 `test_result_hash` 也不包含结果值；
+- `test` 不会读取或解密 `samples/rows.enc`。用例应使用合成数据。若把真实样本写进了 `tests/`，请在取消样本批准前先清理，因为恢复为 `synthetic_only` 后报告会重新写入结果值；
 - 源定义或绑定计划变化后，既有样本批准立即失效且禁止读取，重新执行 `workspace init` 会自动清除旧批准并删除 `samples/rows.enc`，工作区恢复为 `synthetic_only`。
 
 `disposition.json` 已纳入哈希，但当前版本没有命令能解释它。文件存在时 `lint` 报 `disposition_not_supported`，不会忽略。
 
 ## 状态
 
-`pending → drafting → lint_ok → compiled`，另有 `blocked` 和 `excluded`。`tested`、`approved`、`deployed`、`verified_after_deploy` 和 `needs_human` 已保留名称，当前版本不会产生。
+`pending → drafting → lint_ok → compiled → tested`，另有 `blocked` 和 `excluded`。`approved`、`deployed`、`verified_after_deploy` 和 `needs_human` 已保留名称，当前版本不会产生。
 
 状态由证据推导，不能直接设置。每个阶段记录它依赖的全部输入摘要，任一输入变化就退回，并在 `reason` 中写明是哪一项：
 
@@ -123,6 +131,7 @@ prog/
 | --- | --- |
 | `lint` | 源定义、结构、上下文、`target.sql`、`disposition.json`、档案编号、规则版本 |
 | `compile` | 以上全部，加沙箱登记、沙箱中的对象、它所依赖的沙箱对象 |
+| `test` | 以上全部，加 `tests/` 的全部文件、测试规则版本、测试库登记、`waivers.json` |
 
 重新编译被调用的函数后，调用者退回 `lint_ok`，须再次编译。源对象变化后工作区标记 `source_changed`，重新执行 `inspect`、`triage` 和 `workspace init` 才能继续，代理写的文件保留不动。`notes.md` 和 `provenance.json` 不影响状态。
 
@@ -137,13 +146,15 @@ dbark prog next --as agent-1 --json                  # 领取一个对象，返�
 dbark prog context 对象
 dbark prog lint 对象 --claim TOKEN
 dbark prog compile 对象 --config migration.yaml --claim TOKEN
+dbark prog test 对象 --config migration.yaml --claim TOKEN
 dbark prog release 对象 --claim TOKEN                # 完成或放弃
 ```
 
 - `next` 只给出可以开始的对象：结论为 `agent_eligible`，工作区已初始化，没有 `blockers`，无人领取，还有代理能通过的环节，并且它依赖的每个对象都至少为 `compiled`。依赖的状态按当前文件重新推导，不采用 `meta.json` 中的旧值。
 - 依赖了已排除对象的调用者仍为 `blocked`，不会被领取。排除意味着目标端没有这个对象，调用它的代码无法编译。请一并排除调用者，或修改源端后重新盘点。
 - `manual_only` 对象不会自动分配。操作员决定交给代理时，先初始化它的工作区，再用 `next 对象` 指定领取。已完成的对象也可以这样重新领取。
-- `TOKEN` 只在领取时显示一次。其他代理对已领取的对象运行 `lint` 或 `compile` 时退出 3，并看到持有者的名称、主机和时间。`context` 和 `status` 不受限制。
+- `TOKEN` 只在领取时显示一次。其他代理对已领取的对象运行 `lint`、`compile` 或 `test` 时退出 3，并看到持有者的名称、主机和时间。`context` 和 `status` 不受限制。编译或测试调用者时只读取被调用的对象，不需要它的 `TOKEN`，它正被别人领取也不影响。
+- 达到 `tested` 才算完成。只到 `compiled` 就释放的对象仍是 `ready`，会再次被领取。需要人工 `waive` 才能通过的对象也是如此，请先保持领取并联系操作员。`waive` 是人的决定，不检查领取。
 - 无人领取的对象可以不带 `--claim` 直接操作，单人使用时不必领取。
 
 `next` 没有对象可给时，退出码说明是否值得等待：
@@ -171,7 +182,7 @@ dbark prog release 对象 --force CLAIM_ID
 dbark prog next 对象
 ```
 
-`CLAIM_ID` 必须是当前这次领取的编号，对象已被别人重新领取时不会误解除。代理写的文件保留不动。原持有者若恢复运行，它的 `TOKEN` 已失效，`lint` 和 `compile` 会拒绝它，但它仍能直接写 `target.sql`，所以请先确认它已停止。
+`CLAIM_ID` 必须是当前这次领取的编号，对象已被别人重新领取时不会误解除。代理写的文件保留不动。原持有者若恢复运行，它的 `TOKEN` 已失效，`lint`、`compile` 和 `test` 会拒绝它，但它仍能直接写 `target.sql`，所以请先确认它已停止。
 
 ### 进程锁
 
@@ -179,13 +190,14 @@ dbark prog next 对象
 
 | 范围 | 独占 | 共用 |
 | --- | --- | --- |
-| 根目录文件 | `inspect` 写入时、`triage`、`exclude` 确认后、`workspace init`、`sandbox init` | 其他命令 |
-| 沙箱 | `compile`、`sandbox init`、`sandbox cleanup` | `next` 复核空队列时 |
-| 单个工作区 | `context`、`lint`、`compile`、`workspace sample`、`release`、领取时 | |
+| 根目录文件 | `inspect` 写入时、`triage`、`exclude` 确认后、`workspace init`、`sandbox init`、`twin init` | 其他命令 |
+| 沙箱 | `compile`、`test`、`sandbox init`、`sandbox cleanup` | `next` 复核空队列时 |
+| 单个工作区 | `context`、`lint`、`compile`、`test`、`waive`、`workspace sample`、`release`、领取时 | |
 
-- 锁被占用时，命令在 stderr 提示并等待，超过 `--wait` 后以 4 退出，状态为 `busy`，没有做任何改动。同一沙箱的编译依次进行，代理较多时请加大 `--wait`。
+- 锁被占用时，命令在 stderr 提示并等待，超过 `--wait` 后以 4 退出，状态为 `busy`，没有做任何改动。同一沙箱的编译和测试依次进行，代理较多时请加大 `--wait`。
+- `waive` 等待人输入时不持有任何锁。确认后它重新读取对象，期间有变化就以 7 退出，不记录。
 - `status` 和 `next` 只读取其他工作区，不等待其中正在运行的命令。
-- `next` 首轮找到可领取的对象时无需等待沙箱。若无对象可领，它会尝试取得沙箱读锁并重新检查所有对象。编译或清理正在改写沙箱时，命令直接返回 `queue_waiting`。
+- `next` 首轮找到可领取的对象时无需等待沙箱。若无对象可领，它会尝试取得沙箱读锁并重新检查所有对象。编译、测试或清理正在占用沙箱时，命令直接返回 `queue_waiting`。
 - `sandbox cleanup` 会删除所有代理的沙箱对象。请在没有人领取时运行。
 - 文件系统不支持文件锁，或锁不起作用时，命令以 3 退出，状态为 `locks_not_supported`，不会在无锁状态下继续。程序只能发现本机上失效的锁。共享目录能否在多台主机之间互斥取决于文件系统，没有实测，请优先使用本地磁盘。不要让 Windows 和 WSL 中的程序同时操作同一目录。
 - 一个沙箱只能登记给一个 `prog` 目录。锁不跨目录生效，两个目录共用沙箱时会因互不认识的对象而拒绝编译。
@@ -206,6 +218,8 @@ dbark prog next 对象
 - **语法/词法错误拒绝**：嵌套注释、引号截断、尾随多语句等畸形构造由 DM8 返回语法错误（`-2007`）；条件注释 `/*! ... */` 在 DM8 中被当作普通注释不执行内层语句。此类条目在 `lint` 阶段即被拦截，实库行为不冒充权限拒绝。
 - **未在实库证明或超出权限边界的条目**：服务端文件/网络系统包（`UTL_FILE`、`UTL_TCP`、`UTL_SMTP` 等）由白名单静态检查拦截，测试不探测或调用系统/文件/网络接口；沙箱自身命名空间内的对象删除、替换或仅访问自身对象的动态 SQL 属于账号对自身 schema 的所有权范围，由 `lint` 与 `compile` 的对象登记及目录回读拦截；CPU/内存/磁盘资源配额不在沙箱权限范围内；KingbaseES 与 OceanBase 目标尚未开放 `prog lint`/`compile`，本轮越界语料仅实测 DM8。
 
+DM8 在程序中按**字节**计算 `CHAR` 和 `VARCHAR` 的长度，写成 `VARCHAR(20 CHAR)` 也一样，只有表的列按字符计算。所以长度为 n 的字符参数和返回值在 `context.json` 中都是 `VARCHAR(3n)`，足够容纳 UTF-8 中文。它不再截断超长文本，也不补齐定长文本，译文需要自己处理。局部变量和 `CAST` 也要留足字节数：DM8 对变量赋值报错，而 `CAST` 会静默截断。
+
 ## 沙箱编译
 
 `sandbox init` 要求沙箱为空，并由属主配合执行完整隔离检查：沙箱账号被拒绝的语句，换成属主必须成功。检查期间持有迁移锁，不能与装载同时进行。
@@ -219,34 +233,132 @@ dbark prog next 对象
 - 连接在建对象时断开，退出 5。再次运行同一命令会先与实例核对。
 - `sandbox cleanup` 默认只预览。实际删除须提供 `--yes --expected-cleanup-hash`，只删除登记过且物理编号一致的对象。
 
+## 结果测试
+
+`test` 在源端测试库和沙箱中执行同一组用例，逐个比较返回值或错误。代理在 `tests/` 下编写用例，文件名以 `.yaml` 结尾：
+
+```yaml
+format_version: 1
+object: dbo.fn_total
+cases:
+- name: open-orders
+  fixture:
+    dbo.Orders:
+    - {id: 1, customer: 7, amount: 100, rate: 0.25, sold: 2024-01-01T00:00:00}
+    - {id: 2, customer: 7, amount: 7.0001, rate: null, sold: 2024-01-02T00:00:00}
+  call: {arguments: {customer: 7}}
+  observe: {return: true, error: true}
+  covers: [if.else.040de391892fd3fc]
+```
+
+| 字段 | 规则 |
+| --- | --- |
+| `name` | 小写字母、数字、`-` 和 `_`，不能重复 |
+| `fixture` | 表名到行的映射，使用源端名称。可写对象及被调用例程引用的表，每行须写出全部可写列，包括自增列。未列出的表为空表 |
+| `call.arguments` | 每个参数都要写。省略表示使用默认值，只允许声明了默认值的参数 |
+| `observe` | `return` 和 `error`。`error: {message: 文本}` 还要求两端错误信息都含有该文本。其他观察项尚未支持，会报 `observation_not_supported` |
+| `covers` | 该用例经过的分支，编号取自 `outline.json` |
+| `nondeterministic` | `{return: 原因}`，见下文 |
+
+- 未知字段、重复键、锚点、多文档和 `tests/` 中的其他文件都会报错，套件有错误时不连接任何数据库。
+- 字面量按源端声明的类型解析，不做猜测。字符串必须是 YAML 字符串，`NULL` 写作 `null`，二进制写作 `"0x00ff"`，日期时间用带 `T` 的 ISO 形式，`datetimeoffset` 带 `+08:00`。报错只给位置和写法，不显示值。
+
+### 判定
+
+每个用例在两端各执行两次，每次都在单独的事务中，结束后回滚。目标端每次还分别从查询和语句块中调用，因为 DM8 函数中的“未找到数据”在查询里变成 `NULL`，在语句块里则报错。
+
+| 结论 | 含义 |
+| --- | --- |
+| `equal` | 所有执行的结果相同。两端都报错时，错误类别须相同 |
+| `differ` | 结果不同、只有一端报错、目标端超时，或结果不稳定而没有声明 |
+| `not_comparable` | 无法比较，例如夹具值写入后发生变化、源端超时、错误没有对应类别。不算通过 |
+
+两端先各自解码为 Canonical Value 再比较，解码器相互独立。浮点数按精确值比较。夹具和参数写入后会读回，与用例中的字面量核对。
+
+源函数或它调用的函数读取当前时间、随机数或 `IDENT_CURRENT` 时，即使两次结果碰巧相同，也判为 `undeclared_nondeterminism`。用例可以声明 `nondeterministic` 并写明原因，但声明后仍为 `not_comparable`，直到操作员用 `prog waive --nondeterministic` 批准。能传入固定时间的函数应当传入固定时间。
+
+目标端也逐用例检查。假设源函数在 `NOW` 为空时读取时间，其他时候使用传入的日期。即使操作员已批准空值用例，传入日期的用例仍会拒绝无条件读取 `SYSDATE` 的译文。两次调用恰巧返回相同的年份也会被拦截。单独运行 `--side target` 时同样检查。
+
+### 覆盖与通过条件
+
+覆盖情况以 `outline.json` 的分支为准，包括没有写出的 `ELSE`。它只反映用例的声明，报告标记为 `declared`，不测量实际执行路径。声明覆盖一个分支，不等于测到了它的边界值。
+
+以下条件全部满足时对象才成为 `tested`：
+
+- 至少一个用例，且全部为 `equal`
+- 每个分支都有用例声明，或由操作员用 `prog waive --branch` 批准。有批准时覆盖状态为 `waived`
+- 每个带默认值的参数至少有一个用例省略它
+- 结构骨架完整
+
+`prog waive` 没有确认参数，非交互运行一律失败。批准只对当时的源定义和 `target.sql` 有效，批准非确定性时还绑定用例内容，任何一项变化后自动失效。
+
+`test_suite_hash` 覆盖全部用例文件，`test_result_hash` 覆盖两端结果、结论、覆盖情况和运行身份。重复执行同一套件得到相同的结果哈希。服务端错误原文和获准不比较的值不计入。
+
+测试证据还绑定调用链里所有例程和表的沙箱记录。假设 A 调用 B，B 调用 C。重新编译 C 后，即使 B 尚未重新编译，A 的旧测试结论也会失效，`status` 显示 `test_dependencies_changed`。此时 `next` 会先安排重新编译 B。无关对象的变化不影响这条链。
+
+### 单侧诊断
+
+```sh
+dbark prog test 对象 --config migration.yaml --side source
+```
+
+`--side` 可为 `source`、`target` 或 `both`，默认 `both`。只有 `both` 是测试。单侧运行用来查清一端自身的行为：
+
+- 只连接所选的一端。`source` 只在登记过的测试库运行，配置的 `programs` 段可以只写 `twin`，也不要求已有译文或沙箱。`target` 要求对象已编译，可以省略 `twin`。共用配置中给出的凭据声明仍须符合格式。
+- 所选一端的检查与完整测试相同：身份、定义或已编译对象、授权隔离、夹具核对、超时、每个用例执行两次并回滚，以及结束后的复核。领取和沙箱锁同样有效。
+- 每个用例给出观察到的结果种类 `value`、`null` 或 `error` 加类别，或没有得到结果的原因。没有 `equal` 等结论，不说明两端等价。覆盖情况标记为 `declared_single_side`，不计入人工批准。
+- 结果写入 `results/diagnosis_source.json` 或 `results/diagnosis_target.json`，输出带 `diagnostic_only`。它不含 `test_result_hash`，不改变对象状态和已有证据，也不覆盖 `results/test.json`。
+- 全部用例都有稳定结果时退出 0，状态为 `diagnosed`。否则退出 6，状态为 `diagnosis_incomplete`。退出 0 不代表译文正确。
+
+### 源端测试库
+
+生产库不会执行任何函数。测试库由操作员准备，推荐把生产备份恢复成另一个独立的可写数据库，然后清理数据。
+
+- `twin init` 分别读取生产库和测试库的身份，并在生产库上持有一个随机名称的应用锁数秒，确认在测试库中看不到它。身份相同、身份读不到、只读、快照、镜像或可用性组副本都会被拒绝。同一份备份恢复出的库有新的身份，可以使用。复制数据文件后附加的库与原库身份相同，不能使用。
+- `test` 每次都核对连接到的是登记过的那个库，并且对象、被调用例程、表列和库设置与盘点时一致。重新恢复测试库后须再次执行 `twin init`。
+- 登录账号需要 `VIEW DEFINITION`、`sys.sql_expression_dependencies` 的 `SELECT`，以及修改夹具表、停用其触发器和外键、执行 `DBCC CHECKIDENT` 的权限。实测使用 `db_owner`。
+- 用例在事务内清空夹具表，并停用触发器和外键，回滚后全部恢复。显式写入自增列会移动自增计数器，而且回滚不会还原。`test` 先在同一事务中把计数器抬到类型上限，使显式值不再移动它，因此回滚后计数器与运行前相同。结束时会核对行数、计数器和定义，有变化则退出 7。
+- 夹具表在测试库中超过 100000 行时拒绝执行。
+
+沙箱在测试前后都重复隔离检查，并确认其中的对象仍是 `compile` 登记的那一个、夹具表为空。沙箱中自增表的计数器在每个用例后重置。单次调用限时 5 秒，超时后断开该会话，其余用例记为 `not_run`。
+
 ## 退出码
 
 沿用[统一定义](../README.md#退出码)。
 
 | 码 | 在 `prog` 中的常见情况 |
 | --- | --- |
-| 2 | 参数有误、对象名没有唯一匹配、排除未经确认 |
-| 3 | 清单不完整、对象被阻断或类型未支持、缺少前置步骤、依赖未编译、沙箱中有其他对象、对象已被他人领取 |
+| 2 | 参数有误、对象名没有唯一匹配、排除或批准未经确认 |
+| 3 | 清单不完整、对象被阻断或类型未支持、缺少前置步骤、依赖未编译、沙箱中有其他对象、测试库未登记或定义与盘点时不同、对象已被他人领取 |
 | 4 | 锁被占用，或剩余对象都在等待其他代理。稍后重试即可 |
 | 5 | 沙箱变更结果不明，再次运行即可核对 |
-| 6 | `lint` 或 `compile` 未通过 |
-| 7 | 文件被改动、哈希或身份不符、隔离被突破 |
+| 6 | `lint`、`compile` 或 `test` 未通过 |
+| 7 | 文件被改动、哈希或身份不符、隔离被突破、测试库就是生产库或在测试中发生变化 |
 
 ## 限制
 
 - 引用视图、序列或同义词的对象会被阻断，原因写在 `context.json` 的 `blockers` 中。
-- 参数默认值只比较有无，不比较取值。
+- `compile` 只比较参数默认值的有无。取值由省略该参数的用例检查。
+- 测试只覆盖标量函数的返回值和错误。输出参数、结果集和表数据变化由 [#38](https://github.com/whynpc9/dbark/issues/38) 实现。
+- 单侧诊断不比较结果，不能代替完整测试。
+- 被调用的函数只要求 `compiled`，不要求 `tested`。
+- DM8 只在能确定用例不会执行某处时钟调用时排除它。支持对未改写的显式参数做 `IS NULL`、`IS NOT NULL` 以及与非负整数常量的相等或不等判断，包括分支提前返回。省略的参数、其他条件和被调用函数里的时钟均按可能执行处理，部分正确译文也可能被拦截。可以改用明确的输入时间，或将需要时钟的路径放在简单的条件内。
+- DM8 的 `CHAR` 列仍按字符补齐，但程序中的 `CHAR` 变量按字节补齐。
 - 上下文超过 256 KiB 时拒绝生成，`target.sql` 上限为 1 MiB。
+- 测试报告和单侧诊断报告每份上限为 64 MiB，按 JSON 转义、缩进和末尾换行后的字节数计算。超限时拒绝写入，原报告和工作区证据保留。
 - 沙箱不限制 CPU、内存和磁盘。
 
 ## 版本与兼容
 
-`dbark version --verbose` 列出各格式版本。工作区（`prog_workspace`）为 3，上下文（`prog_context`）为 2，清单、分诊、排除、真实样本载荷（`prog_samples`）、检查报告、编译报告、沙箱登记和状态输出（`prog_status`）均为 1；检查规则升级为 `prog_lint_dm8_v2`，分诊规则为 `prog_triage_v1`，密钥扫描规则为 `prog_secret_scan_v1`。读取时拒绝其他版本和未知字段。
+`dbark version --verbose` 列出各格式版本。工作区（`prog_workspace`）和上下文（`prog_context`）为 3，清单、分诊、排除、真实样本载荷（`prog_samples`）、检查报告、编译报告、沙箱登记、测试用例、测试报告、单侧诊断报告（`prog_diagnosis`）、批准记录、测试库登记和状态输出（`prog_status`）均为 1；检查规则为 `prog_lint_dm8_v2`，分诊规则为 `prog_triage_v1`，密钥扫描规则为 `prog_secret_scan_v1`，测试规则为 `prog_difftest_v2`。读取时拒绝其他版本和未知字段。
 
 - **工作区格式兼容**：工作区版本 2 在 `meta.json` 中增加 `holder`（不参与 `manifest_hash`）；版本 3 增加 `privacy`（敏感标记、夹具模式、密钥扫描报告、真实样本批准记录）与受控目录 `samples/`。版本 1 和版本 2 的旧工作区仍可直接读取（包含只读 `peek`、`status`、`next`），读取时直接从 `source.sql` 现场推导 `secret_scan`，不凭空报告干净；下一条提交命令自动将其保存为版本 3 并保留既有 `holder` 与证据。旧版本程序读到版本 3 时退出 7。
-- **上下文与规则兼容**：`context.json` 版本 2 新增 `secret_scan` 与 `fixtures`，旧上下文文件在下次打开或 `workspace init` 时由源定义和清单自动重算。规则版本是 `lint` 的输入，从 `prog_lint_dm8_v1` 升至 `prog_lint_dm8_v2` 会让已有的 `lint_ok` 和 `compiled` 退回，须重新检查与编译。修改判断逻辑时必须同时更新规则版本。
+- **上下文**：版本 2 新增 `secret_scan` 与 `fixtures`。版本 3 把字符参数由 `VARCHAR(n CHAR)` 改为 `VARCHAR(3n)`，因为 DM8 程序中按字节计长，原来的类型会拒绝中文。已有工作区会在下一条命令中改写 `context.json`，状态退回并注明 `context_changed`，译文中的参数类型须相应修改。
+- 测试规则 `prog_difftest_v2` 逐用例检查目标端的时间依赖，并把间接调用的例程和访问的表纳入测试证据。使用 v1 测试规则得到的 `tested` 会退回 `compiled`，需要重新运行 `prog test`。
 
-配置的 `format_version` 仍为 1，`programs` 为可选段。旧版本程序会拒绝含此段的配置。表迁移的计划、哈希和档案格式没有变化。
+规则版本是各阶段的输入，规则变化会让已有状态退回。修改判断逻辑时必须同时更新规则版本。
+
+配置的 `format_version` 仍为 1，`programs` 和其中的 `twin` 均为可选。旧版本程序会拒绝不认识的段。表迁移的计划、哈希和档案格式没有变化。
 
 ## 实测范围
 
@@ -256,8 +368,11 @@ dbark prog next 对象
 make integration-prog
 make integration-prog-queue
 make integration-prog-privacy
+make integration-prog-test
 ```
 
 测试以[脚本化的代理](../internal/testkit/agent.go)驱动真实程序，代理只持有沙箱凭据。覆盖两个有依赖关系的正确函数、被检查拦下和创建后无效的错误函数、篡改、授权放宽、实例与档案不符、外来对象、清理、密钥扫描不泄漏内容、交互式批准加密真实样本与敏感工作区权限检查、DM8 越界语料的静态拒绝与沙箱权限拒绝验证，以及两个代理进程并发编译与崩溃接手。领取竞争用 32 个并发进程在 Linux 本地磁盘上测试，不需要数据库。
 
 Windows 和 macOS 的文件锁只经过交叉编译，没有运行。CLR 对象、服务端文件/网络包及 KingbaseES、OceanBase 目标没有实测。
+
+`integration-prog-test` 的[语料](../cmd/dbark/prog_corpus_test.go)含 6 个函数和 29 个能编译的错误译文，涵盖空值判断写反、边界差一、删除分支、整数除法、空串与 `NULL` 混淆，以及默认值、超时、按字节截断等。每个错误译文要么出现 `differ`，要么在删去相关用例后由覆盖报告指出缺口，没有一个成为 `tested`。之后两个代理进程同时领取这 6 个函数，在同一个沙箱和测试库中走完全部环节。另一项测试让 23 种源端类型的边界值分别作为返回值、参数和表列往返两端，并检查单侧诊断、敏感工作区的报告、生产库误用、重新恢复的测试库、非确定性、人工批准、残留行、外来对象和授权放宽。源端测试库是同一服务器上由备份恢复的另一个数据库，跨服务器没有实测。

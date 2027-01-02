@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -9,8 +10,10 @@ import (
 )
 
 // RoutineType is the target type of a parameter, return value or result
-// column. It follows the column rules, except that a type cannot carry the
-// CHECK constraint that keeps the range of a tinyint column.
+// column. It follows the column rules with two exceptions. A type cannot carry
+// the CHECK constraint that keeps the range of a tinyint column. And DM8 counts
+// the length of CHAR and VARCHAR in bytes inside programs, even if it is
+// declared in characters, so a program needs room for the UTF-8 form.
 type RoutineType struct {
 	Target   string   `json:"target_type"`
 	Behavior []string `json:"behavior_changes,omitempty"`
@@ -30,6 +33,21 @@ func (c Contract) RoutineType(col catalog.Column) (RoutineType, bool) {
 	if checked {
 		out.Behavior = append(out.Behavior, "range_not_enforced")
 	}
+	switch col.Type {
+	case "char", "varchar", "nchar", "nvarchar":
+		// At most three bytes per source unit: a UTF-16 unit, or one byte of a
+		// code page. CHAR would pad to a number of bytes, which depends on the
+		// text, so VARCHAR takes its place.
+		units := col.MaxBytes
+		if strings.HasPrefix(col.Type, "n") {
+			units /= 2
+		}
+		out.Target = fmt.Sprintf("VARCHAR(%d)", 3*units)
+		out.Behavior = []string{"program_length_in_bytes", "length_limit_not_enforced"}
+		if strings.HasSuffix(col.Type, "nchar") || col.Type == "char" {
+			out.Behavior = append(out.Behavior, "fixed_length_not_padded")
+		}
+	}
 	return out, true
 }
 
@@ -46,12 +64,17 @@ func (o Entry) ColumnTypes() ([]string, bool) {
 }
 
 // SandboxTable renders the planned CREATE TABLE for a sandbox namespace.
-// Nothing but the namespace differs from the DDL of the migration.
+// Nothing but the namespace and an identity seed differs from the migration.
 func (c Contract) SandboxTable(o Entry, namespace string) (string, error) {
 	if namespace == "" || namespace == c.Target.Namespace || o.Kind != "table" {
 		return "", artifact.ErrInvalid
 	}
 	c.Target.Namespace = namespace
 	o.TargetName = quote(namespace) + "." + quote(o.PhysicalName())
+	if o.Counter != nil {
+		// The migration computes the seed from captured rows. Fixtures state
+		// every identity value, so any valid seed will do.
+		return c.CreateSeededTable(o, min(max(o.Counter.Start, o.Counter.Minimum), o.Counter.Maximum))
+	}
 	return c.CreateTable(o)
 }

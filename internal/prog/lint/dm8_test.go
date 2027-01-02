@@ -238,3 +238,68 @@ func TestFindingsDoNotRepeatQuotedText(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestReadsClock(t *testing.T) {
+	for sql, want := range map[string]bool{
+		"RETURN SYSDATE;": true, "RETURN sysdate();": true, "RETURN GETDATE();": true, "A := ADD_DAYS(CURRENT_DATE, 1);": true,
+		"RETURN 1; -- SYSDATE": false, "RETURN 'SYSDATE';": false, `RETURN T."SYSDATE";`: false, "RETURN T.SYSDATE;": false, "NOW := 1;": false, "RETURN 'open": true,
+	} {
+		if got := dialects["dm8"].ReadsClock([]byte(sql)); got != want {
+			t.Errorf("%s: %v", sql, got)
+		}
+	}
+	for name := range dm8Clocks {
+		if !dm8Safe[name] {
+			t.Error(name)
+		}
+	}
+}
+
+func TestDM8ClockFor(t *testing.T) {
+	in := fixture(t)
+	d, _ := For("dm8")
+	for _, tc := range []struct {
+		body            string
+		onNull, onValue bool
+	}{
+		{"RETURN YEAR(SYSDATE);", true, true},
+		{"IF ID IS NULL THEN RETURN YEAR(SYSDATE); END IF; RETURN 2;", true, false},
+		{"IF (ID IS NOT NULL) THEN RETURN YEAR(SYSDATE); ELSE RETURN 2; END IF;", false, true},
+		{`IF "ID" IS NOT NULL THEN RETURN 2; ELSE RETURN YEAR(SYSDATE); END IF;`, true, false},
+		{"IF ID IS NULL THEN IF ID > 1 THEN RETURN YEAR(SYSDATE); END IF; END IF; RETURN 2;", true, false},
+		{"IF ID IS NULL THEN RETURN YEAR(SYSDATE); ELSE RETURN YEAR(CURRENT_DATE); END IF;", true, true},
+		{"IF ID IS NULL THEN RETURN 2; END IF; RETURN YEAR(SYSDATE);", false, true},
+		{"IF ID IS NOT NULL THEN RETURN 2; END IF; RETURN YEAR(SYSDATE);", true, false},
+		{"IF ID IS NULL THEN RETURN 1; ELSIF ID = 7 THEN RETURN YEAR(SYSDATE); END IF; RETURN 2;", false, false},
+		{"IF ID = 7 THEN RETURN YEAR(SYSDATE); ELSE RETURN 1; END IF;", true, false},
+		{"IF ID <> 1 THEN RETURN YEAR(SYSDATE); END IF; RETURN 2;", true, false},
+		{"IF ID = 1 THEN RETURN 2; END IF; RETURN YEAR(SYSDATE);", true, false},
+		{"IF ID = 1 THEN NULL; END IF; RETURN YEAR(SYSDATE);", true, true},
+		{"IF ID = 1 THEN RETURN 1; ELSIF YEAR(SYSDATE) > 1 THEN RETURN 2; END IF; RETURN 3;", true, false},
+		{"IF ID > 0 THEN IF ID = 1 THEN RETURN 1; END IF; END IF; RETURN YEAR(SYSDATE);", true, true},
+		{"IF ID IS NULL OR ID = 1 THEN RETURN YEAR(SYSDATE); END IF; RETURN 2;", true, true},
+		{"IF ID IS NULL THEN RETURN YEAR(SYSDATE); END IF; RETURN YEAR(SYSDATE);", true, true},
+		{"IF YEAR(SYSDATE) IS NULL THEN RETURN 1; END IF; RETURN 2;", true, true},
+		{"ID := NULL; IF ID IS NULL THEN RETURN YEAR(SYSDATE); END IF; RETURN 2;", true, true},
+	} {
+		in.SQL = []byte(head + "BEGIN " + tc.body + " END;")
+		if findings := d.Run(in); len(findings) != 0 || !d.ReadsClock(in.SQL) {
+			t.Errorf("%s: expected a valid function with a clock, got %v", tc.body, findings)
+			continue
+		}
+		reads := d.ClockFor(in)
+		if reads([]any{nil}, []bool{false}) != tc.onNull || reads([]any{int64(1)}, []bool{false}) != tc.onValue ||
+			!reads([]any{nil}, []bool{true}) || !reads(nil, nil) {
+			t.Errorf("wrong clock paths: %s", tc.body)
+		}
+	}
+	in.SQL = []byte("RETURN SYSDATE;")
+	if !d.ClockFor(in)(nil, nil) {
+		t.Error("a parse failure ruled out a clock")
+	}
+	in.SQL = []byte(head + "BEGIN IF ID = 7 THEN RETURN YEAR(SYSDATE); ELSE RETURN 1; END IF; END;")
+	reads := d.ClockFor(in)
+	if !reads([]any{int64(7)}, []bool{false}) || !reads([]any{"7"}, []bool{false}) {
+		t.Error("a matching or unknown value ruled out a clock")
+	}
+}

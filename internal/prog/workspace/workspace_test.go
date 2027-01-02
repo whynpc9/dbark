@@ -66,7 +66,8 @@ func TestStatesFollowTheInputs(t *testing.T) {
 	defer w.Close()
 	all := func(change ...string) Inputs {
 		in := Inputs{}
-		for _, key := range []string{InSource, InOutline, InContext, InTarget, InProfile, InLintRules, InSandbox, InObject, InDependencies} {
+		for _, key := range []string{InSource, InOutline, InContext, InTarget, InProfile, InLintRules, InSandbox, InObject, InDependencies,
+			InTests, InTestRules, InTwin, InTestDependencies} {
 			in[key] = "1"
 		}
 		for _, key := range change {
@@ -100,9 +101,9 @@ func TestStatesFollowTheInputs(t *testing.T) {
 	record("compile", false, all())
 	expect(all(), "lint_ok compile_failed")
 	record("compile", true, all())
-	expect(all(), "compiled ")
+	expect(all(), "compiled test_not_run")
 	record("lint", true, all()) // the same outcome again keeps compile
-	expect(all(), "compiled ")
+	expect(all(), "compiled test_not_run")
 	for _, key := range append(lintInputs, InTarget) {
 		expect(all(key), "drafting "+key+"_changed")
 	}
@@ -112,11 +113,83 @@ func TestStatesFollowTheInputs(t *testing.T) {
 	gone := all()
 	delete(gone, InObject)
 	expect(gone, "lint_ok object_changed")
-	expect(all(), "compiled ") // evidence for exactly these inputs still holds
+	expect(all(), "compiled test_not_run") // evidence for exactly these inputs still holds
+	record("test", false, all())
+	expect(all(), "compiled test_failed")
+	record("test", true, all())
+	expect(all(), "tested ")
+	record("compile", true, all())
+	expect(all(), "tested ")
+	for _, key := range []string{InTests, InTestRules, InTwin, InWaivers, InTestDependencies} {
+		expect(all(key), "compiled "+key+"_changed")
+	}
+	expect(all(InObject), "lint_ok object_changed")
 	record("lint", true, all(InTarget))
 	expect(all(InTarget), "lint_ok compile_not_run")
 	if _, err := w.Read(ResultFile("compile")); err == nil {
 		t.Fatal("outdated report kept")
+	}
+}
+
+func TestOversizeReportPreservesEvidence(t *testing.T) {
+	r, o := start(t)
+	w, err := r.Workspace(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	in := Inputs{InTarget: "hash"}
+	for _, name := range []string{"lint", "compile", "test"} {
+		if err := w.Record(name, true, in, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := w.seal.Hash
+	// Each '<' escapes to six bytes. The quotes exactly fill the limit,
+	// so it is the final newline that would make this file unreadable.
+	large := strings.Repeat("<", (catalog.MaxBytes-2)/6) + strings.Repeat("x", (catalog.MaxBytes-2)%6)
+	if err := w.Record("test", false, in, large); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("oversize report: %v", err)
+	}
+	if w.seal.Hash != before || w.State != Tested || !w.Evidence["test"].Passed {
+		t.Fatal("oversize report changed the seal or current evidence")
+	}
+	again, err := r.Workspace(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	if got, err := again.Read(ResultFile("test")); err != nil || string(got) != "\"test\"\n" || again.seal.Hash != before {
+		t.Fatalf("previous result lost after reopen: %v", err)
+	}
+}
+
+func TestSealRejectsOversizeBatchBeforePublishing(t *testing.T) {
+	r, o := start(t)
+	w, err := r.Workspace(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	before := w.seal.Hash
+	files := map[string][]byte{
+		SourceFile:              []byte("changed"),
+		ContextFile:             nil,
+		DiagnosisFile("source"): make([]byte, catalog.MaxBytes+1),
+	}
+	if err := w.seal.commit(files, w.Meta); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("oversize batch: %v", err)
+	}
+	if w.seal.Hash != before || len(w.seal.Pending) != 0 {
+		t.Fatal("oversize batch published a pending change")
+	}
+	again, err := r.Workspace(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	if again.seal.Hash != before {
+		t.Fatal("oversize batch changed the manifest")
 	}
 }
 
@@ -277,7 +350,7 @@ func TestStrangersAndLinks(t *testing.T) {
 	}
 	for file, want := range map[string]bool{
 		"notes.md": true, "provenance.json": true, "disposition.json": true, "target.sql": true, "tests/a.yaml": true, "scratch.txt": true,
-		"Source.sql": false, "TARGET.SQL": false, "Tests": false, "results/lint.json": false, "results/x": false,
+		"waivers.json": false, "Waivers.json": false, "Source.sql": false, "TARGET.SQL": false, "Tests": false, "results/lint.json": false, "results/x": false,
 	} {
 		path := filepath.Join(dir, file)
 		if _, err := os.Lstat(path); err == nil {
@@ -326,4 +399,67 @@ func TestStrangersAndLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("linked workspace", false)
+}
+
+func TestEveryTestFileIsAnInput(t *testing.T) {
+	r, o := start(t)
+	w, err := r.Workspace(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	dir := filepath.Join(r.Dir, o.StableID, TestsDir)
+	last := map[string]bool{}
+	changed := func(name string, files, strangers int) {
+		t.Helper()
+		got, err := w.Tests()
+		if err != nil || len(got.Files) != files || len(got.Strangers) != strangers || last[got.Hash] {
+			t.Fatalf("%s: %v %d %v", name, err, len(got.Files), got.Strangers)
+		}
+		last[got.Hash] = true
+		in, err := w.Gather(nil, nil)
+		if err != nil || in[InTests] != got.Hash {
+			t.Fatal(name, err, in)
+		}
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changed("empty", 0, 0)
+	write("a.yaml", "1")
+	changed("one", 1, 0)
+	write("a.yaml", "2")
+	changed("edited", 1, 0)
+	write("b.yaml", "2")
+	changed("added", 2, 0)
+	write("c.yml", "x")
+	changed("other name", 2, 1)
+	if err := os.Mkdir(filepath.Join(dir, "d.yaml"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	changed("directory", 2, 2)
+	write("big.yaml", strings.Repeat("x", MaxTarget+1))
+	changed("too large", 2, 3)
+
+	if text, err := w.Waivers(); err != nil || text != nil {
+		t.Fatal(text, err)
+	}
+	if err := w.Waive([]byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if text, err := w.Waivers(); err != nil || string(text) != "{}" {
+		t.Fatal(text, err)
+	}
+	if in, err := w.Gather(nil, nil); err != nil || in[InWaivers] == "" {
+		t.Fatal(in, err)
+	}
+}
+
+func TestReached(t *testing.T) {
+	if !Compiled.Reached(Compiled) || !Tested.Reached(Compiled) || LintOK.Reached(Compiled) || Blocked.Reached(Pending) || Excluded.Reached(Compiled) {
+		t.Fatal("state order")
+	}
 }

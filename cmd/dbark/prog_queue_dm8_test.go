@@ -52,6 +52,7 @@ func TestProgQueueSQLServerDM8(t *testing.T) {
 	drafts := map[string]string{"[dbo].[fn_net]": goodNet, "[dbo].[fn_total]": goodTotal, "[dbo].[fn_a]": queueTarget("fn_a"), "[dbo].[fn_b]": queueTarget("fn_b")}
 	var mu sync.Mutex
 	var finished []string
+	holding := map[string]testkit.Agent{}
 	waited := false
 	var start, wg sync.WaitGroup
 	start.Add(2)
@@ -64,13 +65,14 @@ func TestProgQueueSQLServerDM8(t *testing.T) {
 				me, task, out := a.Next(t, name)
 				switch out.Code {
 				case 4: // the other agent holds what is left
+					mu.Lock()
+					all := len(finished) == len(drafts)
+					mu.Unlock()
+					if all {
+						return
+					}
 					time.Sleep(100 * time.Millisecond)
 					continue
-				case 3:
-					if task.Status != "queue_blocked" {
-						t.Errorf("%+v", out)
-					}
-					return
 				case 0:
 				default:
 					t.Errorf("next: %+v", out)
@@ -92,10 +94,11 @@ func TestProgQueueSQLServerDM8(t *testing.T) {
 					t.Errorf("compile %s: %+v", task.Name, c)
 					return
 				}
-				if out := me.Gate(t, "release", task.ID); out.Code != 0 {
-					t.Errorf("release %s: %+v", task.Name, out)
-					return
-				}
+				// There is no twin here. A released object would come back
+				// for its test, which TestDifftestCorpus covers.
+				mu.Lock()
+				holding[task.ID] = me
+				mu.Unlock()
 			}
 			t.Error("no end")
 		})
@@ -103,6 +106,11 @@ func TestProgQueueSQLServerDM8(t *testing.T) {
 	wg.Wait()
 	if len(finished) != 4 || slices.Index(finished, "[dbo].[fn_total]") < slices.Index(finished, "[dbo].[fn_net]") || !waited {
 		t.Fatalf("finished %v, waited %v", finished, waited)
+	}
+	for id, me := range holding {
+		if out := me.Gate(t, "release", id); out.Code != 0 {
+			t.Fatalf("release: %+v", out)
+		}
 	}
 	valid := `(SELECT COUNT(*) FROM ALL_OBJECTS WHERE OWNER='DBARK_SANDBOX' AND OBJECT_NAME IN ('fn_net','fn_total','fn_a','fn_b','Orders') AND STATUS='VALID' AND OBJECT_TYPE IN ('FUNCTION','TABLE'))=5`
 	dm.AssertSQL(t, valid)
@@ -112,7 +120,7 @@ func TestProgQueueSQLServerDM8(t *testing.T) {
 	// finishes the object. No lock and no object may be in the way.
 	for _, delay := range []time.Duration{0, 100 * time.Millisecond, 400 * time.Millisecond} {
 		a.Write(t, "dbo.fn_a", "target.sql", queueTarget("fn_a")+"-- "+delay.String()+"\n")
-		me, task, out := a.Next(t, "killed")
+		me, task, out := a.Next(t, "killed", "dbo.fn_a")
 		if out.Code != 0 || task.Name != "[dbo].[fn_a]" || task.State != "drafting" {
 			t.Fatalf("next: %+v", out)
 		}

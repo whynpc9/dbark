@@ -20,6 +20,12 @@ import (
 // Stderr of the result is everything the terminal showed.
 func (b Binary) RunTTY(t testing.TB, dir string, env []string, prompt, answer string, args ...string) Output {
 	t.Helper()
+	return b.RunTTYWith(t, dir, env, prompt, func() string { return answer }, args...)
+}
+
+// RunTTYWith asks for the answer while the process is waiting for it.
+func (b Binary) RunTTYWith(t testing.TB, dir string, env []string, prompt string, answer func() string, args ...string) Output {
+	t.Helper()
 	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +63,7 @@ func (b Binary) RunTTY(t testing.TB, dir string, env []string, prompt, answer st
 		shown.Write(buf[:n])
 		if !typed && strings.Contains(shown.String(), prompt) {
 			typed = true
-			if _, err := master.WriteString(answer + "\n"); err != nil {
+			if _, err := master.WriteString(answer() + "\n"); err != nil {
 				t.Fatal(err)
 			}
 		}

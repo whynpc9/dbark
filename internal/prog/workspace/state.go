@@ -8,7 +8,7 @@ import (
 type State string
 
 // The order of the first eight states is the order of the gates. This
-// version can reach compiled. Later stages add their evidence to Stages.
+// version can reach tested. Later stages add their evidence to Stages.
 const (
 	Pending             State = "pending"
 	Drafting            State = "drafting"
@@ -50,6 +50,12 @@ const (
 	InSandbox      = "sandbox"      // the registered sandbox and its isolation proof
 	InObject       = "object"       // the physical object left by compile
 	InDependencies = "dependencies" // the physical objects it was compiled against
+
+	InTests            = "tests" // every file below tests/
+	InTestRules        = "test_rules"
+	InTestDependencies = "test_dependencies" // every routine and table that a test can reach
+	InTwin             = "twin"              // the registered source twin
+	InWaivers          = "waivers"           // what a person accepted without a passing case
 )
 
 // Stage is one gate. Its evidence counts only while every input is unchanged
@@ -60,12 +66,16 @@ type Stage struct {
 	Inputs []string
 }
 
-var lintInputs = []string{InSource, InOutline, InContext, InTarget, InDisposition, InProfile, InLintRules}
+var (
+	lintInputs    = []string{InSource, InOutline, InContext, InTarget, InDisposition, InProfile, InLintRules}
+	compileInputs = append(slices.Clone(lintInputs), InSandbox, InObject, InDependencies)
+)
 
 // Stages is ordered. A new gate appends its entry and its input names.
 var Stages = []Stage{
 	{"lint", LintOK, lintInputs},
-	{"compile", Compiled, append(slices.Clone(lintInputs), InSandbox, InObject, InDependencies)},
+	{"compile", Compiled, compileInputs},
+	{"test", Tested, append(slices.Clone(compileInputs), InTests, InTestRules, InTwin, InWaivers, InTestDependencies)},
 }
 
 // Evidence is the recorded outcome of one stage.

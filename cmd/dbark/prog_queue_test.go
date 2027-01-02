@@ -25,6 +25,7 @@ import (
 	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/sandbox"
 	"github.com/whynpc9/dbark/internal/prog/triage"
+	"github.com/whynpc9/dbark/internal/prog/twin"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
 	"github.com/whynpc9/dbark/internal/testkit"
 )
@@ -184,6 +185,17 @@ func (q *queueRun) count(t *testing.T, place string) int {
 // in the sandbox registry and the evidence for exactly the current inputs.
 func (q *queueRun) compiled(t *testing.T, name, token string, calls ...string) {
 	t.Helper()
+	q.passed(t, workspace.Compiled, name, token, calls...)
+}
+
+// tested adds the evidence of a passing suite, which ends the agent's work.
+func (q *queueRun) tested(t *testing.T, name, token string, calls ...string) {
+	t.Helper()
+	q.passed(t, workspace.Tested, name, token, calls...)
+}
+
+func (q *queueRun) passed(t *testing.T, want workspace.State, name, token string, calls ...string) {
+	t.Helper()
 	root, err := workspace.Open(q.dir)
 	if err != nil {
 		t.Fatal(err)
@@ -220,8 +232,16 @@ func (q *queueRun) compiled(t *testing.T, name, token string, calls ...string) {
 	if json.Unmarshal([]byte(readFile(t, filepath.Join(q.dir, o.StableID, "results/lint.json"))), &report) != nil {
 		t.Fatal("lint report")
 	}
-	if err := w.Record("compile", true, report.Inputs, map[string]string{"status": "compiled"}); err != nil || w.State != workspace.Compiled {
-		t.Fatal(w.State, w.Reason, err)
+	for _, g := range workspace.Stages[1:] {
+		if !want.Reached(g.State) {
+			break
+		}
+		if err := w.Record(g.Name, true, report.Inputs, map[string]string{"status": string(g.State)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w.State != want {
+		t.Fatal(w.State, w.Reason)
 	}
 }
 
@@ -299,8 +319,8 @@ func TestProgQueueConfirmsAgainstTheLatestCompile(t *testing.T) {
 
 func TestProgQueueRechecksCompletedCallers(t *testing.T) {
 	q := startQueue(t, testkit.Build(t, "dbark"), map[string][]string{"a": nil, "b": {"a"}})
-	q.compiled(t, "a", "")
-	q.compiled(t, "b", "", "a")
+	q.tested(t, "a", "")
+	q.tested(t, "b", "", "a")
 	if got := q.ask(t, 0, "next"); got.Status != "queue_done" {
 		t.Fatalf("expected a finished queue before recompilation, got %+v", got)
 	}
@@ -324,9 +344,126 @@ func TestProgQueueRechecksCompletedCallers(t *testing.T) {
 		t.Fatalf("reported a final result while a writer held the sandbox: %+v", got)
 	}
 	set.Release(locks.Sandbox)
-	got := q.nextAfter(t, func() { q.compiled(t, "a", "") })
+	got := q.nextAfter(t, func() { q.tested(t, "a", "") })
 	if got.Status != "claimed" || got.Name != "[dbo].[b]" || got.State != "lint_ok" || got.Reason != "dependencies_changed" || got.Gate != "compile" {
 		t.Fatalf("expected to recompile the caller, got %+v", got)
+	}
+}
+
+func TestProgQueueRechecksTransitiveTestDependencies(t *testing.T) {
+	bin := testkit.Build(t, "dbark")
+	for _, alias := range []string{"none", "a", "b", "c"} {
+		t.Run("alias_on_"+alias, func(t *testing.T) {
+			q := startQueue(t, bin, map[string][]string{"a": {"b"}, "b": {"c"}, "c": nil, "unrelated": nil}, func(o *inventory.Object) {
+				if o.Name == alias {
+					key := catalog.Key{Schema: "dbo", Kind: "user_type", Name: "amount"}
+					o.Dependencies = append(o.Dependencies, inventory.Dependency{Schema: key.Schema, Name: key.Name, Kind: key.Kind,
+						StableID: key.ID(queueSource), State: inventory.Resolved, Uses: []string{"type"}, Catalog: true, Parsed: true})
+				}
+			})
+			q.checkChangedLeaf(t)
+		})
+	}
+}
+
+func (q *queueRun) checkChangedLeaf(t *testing.T) {
+	t.Helper()
+	q.tested(t, "c", "")
+	q.tested(t, "b", "", "c")
+	q.tested(t, "a", "", "b")
+	q.tested(t, "unrelated", "")
+	q.tested(t, "unrelated", "")
+	if got := q.ask(t, 0, "next"); got.Status != "queue_done" {
+		t.Fatalf("an unrelated compile invalidated the queue: %+v", got)
+	}
+
+	// No new record for b yet. A still has its original direct callee,
+	// but a fresh test of a would now execute a different physical c.
+	q.tested(t, "c", "")
+	if got := q.ask(t, 0, "status", "dbo.a").Items[0]; got.State != "compiled" || got.Reason != "test_dependencies_changed" || got.Queue != "waiting" {
+		t.Errorf("indirect caller: %+v", got)
+	}
+	if got := q.ask(t, 0, "next"); got.Name != "[dbo].[b]" || got.Gate != "compile" || got.Reason != "dependencies_changed" {
+		t.Fatalf("direct caller: %+v", got)
+	}
+
+	// A real sandbox object, unlike an alias, must have a confirmed record.
+	// Fail before using the sandbox account when a transitive record is gone.
+	if err := os.Remove(filepath.Join(q.dir, "sandbox/objects", queueObject("c").StableID+".json")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(q.agent.Dir, "sandbox.yaml"), []byte(sandboxOnly))
+	out := q.agent.CLI(t, "test", "dbo.a", "--config", "sandbox.yaml", "--side", "target")
+	if out.Code != 3 || !strings.Contains(out.Stderr, sandbox.ErrNotCompiled.Error()) {
+		t.Fatalf("missing indirect object: %+v", out)
+	}
+}
+
+// What a test run depends on counts for the queue as well, although only
+// next and status look at it and neither writes anything down.
+func TestProgQueueFollowsTheTestInputs(t *testing.T) {
+	q := startQueue(t, testkit.Build(t, "dbark"), map[string][]string{"a": nil, "b": nil})
+	writeFile(t, filepath.Join(q.agent.Dir, "sandbox.yaml"), []byte(sandboxOnly))
+	q.tested(t, "a", "")
+	q.tested(t, "b", "")
+	root, err := workspace.Open(q.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	o, err := root.Find("dbo.b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for reason, change := range map[string]func(){
+		"tests_changed": func() { q.agent.Write(t, "dbo.b", "tests/cases.yaml", "# "+time.Now().String()) },
+		"waivers_changed": func() {
+			w, err := root.Workspace(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer w.Close()
+			if err := w.Waive([]byte("{}")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"twin_changed": func() {
+			r := twin.Registration{FormatVersion: twin.RegistrationVersion, RunID: root.RunID, Twin: twin.Identity{Database: "other"}}
+			r.Hash, _ = artifact.Hash(r)
+			text, _ := json.Marshal(r)
+			path := filepath.Join(q.dir, "twin")
+			if err := os.Mkdir(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(path, "registration.json"), text)
+		},
+	} {
+		if got := q.ask(t, 0, "next"); got.Status != "queue_done" {
+			t.Fatalf("%s: %+v", reason, got)
+		}
+		change()
+		s := q.ask(t, 0, "status", "dbo.b")
+		if s.Items[0].State != "compiled" || s.Items[0].Reason != reason || s.Items[0].Queue != "ready" {
+			t.Fatalf("%s: %+v", reason, s)
+		}
+		if reason == "twin_changed" { // which everything depends on
+			got := q.ask(t, 0, "next")
+			if got.Name != "[dbo].[a]" || got.Reason != reason {
+				t.Fatalf("%+v", got)
+			}
+			q.tested(t, "a", got.Claim)
+			q.ask(t, 0, "release", got.ID, "--claim", got.Claim)
+		}
+		got := q.ask(t, 0, "next", "dbo.b")
+		if got.ID != o.StableID || got.Gate != "test" || got.Continue != "dbark prog test "+got.ID+" --config FILE --claim "+got.Claim {
+			t.Fatalf("%s: %+v", reason, got)
+		}
+		// The gate belongs to the holder, like every other one.
+		if other := q.ask(t, 3, "test", o.StableID, "--config", "sandbox.yaml"); other.Status != "claimed_by_other" {
+			t.Fatalf("%+v", other)
+		}
+		q.tested(t, "b", got.Claim)
+		q.ask(t, 0, "release", o.StableID, "--claim", got.Claim)
 	}
 }
 
@@ -483,17 +620,24 @@ func TestProgQueueResumesAfterACrash(t *testing.T) {
 	if got := q.ask(t, 3, "lint", "dbo.a", "--claim", held.Claim); got.Status != "claimed_by_other" {
 		t.Fatalf("%+v", got)
 	}
-	q.compiled(t, "a", again.Claim)
+	q.tested(t, "a", again.Claim)
 	q.ask(t, 0, "release", "dbo.a", "--claim", again.Claim)
 	b := q.ask(t, 0, "next")
-	q.compiled(t, "b", b.Claim, "a")
-	if s := q.ask(t, 0, "status"); s.Next.Action != "done" || s.States["compiled"] != 2 || len(s.Claims) != 1 {
+	q.tested(t, "b", b.Claim, "a")
+	if s := q.ask(t, 0, "status"); s.Next.Action != "done" || s.States["tested"] != 2 || len(s.Claims) != 1 {
 		t.Fatalf("%+v", s)
 	}
 	if got := q.ask(t, 0, "next"); got.Status != "queue_done" {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// sandboxOnly is a configuration without a single usable credential.
+const sandboxOnly = `format_version: 1
+source: {kind: sqlserver, dsn_env: NONE, schemas: [dbo]}
+target: {kind: dm8, dsn_env: NONE, namespace: DBARK_PROBE, profile_file: profile.json}
+security: {encryption_key_env: NONE}
+` + progAccounts + "  twin: {dsn_env: NONE}\n"
 
 // A killed process must not leave anything locked, and a living one must
 // keep others out for no longer than they want to wait.
@@ -516,15 +660,11 @@ func TestProgLocksFollowTheProcess(t *testing.T) {
 	}
 	q := startQueue(t, testkit.Build(t, "dbark"), map[string][]string{"a": nil})
 	id := q.ask(t, 0, "status").Items[0].ID
-	writeFile(t, filepath.Join(q.agent.Dir, "sandbox.yaml"), []byte(`format_version: 1
-source: {kind: sqlserver, dsn_env: NONE, schemas: [dbo]}
-target: {kind: dm8, dsn_env: NONE, namespace: DBARK_PROBE, profile_file: profile.json}
-security: {encryption_key_env: NONE}
-`+progAccounts))
+	writeFile(t, filepath.Join(q.agent.Dir, "sandbox.yaml"), []byte(sandboxOnly))
 	for name, commands := range map[string][][]string{
 		"root":          {{"triage"}, {"lint", id}, {"status"}, {"next"}},
 		"queue":         {{"next"}},
-		locks.Sandbox:   {{"compile", id, "--config", "sandbox.yaml"}, {"sandbox", "cleanup", "--config", "sandbox.yaml"}},
+		locks.Sandbox:   {{"compile", id, "--config", "sandbox.yaml"}, {"test", id, "--config", "sandbox.yaml"}, {"sandbox", "cleanup", "--config", "sandbox.yaml"}},
 		id:              {{"lint", id}, {"context", id}, {"next", id}},
 		"unrelated":     nil,
 		"unrelated_two": nil,
@@ -643,5 +783,36 @@ func TestProgQueueKeepsWhatNobodyCanCompile(t *testing.T) {
 	writeFile(t, filepath.Join(q.dir, s.Items[0].ID, "meta.json"), []byte("{}"))
 	if got := q.ask(t, 7, "status", "--limit", "1"); got.Items[0].Queue != "invalid" || got.Omitted != len(want)-1 {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// Wrong or missing prerequisites of --side end before any connection.
+func TestProgTestSides(t *testing.T) {
+	q := startQueue(t, testkit.Build(t, "dbark"), map[string][]string{"a": nil})
+	writeFile(t, filepath.Join(q.agent.Dir, "sandbox.yaml"), []byte(sandboxOnly))
+	test := func(args ...string) testkit.Output {
+		return q.agent.CLI(t, append([]string{"test", "dbo.a", "--config", "sandbox.yaml"}, args...)...)
+	}
+	for _, side := range []string{"", "left", "Source", "both ", "source,target"} {
+		if out := test("--side", side); out.Code != 2 || out.Stdout != "" || !strings.Contains(out.Stderr, "--side must be") {
+			t.Errorf("%q: %+v", side, out)
+		}
+	}
+	if out := test("--side", "source"); out.Code != 3 || !strings.Contains(out.Stderr, "prog twin init") {
+		t.Errorf("source without a twin: %+v", out)
+	}
+	q.tested(t, "a", "")
+	id := q.ask(t, 0, "status").Items[0].ID
+	if out := test("--side", "target"); out.Code == 0 || strings.Contains(out.Stderr, "twin") {
+		t.Errorf("the target asks for the twin: %+v", out)
+	}
+	if out := test("--side", "source"); out.Code != 3 || !strings.Contains(out.Stderr, "prog twin init") {
+		t.Errorf("%+v", out)
+	}
+	if s := q.ask(t, 0, "status"); s.Items[0].State != "tested" {
+		t.Errorf("a refused diagnosis changed the state: %+v", s.Items[0])
+	}
+	if _, err := os.Stat(filepath.Join(q.dir, id, "results/diagnosis_source.json")); !os.IsNotExist(err) {
+		t.Error("a refused diagnosis left a report", err)
 	}
 }

@@ -17,13 +17,14 @@ import (
 	"github.com/whynpc9/dbark/internal/prog/queue"
 	"github.com/whynpc9/dbark/internal/prog/sandbox"
 	"github.com/whynpc9/dbark/internal/prog/triage"
+	"github.com/whynpc9/dbark/internal/prog/twin"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
 )
 
 // peek derives the state of an object like open does, but takes no lock and
 // writes nothing. Closing it does not close the prog directory.
-func (b *contextBuilder) peek(registry *sandbox.Registry, id string) (*subject, error) {
-	s := &subject{root: b.root, builder: b, dialect: b.dialect, registry: registry, peek: true}
+func (b *contextBuilder) peek(registry *sandbox.Registry, reg *twin.Registration, id string) (*subject, error) {
+	s := &subject{root: b.root, builder: b, dialect: b.dialect, registry: registry, twin: reg, peek: true}
 	o, ok := b.root.Inventory.Find(id)
 	if !ok {
 		return nil, artifact.ErrInvalid
@@ -44,16 +45,16 @@ type survey struct {
 	root     *workspace.Root
 	builder  *contextBuilder // nil until a plan is bound
 	registry *sandbox.Registry
+	twin     *twin.Registration
 	*queue.Queue
 }
 
-func (v *survey) loadRegistry() error {
-	registry, err := sandbox.Load(v.root)
-	if err != nil && !errors.Is(err, sandbox.ErrNotAdmitted) {
+func (v *survey) loadRegistry() (err error) {
+	if v.registry, err = sandbox.Load(v.root); err != nil && !errors.Is(err, sandbox.ErrNotAdmitted) {
 		return err
 	}
-	v.registry = registry
-	return nil
+	v.twin, err = loadTwin(v.root)
+	return err
 }
 
 // survey derives the state of every object from its files. The stored states
@@ -112,7 +113,7 @@ func (v *survey) look(item triage.Item) (queue.Entry, error) {
 	if v.builder == nil {
 		return e, artifact.ErrInvalid // init binds the plan first
 	}
-	s, err := v.builder.peek(v.registry, item.StableID)
+	s, err := v.builder.peek(v.registry, v.twin, item.StableID)
 	switch {
 	case errors.Is(err, progctx.ErrTooLarge):
 		e.Blockers, e.Holder = []progctx.Blocker{{Reason: "context_too_large"}}, v.root.Holder(item.StableID)
@@ -322,7 +323,7 @@ func (v *survey) confirm(id string) error {
 
 // take needs the lock of the workspace.
 func (c *progCall) take(v *survey, id, name string) int {
-	s, err := v.builder.peek(v.registry, id)
+	s, err := v.builder.peek(v.registry, v.twin, id)
 	if err != nil {
 		return c.fail(err, Unsafe)
 	}

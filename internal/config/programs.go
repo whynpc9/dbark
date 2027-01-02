@@ -12,6 +12,14 @@ import (
 type Programs struct {
 	Sandbox ProgramAccount `yaml:"sandbox"`
 	Witness ProgramAccount `yaml:"witness"`
+	Twin    *Twin          `yaml:"twin"`
+}
+
+// Twin is a source instance for tests, with a login that may change its
+// data. It must never be the production source.
+type Twin struct {
+	Credential `yaml:",inline"`
+	CAFile     string `yaml:"ca_file"`
 }
 
 type ProgramAccount struct {
@@ -25,6 +33,19 @@ var errPrograms = errors.New("programs requires a sandbox account and a witness 
 // LoadSandbox is for the commands that an agent runs. It never resolves a
 // source, target or witness secret.
 func LoadSandbox(path string) (Config, error) {
+	c, err := LoadTests(path)
+	if err != nil && !errors.Is(err, errTwin) {
+		return Config{}, err
+	}
+	c.Programs.Twin = nil
+	return c, nil
+}
+
+var errTwin = errors.New("programs.twin is missing. Tests run on a source twin only")
+
+// LoadTests keeps the two accounts that may run code: the sandbox and the
+// source twin. The production source stays out of reach.
+func LoadTests(path string) (Config, error) {
 	c, err := load(path, sandbox)
 	if err == nil && c.Programs == nil {
 		err = errPrograms
@@ -33,6 +54,22 @@ func LoadSandbox(path string) (Config, error) {
 		return Config{}, err
 	}
 	c.Programs.Witness.Credential = Credential{}
+	if c.Programs.Twin == nil {
+		return c, errTwin
+	}
+	return c, nil
+}
+
+// LoadTwin is for a test on the source side alone. The sandbox account stays
+// unknown to it.
+func LoadTwin(path string) (Config, error) {
+	c, err := load(path, twinOnly)
+	if err != nil {
+		return Config{}, err
+	}
+	if c.Programs == nil || c.Programs.Twin == nil {
+		return Config{}, errTwin
+	}
 	return c, nil
 }
 
@@ -45,20 +82,44 @@ func (c *Credential) withhold() error {
 	return nil
 }
 
-func (p *Programs) validate(dir, target string) error {
+// locate checks the shape of a credential. Only the command that opens the
+// account resolves its secret.
+func (c *Credential) locate(dir string) error {
+	if (c.File == "") == (c.Env == "") || c.Env != "" && !envName.MatchString(c.Env) || strings.Contains(c.File, "://") {
+		return errCredential
+	}
+	if c.File != "" && !filepath.IsAbs(c.File) {
+		c.File = filepath.Join(dir, c.File)
+	}
+	return nil
+}
+
+func (p *Programs) validate(dir, target string, secrets access) error {
 	if p == nil {
+		return nil
+	}
+	if t := p.Twin; t != nil {
+		if err := t.locate(dir); err != nil {
+			return err
+		}
+		if t.CAFile != "" && !filepath.IsAbs(t.CAFile) {
+			t.CAFile = filepath.Join(dir, t.CAFile)
+		}
+	}
+	if secrets == twinOnly {
+		// Neither target account is required. Still reject malformed or
+		// inline credentials if the operator supplied a shared config.
+		if p.Sandbox.withhold() != nil || p.Witness.withhold() != nil {
+			return errCredential
+		}
 		return nil
 	}
 	for _, a := range []*ProgramAccount{&p.Sandbox, &p.Witness} {
 		if strings.TrimSpace(a.Namespace) == "" || strings.EqualFold(a.Namespace, target) {
 			return errPrograms
 		}
-		// Only the command that opens the account resolves its secret.
-		if (a.File == "") == (a.Env == "") || a.Env != "" && !envName.MatchString(a.Env) || strings.Contains(a.File, "://") {
-			return errCredential
-		}
-		if a.File != "" && !filepath.IsAbs(a.File) {
-			a.File = filepath.Join(dir, a.File)
+		if err := a.locate(dir); err != nil {
+			return err
 		}
 	}
 	if p.Sandbox.Table != "" || p.Witness.Table == "" || strings.EqualFold(p.Sandbox.Namespace, p.Witness.Namespace) {
