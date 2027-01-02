@@ -124,8 +124,15 @@ func pureBuiltin(name string) bool {
 	return false
 }
 
-func callSQLServer(ctx context.Context, tx *sql.Tx, k *difftest.Contract, c difftest.Call) (difftest.Outcome, error) {
-	args, r, err := sqlcall.Scalar(ctx, tx, k, c)
+func (req *Request) callSQLServer(ctx context.Context, tx *sql.Tx, c difftest.Call) (difftest.Outcome, error) {
+	var args []any
+	var r difftest.Result
+	var err error
+	if req.inline {
+		args, r, err = sqlcall.Singleton(ctx, tx, &req.contract, c)
+	} else {
+		args, r, err = sqlcall.Scalar(ctx, tx, &req.contract, c)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return difftest.Outcome{}, ctx.Err()

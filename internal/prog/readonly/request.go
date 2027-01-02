@@ -20,6 +20,7 @@ type Request struct {
 	binding  Binding
 	schemas  []string
 	contract difftest.Contract
+	inline   bool
 	calls    []string
 }
 
@@ -37,7 +38,7 @@ func Prepare(run, plan string, inv inventory.Inventory, in workspace.Inputs, k *
 	if o.Definition.SHA256 != in[workspace.InSource] || !matches(inv.Source.Kind, o, k) {
 		return Request{}, ErrImpure
 	}
-	r := Request{contract: *k, schemas: slices.Clone(inv.Source.Schemas)}
+	r := Request{contract: *k, schemas: slices.Clone(inv.Source.Schemas), inline: o.Kind == inventory.InlineTableFunction}
 	r.contract.Parameters = slices.Clone(k.Parameters)
 	r.contract.Outline = nil // no later execution decision relies on a mutable outline
 	for _, c := range suite.Cases {
@@ -68,9 +69,13 @@ func Prepare(run, plan string, inv inventory.Inventory, in workspace.Inputs, k *
 }
 
 func matches(kind string, o inventory.Object, k *difftest.Contract) bool {
-	if o.Kind != inventory.ScalarFunction || k.Schema != o.Schema || k.Name == "" || k.Outline == nil || k.Outline.Status != outline.Complete ||
+	result := o.Signature.Returns
+	if kind == source.SQLServer && o.Kind == inventory.InlineTableFunction && len(o.Signature.Columns) == 1 && o.Signature.Columns[0].Name != "" {
+		result = &o.Signature.Columns[0]
+	}
+	if result == nil || k.Schema != o.Schema || k.Name == "" || k.Outline == nil || k.Outline.Status != outline.Complete ||
 		k.Outline.SourceSHA256 != o.Definition.SHA256 || k.Outline.Object.Kind != o.Kind ||
-		len(k.Parameters) != len(o.Signature.Parameters) || !reflect.DeepEqual(k.Returns.Column, o.Signature.Returns.Column()) {
+		len(k.Parameters) != len(o.Signature.Parameters) || !reflect.DeepEqual(k.Returns.Column, result.Column()) {
 		return false
 	}
 	if kind == source.SQLServer && k.Name != o.Name || kind == source.Postgres && o.QualifiedName != catalog.QuotePostgres(k.Schema)+"."+catalog.QuotePostgres(k.Name) {

@@ -40,11 +40,23 @@ func Scan(rows *sql.Rows, fields []difftest.Field) ([]any, error) {
 	return raw, nil
 }
 
+type queryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
 // Scalar returns the arguments as the variables hold them, even if the function
 // then fails. arguments is nil if they could not be assigned.
-func Scalar(ctx context.Context, q interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, contract *difftest.Contract, c difftest.Call) (arguments []any, r difftest.Result, err error) {
+func Scalar(ctx context.Context, q queryer, contract *difftest.Contract, c difftest.Call) ([]any, difftest.Result, error) {
+	return oneValue(ctx, q, contract, c, false)
+}
+
+// Singleton is for a verified one-column inline TVF only. Reject zero or
+// multiple rows instead of discarding results the engine cannot compare.
+func Singleton(ctx context.Context, tx *sql.Tx, contract *difftest.Contract, c difftest.Call) ([]any, difftest.Result, error) {
+	return oneValue(ctx, tx, contract, c, true)
+}
+
+func oneValue(ctx context.Context, q queryer, contract *difftest.Contract, c difftest.Call, inline bool) (arguments []any, r difftest.Result, err error) {
 	var sets, echo, names []string
 	var args []any
 	var given []difftest.Field
@@ -72,8 +84,13 @@ func Scalar(ctx context.Context, q interface {
 	if len(echo) == 0 {
 		echo = []string{"1"}
 	}
-	batch += "SELECT " + strings.Join(echo, ",") + ";SET @r=" + catalog.QuoteSQLServer(contract.Schema) + "." + catalog.QuoteSQLServer(contract.Name) +
-		"(" + strings.Join(names, ",") + ");SELECT " + Project(contract.Returns.Column, "@r")
+	batch += "SELECT " + strings.Join(echo, ",") + ";"
+	call := catalog.QuoteSQLServer(contract.Schema) + "." + catalog.QuoteSQLServer(contract.Name) + "(" + strings.Join(names, ",") + ")"
+	if inline {
+		batch += "SELECT TOP (2) " + Project(contract.Returns.Column, catalog.QuoteSQLServer(contract.Returns.Column.Name)) + " FROM " + call
+	} else {
+		batch += "SET @r=" + call + ";SELECT " + Project(contract.Returns.Column, "@r")
+	}
 	rows, err := q.QueryContext(ctx, batch, args...)
 	if err != nil {
 		return nil, r, err
@@ -105,7 +122,8 @@ func Scalar(ctx context.Context, q interface {
 	if r.Value = row[0]; r.Value == any(errValue) {
 		r.Value, r.Invalid = nil, true
 	}
-	for rows.Next() {
+	if rows.Next() {
+		return arguments, difftest.Result{}, errValue
 	}
 	return arguments, r, rows.Err()
 }

@@ -213,7 +213,7 @@ func (s *Session) transaction(ctx context.Context, c *difftest.Call) (out diffte
 	case source.Postgres:
 		out, err = callPostgres(call, tx, &r.contract, *c)
 	case source.SQLServer:
-		out, err = callSQLServer(call, tx, &r.contract, *c)
+		out, err = r.callSQLServer(call, tx, *c)
 	}
 	if err != nil || call.Err() != nil {
 		return out, "", ErrProtection

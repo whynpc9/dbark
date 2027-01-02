@@ -156,6 +156,10 @@ CREATE FUNCTION dbo.calls(@x int) RETURNS int AS BEGIN RETURN dbo.plusone(@x) EN
 GO
 CREATE FUNCTION dbo.inline40(@x int) RETURNS TABLE AS RETURN (SELECT @x+1 AS v)
 GO
+CREATE FUNCTION dbo.empty40(@x int) RETURNS TABLE AS RETURN (SELECT @x+1 AS v WHERE 1=0)
+GO
+CREATE FUNCTION dbo.multiple40(@x int) RETURNS TABLE AS RETURN (SELECT @x+1 AS v UNION ALL SELECT @x+2)
+GO
 CREATE FUNCTION dbo.table40(@x int) RETURNS @t TABLE(v int) AS BEGIN INSERT INTO @t VALUES (@x) RETURN END
 GO
 CREATE FUNCTION dbo.reads40(@x int) RETURNS int AS BEGIN RETURN (SELECT MAX(v) FROM dbo.canary40) END
@@ -202,7 +206,11 @@ GO
 		if err != nil {
 			t.Fatal("outline")
 		}
-		k := &difftest.Contract{StableID: o.StableID, Schema: o.Schema, Name: o.Name, Outline: out, Returns: difftest.Field{Column: o.Signature.Returns.Column()},
+		result := o.Signature.Returns
+		if o.Kind == inventory.InlineTableFunction {
+			result = &o.Signature.Columns[0]
+		}
+		k := &difftest.Contract{StableID: o.StableID, Schema: o.Schema, Name: o.Name, Outline: out, Returns: difftest.Field{Column: result.Column()},
 			Parameters: []difftest.Field{{Source: "x", Column: o.Signature.Parameters[0].Column()}}}
 		return requestFor(t, res.Inventory, k)
 	}
@@ -215,6 +223,24 @@ GO
 	assertCalls(t, cfg, r, a, c)
 	refuseLive(t, fixture(t, db, "sa"), r, a)
 	cfg = fixture(t, db, "reader40")
+	for _, name := range []string{"inline40", "empty40", "multiple40"} {
+		t.Run(name, func(t *testing.T) {
+			req, call := request(name)
+			data := approved(t, cfg, req)
+			if name == "inline40" {
+				assertCalls(t, cfg, req, data, call)
+				return
+			}
+			s, err := req.Open(cfg, keyName, data)
+			if err != nil || s.Begin(t.Context()) != nil {
+				t.Fatal("could not check inline result shape")
+			}
+			defer s.Close()
+			if _, err := s.Run(t.Context(), call); !errors.Is(err, ErrProtection) {
+				t.Fatal("unexpected row count admitted", err)
+			}
+		})
+	}
 	f, _ := request("clrformat")
 	if _, err := f.Inspect(t.Context(), cfg); !errors.Is(err, ErrImpure) {
 		t.Fatal("CLR-backed builtin admitted", err)
