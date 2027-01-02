@@ -138,3 +138,5 @@ DBARK_DM8_EVIDENCE="$out/results" make integration-dm8
 ```
 
 金仓和 OceanBase 改用 `DBARK_TARGET_EVIDENCE`，分别运行 `make cross TAGS=kingbasees` 加 `make integration-kingbasees`，以及 `make cross TAGS=oceanbase` 加 `make integration-oceanbase`。
+
+SQL Server 到 DM8 的过程调用、错误路径、实库变异和逐项确认见[存储过程验证记录](procedures.md)。

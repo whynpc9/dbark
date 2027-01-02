@@ -6,7 +6,7 @@ ifneq ($(findstring kingbasees,$(TAGS)),)
 GO := python3 scripts/with-gokb.py go
 endif
 
-.PHONY: build test acceptance integration integration-dm8 integration-transfer integration-recovery integration-evidence integration-resources integration-verify integration-cleanup integration-types integration-transform integration-scope integration-structure integration-generators integration-views integration-prog integration-prog-queue integration-prog-privacy integration-prog-test integration-prog-deploy integration-ownership integration-keyless integration-package integration-kingbasees integration-postgres-kingbasees integration-oceanbase integration-outline cross
+.PHONY: build test acceptance integration integration-dm8 integration-transfer integration-recovery integration-evidence integration-resources integration-verify integration-cleanup integration-types integration-transform integration-scope integration-structure integration-generators integration-views integration-prog integration-prog-queue integration-prog-privacy integration-prog-test integration-prog-procedures integration-prog-deploy integration-ownership integration-keyless integration-package integration-kingbasees integration-postgres-kingbasees integration-oceanbase integration-outline cross
 build:
 	$(GO) build -trimpath -mod=readonly -tags="$(TAGS)" -o bin/ ./cmd/...
 
@@ -102,6 +102,10 @@ integration-prog-privacy:
 # Differential tests: the mutation corpus, every value type and the gates.
 integration-prog-test:
 	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -timeout=10m -v -run 'TestDifftest|TestCasesLeaveNoTrace' ./internal/prog/twin ./cmd/dbark
+
+# Procedures share a single SQL Server twin and a DM8 sandbox.
+integration-prog-procedures:
+	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -timeout=10m -parallel=1 -v -run '^TestProcedureSQLServerDM8$$' ./cmd/dbark
 
 # Real approval replay, program DDL crash recovery and full verification.
 integration-prog-deploy:

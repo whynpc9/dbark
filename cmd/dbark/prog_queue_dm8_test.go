@@ -43,13 +43,16 @@ func TestProgQueueSQLServerDM8(t *testing.T) {
 	}
 	p.run(t, 0, "inspect", "--config", "migration.yaml")
 	p.run(t, 0, "triage")
-	// p_plain is a procedure, which nothing can compile yet.
+	// A procedure and scalar functions share the same registered fixtures.
 	p.run(t, 0, "workspace", "init", "--config", "migration.yaml", "--plan", "approved2/plan.json", "--expected-plan-hash", approved.PlanHash)
 	p.run(t, 0, "sandbox", "init", "--config", "migration.yaml")
 	a := p.agent
 	a.Env = []string{"BOX35=" + box}
 
-	drafts := map[string]string{"[dbo].[fn_net]": goodNet, "[dbo].[fn_total]": goodTotal, "[dbo].[fn_a]": queueTarget("fn_a"), "[dbo].[fn_b]": queueTarget("fn_b")}
+	drafts := map[string]string{
+		"[dbo].[fn_net]": goodNet, "[dbo].[fn_total]": goodTotal, "[dbo].[fn_a]": queueTarget("fn_a"), "[dbo].[fn_b]": queueTarget("fn_b"),
+		"[dbo].[p_plain]": `CREATE PROCEDURE "p_plain" AS BEGIN SELECT "id" FROM "Orders"; END;`,
+	}
 	var mu sync.Mutex
 	var finished []string
 	holding := map[string]testkit.Agent{}
@@ -104,7 +107,7 @@ func TestProgQueueSQLServerDM8(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if len(finished) != 4 || slices.Index(finished, "[dbo].[fn_total]") < slices.Index(finished, "[dbo].[fn_net]") || !waited {
+	if len(finished) != len(drafts) || !slices.Contains(finished, "[dbo].[p_plain]") || slices.Index(finished, "[dbo].[fn_total]") < slices.Index(finished, "[dbo].[fn_net]") || !waited {
 		t.Fatalf("finished %v, waited %v", finished, waited)
 	}
 	for id, me := range holding {
@@ -114,7 +117,9 @@ func TestProgQueueSQLServerDM8(t *testing.T) {
 	}
 	valid := `(SELECT COUNT(*) FROM ALL_OBJECTS WHERE OWNER='DBARK_SANDBOX' AND OBJECT_NAME IN ('fn_net','fn_total','fn_a','fn_b','Orders') AND STATUS='VALID' AND OBJECT_TYPE IN ('FUNCTION','TABLE'))=5`
 	dm.AssertSQL(t, valid)
-	dm.AssertSQL(t, `(SELECT COUNT(*) FROM ALL_OBJECTS WHERE OWNER='DBARK_SANDBOX' AND OBJECT_TYPE IN ('FUNCTION','TABLE'))=5`)
+	dm.AssertSQL(t, `(SELECT COUNT(*) FROM ALL_OBJECTS WHERE OWNER='DBARK_SANDBOX' AND OBJECT_TYPE='PROCEDURE' AND OBJECT_NAME='p_plain' AND STATUS='VALID')=1`)
+	dm.AssertSQL(t, `(SELECT COUNT(*) FROM ALL_OBJECTS WHERE OWNER='DBARK_SANDBOX' AND OBJECT_TYPE='TABLE' AND SUBSTR(OBJECT_NAME,1,9)='DBARK_TX_')=1`)
+	dm.AssertSQL(t, `(SELECT COUNT(*) FROM ALL_OBJECTS WHERE OWNER='DBARK_SANDBOX' AND OBJECT_TYPE IN ('FUNCTION','TABLE','PROCEDURE'))=7`)
 
 	// Kill a compile at several moments. Somebody else ends its claim and
 	// finishes the object. No lock and no object may be in the way.
