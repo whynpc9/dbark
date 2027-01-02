@@ -207,6 +207,9 @@ func (f *programFixture) triggerScenario(t *testing.T, z triggerScenario) {
 	if obj == "dbo.tr_lines" {
 		f.rejectTriggerClaims(t, obj, text)
 	}
+	if obj == "dbo.tr_lines" || obj == "dbo.tr_intake" {
+		f.rejectTriggerConflict(t, obj, text)
+	}
 	f.test(t, 0, obj)
 	if r := f.triggerReport(t, obj); !r.Verifiable() || r.Trigger == nil || len(r.Cases) != len(z.cases) ||
 		len(r.Cases[0].Executed) == 0 || r.Cases[0].Executed[0].Affected != 2 || r.Withheld {
@@ -230,6 +233,70 @@ func (f *programFixture) triggerScenario(t *testing.T, z triggerScenario) {
 	}
 	f.operator(t, 0, args...)
 	f.expectState(t, obj, "approved", deploy.Blocked)
+}
+
+func (f *programFixture) rejectTriggerConflict(t *testing.T, obj, text string) {
+	t.Helper()
+	const initial = "fixture: {dbo.Lines: [{id: 1, qty: 2}, {id: 2, qty: null}], dbo.Events: [{id: 2, old_qty: 6, new_qty: 7}], dbo.Totals: [{id: 1, n: 4}]}\n"
+	const update = "{op: update, table: dbo.Lines, set: {qty: 8}, "
+	const observe = "\nobserve: {tables: true, error: true}"
+	cases := []corpusCase{
+		{"conflict", initial + "call: {dml: " + update + "all: true, affected: 2}}" + observe},
+		{"prior", initial + "call: {dml: [" + update + "where: {id: 1}, affected: 1}, " + update + "where: {id: 2}, affected: 1}]}" + observe},
+	}
+	if obj == "dbo.tr_intake" {
+		cases = []corpusCase{{"conflict", "fixture: {dbo.Imported: [{id: 2, qty: 5}]}\ncall: {dml: {op: insert, table: dbo.Intake, rows: [{id: 1, qty: 8}, {id: 2, qty: null}], affected: 2}}" + observe}}
+	}
+	bad := strings.Replace(suiteText(obj, nil, cases), "format_version: 1", "format_version: 3", 1)
+	f.a.Write(t, obj, "tests/cases.yaml", bad)
+	f.test(t, 6, obj)
+	r := f.triggerReport(t, obj)
+	tables := 3
+	if obj == "dbo.tr_intake" {
+		tables = 1
+	}
+	if r.Verifiable() || len(r.Cases) != len(cases) || r.Trigger == nil || len(r.Trigger.Tables) != tables {
+		t.Fatal("missing failed trigger diagnostics")
+	}
+	for _, k := range r.Cases {
+		want := "transaction_differs"
+		var completed []int64
+		if k.Name == "prior" {
+			want = "partial_writes_differ"
+			completed = []int64{1}
+		}
+		if k.Verdict != difftest.Differ || k.Reason != want || len(k.Executed) > 0 {
+			t.Fatal("failed trigger write passed or supplied coverage", k.Name, k.Verdict, k.Reason)
+		}
+		for side, observations := range [][]difftest.Observed{k.Source, k.Target} {
+			if len(observations) != difftest.Repetitions {
+				t.Fatal("incomplete constraint trial")
+			}
+			source := side == 0
+			partial := !source && k.Name == "prior"
+			state := difftest.Open
+			if source {
+				state = difftest.RolledBack
+			}
+			for _, o := range observations {
+				e := o.Effects
+				if o.Kind != "error" || o.Category != difftest.Constraint || e == nil || e.Transaction != state ||
+					e.RolledBack != source || e.PartialWrites != partial || e.DurableWrites || !slices.Equal(e.Affected, completed) ||
+					len(e.Initial) != tables || len(e.Tables) != tables || !slices.Equal(e.Initial, e.Durable) {
+					t.Fatal("lost constraint, transaction or rollback evidence", k.Name, side)
+				}
+				// Only DM8 retains the first update until the outer rollback.
+				// It changes Lines, Events and the nested counter in Totals.
+				for i, before := range e.Initial {
+					if (before != e.Tables[i]) != partial {
+						t.Fatal("unexpected partial table state", k.Name, side, i)
+					}
+				}
+			}
+		}
+		t.Log("observed", obj, k.Name, want)
+	}
+	f.a.Write(t, obj, "tests/cases.yaml", text)
 }
 
 func (f *programFixture) rejectTriggerClaims(t *testing.T, obj, text string) {

@@ -68,6 +68,18 @@ func TestTriggerSuiteV3Only(t *testing.T) {
 	}
 }
 
+func TestTriggerOldRulesCannotAuthorizeRelease(t *testing.T) {
+	c := triggerContract()
+	r := runProc(t, c, parseProcedure(c, triggerSuite), triggerResult, triggerResult)
+	if r.FormatVersion != 4 || DiagnosisVersion != 4 || RulesVersion != 5 || r.Rules != "prog_difftest_v5" || !r.Verifiable() {
+		t.Fatal("current trigger rules")
+	}
+	r.Rules = "prog_difftest_v4"
+	if r.seal() != nil || !r.ValidHash() || r.Verifiable() {
+		t.Fatal("re-sealed v4 observations satisfied the v5 gate")
+	}
+}
+
 func TestTriggerEvidence(t *testing.T) {
 	c := triggerContract()
 	s := parseProcedure(c, triggerSuite)

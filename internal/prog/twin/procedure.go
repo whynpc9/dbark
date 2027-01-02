@@ -74,6 +74,7 @@ func (s *Session) procedure(ctx context.Context, c difftest.Call) (out difftest.
 	} else {
 		out.Arguments, err = s.invoke(call, c, e)
 	}
+	var abort *triggerAbort
 	switch {
 	case ctx.Err() == nil && call.Err() != nil:
 		discard = true
@@ -84,6 +85,8 @@ func (s *Session) procedure(ctx context.Context, c difftest.Call) (out difftest.
 		return out, setup(err)
 	case errors.Is(err, difftest.ErrObservation), errors.Is(err, difftest.ErrDML), errors.Is(err, source.ErrWarning):
 		r.Invalid = true
+	case s.contract.Trigger != nil && errors.As(err, &abort):
+		// The exact INFO/error pair still needs the rollback witness.
 	default:
 		if r.Failure = procedureFailure(err); r.Failure == nil {
 			return out, err
@@ -92,6 +95,10 @@ func (s *Session) procedure(ctx context.Context, c difftest.Call) (out difftest.
 	}
 	if err := s.transaction(ctx, marker, e); err != nil {
 		return out, err
+	}
+	if abort != nil {
+		r.Failure = abort.failure(e, len(s.tables))
+		r.Invalid = r.Failure == nil
 	}
 	out.Results = []difftest.Result{r}
 	return out, nil

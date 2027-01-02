@@ -14,7 +14,7 @@ import (
 
 // triggerDML is deliberately a twin session operation. It cannot accept a
 // general database handle or use the read-only source connection.
-func (s *Session) triggerDML(ctx context.Context, tr *difftest.Trigger, d difftest.DML) (n int64, err error) {
+func (s *Session) triggerDML(ctx context.Context, tr *difftest.Trigger, d difftest.DML) (int64, error) {
 	quote := catalog.QuoteSQLServer
 	var inputs difftest.DMLInputs
 	var args []any
@@ -35,10 +35,9 @@ func (s *Session) triggerDML(ctx context.Context, tr *difftest.Trigger, d diffte
 	if err != nil || invalid {
 		return 0, difftest.ErrDML
 	}
-	ctx, check := source.CheckMessages(ctx)
-	defer func() { err = errors.Join(err, check()) }()
 	if len(args) != 0 {
-		rows, err := s.conn.QueryContext(ctx, "SELECT "+strings.Join(projections, ","), args...)
+		input, check := source.CheckMessages(ctx)
+		rows, err := s.conn.QueryContext(input, "SELECT "+strings.Join(projections, ","), args...)
 		if err != nil {
 			return 0, errors.Join(difftest.ErrDML, err)
 		}
@@ -47,9 +46,5 @@ func (s *Session) triggerDML(ctx context.Context, tr *difftest.Trigger, d diffte
 		}
 	}
 	trailer := difftest.Trailer()
-	rows, err := s.conn.QueryContext(ctx, stmt+"; SELECT CONVERT(bigint,@@ROWCOUNT) AS "+quote(trailer), args...)
-	if err != nil {
-		return 0, err
-	}
-	return difftest.ReadAffected(rows, trailer)
+	return s.measuredDML(ctx, stmt+"; SELECT CONVERT(bigint,@@ROWCOUNT) AS "+quote(trailer), trailer, args)
 }

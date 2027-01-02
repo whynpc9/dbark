@@ -50,11 +50,21 @@ func ReadAffected(rows *sql.Rows, trailer string) (n int64, err error) {
 			err = errors.Join(ErrDML, err, closeErr)
 		}
 	}()
+	n, err = ReadAffectedRow(rows, trailer)
+	if err != nil || rows.NextResultSet() || rows.Err() != nil {
+		return 0, errors.Join(ErrDML, err, rows.Err())
+	}
+	return n, nil
+}
+
+// ReadAffectedRow checks exactly one count in this result set. Adapters
+// must also consume the entire stream, rejecting additional result sets.
+func ReadAffectedRow(rows *sql.Rows, trailer string) (n int64, err error) {
 	columns, err := rows.Columns()
 	if err != nil || len(columns) != 1 || columns[0] != trailer || !rows.Next() {
 		return 0, errors.Join(ErrDML, err, rows.Err())
 	}
-	if err := rows.Scan(&n); err != nil || n < 0 || rows.Next() || rows.NextResultSet() || rows.Err() != nil {
+	if err := rows.Scan(&n); err != nil || n < 0 || rows.Next() || rows.Err() != nil {
 		return 0, errors.Join(ErrDML, err, rows.Err())
 	}
 	return n, nil

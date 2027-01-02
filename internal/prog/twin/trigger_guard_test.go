@@ -21,6 +21,13 @@ const triggerSchema = `CREATE TABLE dbo.Lines(id int PRIMARY KEY, qty int NULL)
 CREATE TABLE dbo.Events(id int, old_qty int, new_qty int)
 CREATE TABLE dbo.Stats(id int)
 CREATE TABLE dbo.Trace(id int, depth int)
+CREATE TABLE dbo.Invoices(id int PRIMARY KEY, qty int)
+CREATE TABLE dbo.Postings(id int PRIMARY KEY, qty int)
+GO
+CREATE TRIGGER dbo.tr_post ON dbo.Invoices AFTER INSERT, UPDATE AS BEGIN
+ SET NOCOUNT ON;
+ INSERT dbo.Postings(id,qty) SELECT id,qty FROM inserted;
+END
 GO
 CREATE VIEW dbo.LineView AS SELECT id,qty FROM dbo.Lines
 GO
@@ -85,7 +92,7 @@ func TestTriggerSourceSettingsSQLServer(t *testing.T) {
 		t.Fatal("missing object", name)
 		return inventory.Object{}
 	}
-	for _, name := range []string{"tr_lines", "tr_events", "tr_trace", "tr_view", "tr_table", "tr_unsafe"} {
+	for _, name := range []string{"tr_lines", "tr_events", "tr_trace", "tr_view", "tr_table", "tr_unsafe", "tr_post"} {
 		o := get(name)
 		text, ok := r.Text(o.StableID)
 		q, err := o.Outline(r.Source, text)
@@ -119,7 +126,9 @@ func TestTriggerSourceSettingsSQLServer(t *testing.T) {
 		t.Fatal("identical twin", err)
 	}
 	t.Run("measured DML", func(t *testing.T) { checkTriggerDML(t, lab) })
+	t.Run("incomplete stream", func(t *testing.T) { checkTriggerStream(t, lab) })
 	t.Run("recursive trial", func(t *testing.T) { checkTriggerSession(t, original, lab, r.Inventory, recur) })
+	t.Run("duplicate audit key", func(t *testing.T) { checkTriggerConstraint(t, original, lab, r.Inventory, get("tr_post")) })
 	t.Run("transition names", func(t *testing.T) { checkTransitions(t, server) })
 	mismatch := func() {
 		t.Helper()
@@ -198,7 +207,8 @@ func checkTriggerDML(t *testing.T, db *sql.DB) {
 	}
 }
 
-func checkTriggerSession(t *testing.T, original, lab *sql.DB, inv inventory.Inventory, tr inventory.Object) {
+func beginTriggerTrial(t *testing.T, original, lab *sql.DB, inv inventory.Inventory, tr inventory.Object, other ...string) *Session {
+	t.Helper()
 	ctx := t.Context()
 	data, err := catalog.InspectSQLServer(ctx, original, []string{"dbo"}, nil)
 	if err != nil || !data.Complete {
@@ -209,9 +219,21 @@ func checkTriggerSession(t *testing.T, original, lab *sql.DB, inv inventory.Inve
 		t.Fatal("missing parent")
 	}
 	host := data.Objects[i]
-	parent := difftest.Table{StableID: host.StableID, Schema: host.Schema, Name: host.Name, Target: host.Name}
-	for _, col := range host.Columns {
-		parent.Columns = append(parent.Columns, difftest.Field{Source: col.Name, Column: col, Type: "INT", Target: col.Name})
+	objects := []catalog.Object{host}
+	for _, name := range other {
+		i := slices.IndexFunc(data.Objects, func(o catalog.Object) bool { return o.Kind == "table" && o.Schema == "dbo" && o.Name == name })
+		if i < 0 {
+			t.Fatal("missing observed table", name)
+		}
+		objects = append(objects, data.Objects[i])
+	}
+	var tables []difftest.Table
+	for _, o := range objects {
+		table := difftest.Table{StableID: o.StableID, Schema: o.Schema, Name: o.Name, Target: o.Name}
+		for _, col := range o.Columns {
+			table.Columns = append(table.Columns, difftest.Field{Source: col.Name, Column: col, Type: "INT", Target: col.Name})
+		}
+		tables = append(tables, table)
 	}
 	a, _, err := identify(ctx, original)
 	if err != nil {
@@ -225,16 +247,23 @@ func checkTriggerSession(t *testing.T, original, lab *sql.DB, inv inventory.Inve
 	if err != nil {
 		t.Fatal("twin session")
 	}
-	defer c.Close()
+	t.Cleanup(func() { c.Close() })
 	binding := difftest.TriggerBinding{StableID: tr.StableID, Target: tr.Name, Table: host.Name, TableID: host.StableID, Timing: tr.Trigger.Timing, Events: tr.Trigger.Events}
-	k := &difftest.Contract{StableID: tr.StableID, Tables: []difftest.Table{parent}, Target: tr.Name, Trigger: &difftest.Trigger{Parent: parent, Timing: tr.Trigger.Timing, Level: "statement", Events: tr.Trigger.Events, Chain: []difftest.TriggerBinding{binding}}}
-	s := Session{db: lab, conn: c, root: &workspace.Root{Inventory: inv}, reg: Registration{Source: a, Twin: b}, contract: k, expected: Expected{Inventory: inv, Tables: []catalog.Object{host}, Routines: []inventory.Object{tr}}}
+	k := &difftest.Contract{StableID: tr.StableID, Tables: tables, Target: tr.Name, Trigger: &difftest.Trigger{Parent: tables[0], Timing: tr.Trigger.Timing, Level: "statement", Events: tr.Trigger.Events, Chain: []difftest.TriggerBinding{binding}}}
+	s := Session{db: lab, conn: c, root: &workspace.Root{Inventory: inv}, reg: Registration{Source: a, Twin: b}, contract: k, expected: Expected{Inventory: inv, Tables: objects, Routines: []inventory.Object{tr}}}
 	if s.check(ctx) != nil {
 		t.Fatal("unexpected identity")
 	}
 	if err := s.Begin(ctx); err != nil {
 		t.Fatal("begin", err)
 	}
+	return &s
+}
+
+func checkTriggerSession(t *testing.T, original, lab *sql.DB, inv inventory.Inventory, tr inventory.Object) {
+	ctx := t.Context()
+	s := beginTriggerTrial(t, original, lab, inv, tr)
+	c := s.conn
 	call := difftest.Call{Rows: [][][]any{{{int64(1), int64(1)}}}, DML: []difftest.DML{{Op: "insert", Rows: [][]any{{int64(2), int64(1)}, {int64(3), int64(1)}}, Affected: 2}}}
 	for range 2 {
 		out, err := s.Run(ctx, call)
@@ -257,5 +286,49 @@ func checkTriggerSession(t *testing.T, original, lab *sql.DB, inv inventory.Inve
 	}
 	if _, err := c.ExecContext(ctx, "DROP TRIGGER dbo.extra"); err != nil {
 		t.Fatal("remove extra trigger")
+	}
+}
+
+// The primary keys at the host are distinct. The trigger's set-based
+// write collides with a committed fixture row in its audit table.
+func checkTriggerConstraint(t *testing.T, original, lab *sql.DB, inv inventory.Inventory, tr inventory.Object) {
+	ctx := t.Context()
+	s := beginTriggerTrial(t, original, lab, inv, tr, "Postings")
+	batch := [][]any{{int64(1), int64(4)}, {int64(2), int64(7)}}
+	log := [][]any{{int64(2), int64(99)}}
+	insert := difftest.DML{Op: "insert", Rows: batch, Affected: 2}
+	update := difftest.DML{Op: "update", Set: []difftest.Assignment{{Column: 1, Value: int64(5)}}, All: true, Affected: 2}
+	earlier := difftest.DML{Op: "insert", Rows: [][]any{{int64(3), int64(2)}}, Affected: 1}
+	for _, trial := range []struct {
+		name      string
+		host      [][]any
+		batch     []difftest.DML
+		completed []int64
+	}{
+		{"insert", nil, []difftest.DML{insert}, nil},
+		{"update", batch, []difftest.DML{update}, nil},
+		{"prior statement", nil, []difftest.DML{earlier, insert}, []int64{1}},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			call := difftest.Call{Rows: [][][]any{trial.host, log}, DML: trial.batch}
+			for range difftest.Repetitions {
+				out, err := s.Run(ctx, call)
+				if err != nil || out.Setup != nil || len(out.Results) != 1 || out.Results[0].Procedure == nil {
+					t.Fatal("incomplete trigger trial", err != nil, out.Setup != nil)
+				}
+				r := out.Results[0]
+				e := r.Procedure
+				if r.Invalid || r.Failure == nil || r.Failure.Category != difftest.Constraint || r.Failure.Code != "2627" {
+					t.Fatal("unclassified duplicate key", r.Invalid, r.Failure == nil, e.Transaction)
+				}
+				if e.Transaction != difftest.RolledBack || len(e.Before) != 2 || e.Before[0].Count != int64(len(trial.host)) || e.Before[1].Count != 1 ||
+					!slices.Equal(e.Affected, trial.completed) || !slices.Equal(e.Before, e.After) || !slices.Equal(e.Before, e.Durable) {
+					t.Fatal("lost trigger rollback or statement count", e.Transaction, e.Affected)
+				}
+			}
+		})
+	}
+	if err := s.End(ctx); err != nil {
+		t.Fatal("dirty twin")
 	}
 }

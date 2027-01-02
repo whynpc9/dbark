@@ -18,7 +18,8 @@ const (
 	ReportVersion = 4
 	// Rules changes whenever the same observations could get another verdict:
 	// comparison, error categories, nondeterminism and coverage.
-	Rules = "prog_difftest_v4"
+	RulesVersion = 5
+	Rules        = "prog_difftest_v5"
 	// SourceTwin remains the default. The production runner supplies its
 	// own approval hash and protects observations on both sides.
 	SourceTwin         = "source_twin"
