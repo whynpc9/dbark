@@ -60,6 +60,17 @@ func LoadTests(path string) (Config, error) {
 	return c, nil
 }
 
+// LoadTwin is for a test on the source side alone. The sandbox account stays
+// unknown to it.
+func LoadTwin(path string) (Config, error) {
+	c, err := LoadTests(path)
+	if err != nil {
+		return Config{}, err
+	}
+	c.Programs.Sandbox.Credential = Credential{}
+	return c, nil
+}
+
 // withhold checks the shape of a credential and then forgets it.
 func (c *Credential) withhold() error {
 	if c.Env != "" && (c.File != "" || !envName.MatchString(c.Env)) || strings.Contains(c.File, "://") {

@@ -118,7 +118,7 @@ func (c *progCall) waiver(s *subject, branch, name string) (w difftest.Waiver, w
 		return w, "", c.fail(sandbox.ErrNotAdmitted, Blocked)
 	}
 	// Fixtures need the tables of the called routines too.
-	t, err := c.trial(s, s.registry.Identity.Namespace)
+	t, err := c.trial(s, s.registry.Identity.Namespace, true)
 	if err != nil {
 		return w, "", c.fail(err, Blocked)
 	}

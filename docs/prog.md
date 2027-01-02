@@ -100,7 +100,7 @@ prog/
 
 哈希能发现改动，不能证明是谁改的。同一系统账号可以连同清单一起伪造。因此命令每次都从清单、计划和档案重新推导 `outline.json` 与 `context.json`，`compile` 总是重新执行 `lint`。后续审批与部署也必须重新计算，不能只读 `meta.json`。
 
-`source.sql` 含源端正文，可能带有敏感字面量，应始终按敏感文件保管。`workspace init` 会在生成工作区时扫描源定义中的疑似口令、连接串、私钥头、认证令牌和密钥赋值，并在 `context.json` 的 `secret_scan` 与 `meta.json` 的 `privacy.secret_scan`（供后续审阅包消费）中标出文件、行、列、区域、类别和规则编号，同时在 stderr 发出提醒。扫描结果与所有普通输出、错误和摘要均不包含命中原文、源定义字面量或夹具业务值。DM8 的错误原文可能引用 SQL，只写入 `results/compile.json`。`results/test.json` 含用例的结果值和错误原文，同样须按敏感文件保管。
+`source.sql` 含源端正文，可能带有敏感字面量，应始终按敏感文件保管。`workspace init` 会在生成工作区时扫描源定义中的疑似口令、连接串、私钥头、认证令牌和密钥赋值，并在 `context.json` 的 `secret_scan` 与 `meta.json` 的 `privacy.secret_scan`（供后续审阅包消费）中标出文件、行、列、区域、类别和规则编号，同时在 stderr 发出提醒。扫描结果与所有普通输出、错误和摘要均不包含命中原文、源定义字面量或夹具业务值。DM8 的错误原文可能引用 SQL，只写入 `results/compile.json`。`results/test.json` 和 `results/diagnosis_*.json` 含用例的结果值和错误原文，同样须按敏感文件保管。
 
 **扫描局限**：密钥扫描只是启发式辅助手段，`clean` 不保证源代码中没有口令、密钥或其他敏感信息，也不替代人工复核。
 
@@ -115,6 +115,8 @@ prog/
 - 工作区在 `meta.json` 与 `context.json` 中标为敏感（`sensitive=true`、`fixture_mode=real_samples_approved`），并记录不含任何业务值的批准哈希与各表行数；
 - 样本行沿用迁移包的敏感工件规则：使用 `security.encryption_key_env` 经 HKDF-SHA256 派生的密钥做 AES-256-GCM 认证加密（随机 nonce，AAD 绑定运行编号、对象编号、定义摘要与计划哈希），以 `0600` 权限写入受控文件 `samples/rows.enc`（目录 `0700`）；
 - 敏感工作区同时对 `tests/` 和代理编写的文件强制检查仅当前用户可访问的受限权限（`0600`/`0700`，拒绝符号链接、额外硬链接及放宽权限）；`dbark` 不会自动对用户文件执行 `chmod`，发现权限过宽时直接拒绝并提示；
+- 敏感工作区的测试报告和诊断报告不写结果值与服务端错误原文，只写结论、结果种类和错误类别，并标记 `values_withheld`。此时 `test_result_hash` 也不包含结果值；
+- `test` 不会读取或解密 `samples/rows.enc`。用例应使用合成数据。若把真实样本写进了 `tests/`，请在取消样本批准前先清理，因为恢复为 `synthetic_only` 后报告会重新写入结果值；
 - 源定义或绑定计划变化后，既有样本批准立即失效且禁止读取，重新执行 `workspace init` 会自动清除旧批准并删除 `samples/rows.enc`，工作区恢复为 `synthetic_only`。
 
 `disposition.json` 已纳入哈希，但当前版本没有命令能解释它。文件存在时 `lint` 报 `disposition_not_supported`，不会忽略。
@@ -290,6 +292,20 @@ cases:
 
 `test_suite_hash` 覆盖全部用例文件，`test_result_hash` 覆盖两端结果、结论、覆盖情况和运行身份。重复执行同一套件得到相同的结果哈希。服务端错误原文和获准不比较的值不计入。
 
+### 单侧诊断
+
+```sh
+dbark prog test 对象 --config migration.yaml --side source
+```
+
+`--side` 可为 `source`、`target` 或 `both`，默认 `both`。只有 `both` 是测试。单侧运行用来查清一端自身的行为：
+
+- 只解析并连接所选的一端，另一端的凭据可以缺失或失效。`source` 只在登记过的测试库运行，不会连接生产库，也不要求已有译文或沙箱。`target` 要求对象已编译，不要求登记测试库。
+- 所选一端的检查与完整测试相同：身份、定义或已编译对象、授权隔离、夹具核对、超时、每个用例执行两次并回滚，以及结束后的复核。领取和沙箱锁同样有效。
+- 每个用例给出观察到的结果种类 `value`、`null` 或 `error` 加类别，或没有得到结果的原因。没有 `equal` 等结论，不说明两端等价。覆盖情况标记为 `declared_single_side`，不计入人工批准。
+- 结果写入 `results/diagnosis_source.json` 或 `results/diagnosis_target.json`，输出带 `diagnostic_only`。它不含 `test_result_hash`，不改变对象状态和已有证据，也不覆盖 `results/test.json`。
+- 全部用例都有稳定结果时退出 0，状态为 `diagnosed`。否则退出 6，状态为 `diagnosis_incomplete`。退出 0 不代表译文正确。
+
 ### 源端测试库
 
 生产库不会执行任何函数。测试库由操作员准备，推荐把生产备份恢复成另一个独立的可写数据库，然后清理数据。
@@ -320,7 +336,7 @@ cases:
 - 引用视图、序列或同义词的对象会被阻断，原因写在 `context.json` 的 `blockers` 中。
 - `compile` 只比较参数默认值的有无。取值由省略该参数的用例检查。
 - 测试只覆盖标量函数的返回值和错误。输出参数、结果集和表数据变化由 [#38](https://github.com/whynpc9/dbark/issues/38) 实现。
-- `test` 总是两端一起执行，没有只运行一端的诊断方式。
+- 单侧诊断不比较结果，不能代替完整测试。
 - 被调用的函数只要求 `compiled`，不要求 `tested`。
 - 译文只在用例没有声明经过的路径上读取时间时，可能不被发现。
 - DM8 的 `CHAR` 列仍按字符补齐，但程序中的 `CHAR` 变量按字节补齐。
@@ -329,7 +345,7 @@ cases:
 
 ## 版本与兼容
 
-`dbark version --verbose` 列出各格式版本。工作区（`prog_workspace`）和上下文（`prog_context`）为 3，清单、分诊、排除、真实样本载荷（`prog_samples`）、检查报告、编译报告、沙箱登记、测试用例、测试报告、批准记录、测试库登记和状态输出（`prog_status`）均为 1；检查规则为 `prog_lint_dm8_v2`，分诊规则为 `prog_triage_v1`，密钥扫描规则为 `prog_secret_scan_v1`，测试规则为 `prog_difftest_v1`。读取时拒绝其他版本和未知字段。
+`dbark version --verbose` 列出各格式版本。工作区（`prog_workspace`）和上下文（`prog_context`）为 3，清单、分诊、排除、真实样本载荷（`prog_samples`）、检查报告、编译报告、沙箱登记、测试用例、测试报告、单侧诊断报告（`prog_diagnosis`）、批准记录、测试库登记和状态输出（`prog_status`）均为 1；检查规则为 `prog_lint_dm8_v2`，分诊规则为 `prog_triage_v1`，密钥扫描规则为 `prog_secret_scan_v1`，测试规则为 `prog_difftest_v1`。读取时拒绝其他版本和未知字段。
 
 - **工作区格式兼容**：工作区版本 2 在 `meta.json` 中增加 `holder`（不参与 `manifest_hash`）；版本 3 增加 `privacy`（敏感标记、夹具模式、密钥扫描报告、真实样本批准记录）与受控目录 `samples/`。版本 1 和版本 2 的旧工作区仍可直接读取（包含只读 `peek`、`status`、`next`），读取时直接从 `source.sql` 现场推导 `secret_scan`，不凭空报告干净；下一条提交命令自动将其保存为版本 3 并保留既有 `holder` 与证据。旧版本程序读到版本 3 时退出 7。
 - **上下文**：版本 2 新增 `secret_scan` 与 `fixtures`。版本 3 把字符参数由 `VARCHAR(n CHAR)` 改为 `VARCHAR(3n)`，因为 DM8 程序中按字节计长，原来的类型会拒绝中文。已有工作区会在下一条命令中改写 `context.json`，状态退回并注明 `context_changed`，译文中的参数类型须相应修改。
@@ -354,4 +370,4 @@ make integration-prog-test
 
 Windows 和 macOS 的文件锁只经过交叉编译，没有运行。CLR 对象、服务端文件/网络包及 KingbaseES、OceanBase 目标没有实测。
 
-`integration-prog-test` 的[语料](../cmd/dbark/prog_corpus_test.go)含 6 个函数和 29 个能编译的错误译文，涵盖空值判断写反、边界差一、删除分支、整数除法、空串与 `NULL` 混淆，以及默认值、超时、按字节截断等。每个错误译文要么出现 `differ`，要么在删去相关用例后由覆盖报告指出缺口，没有一个成为 `tested`。之后两个代理进程同时领取这 6 个函数，在同一个沙箱和测试库中走完全部环节。另一项测试让 23 种源端类型的边界值分别作为返回值、参数和表列往返两端，并检查生产库误用、重新恢复的测试库、非确定性、人工批准、残留行、外来对象和授权放宽。源端测试库是同一服务器上由备份恢复的另一个数据库，跨服务器没有实测。
+`integration-prog-test` 的[语料](../cmd/dbark/prog_corpus_test.go)含 6 个函数和 29 个能编译的错误译文，涵盖空值判断写反、边界差一、删除分支、整数除法、空串与 `NULL` 混淆，以及默认值、超时、按字节截断等。每个错误译文要么出现 `differ`，要么在删去相关用例后由覆盖报告指出缺口，没有一个成为 `tested`。之后两个代理进程同时领取这 6 个函数，在同一个沙箱和测试库中走完全部环节。另一项测试让 23 种源端类型的边界值分别作为返回值、参数和表列往返两端，并检查单侧诊断、敏感工作区的报告、生产库误用、重新恢复的测试库、非确定性、人工批准、残留行、外来对象和授权放宽。源端测试库是同一服务器上由备份恢复的另一个数据库，跨服务器没有实测。

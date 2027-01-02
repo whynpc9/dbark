@@ -102,6 +102,37 @@ func (c *Contract) alike(a, b Result) bool {
 	return a.Timeout == b.Timeout && a.Invalid == b.Invalid && (a.Timeout || a.Invalid || c.Returns.same(a.Value, b.Value))
 }
 
+// unusable says why the executions of one side show nothing about the function.
+func (c *Contract) unusable(k Case, side string, list []Outcome) string {
+	if len(list) < repeats {
+		return "not_run"
+	}
+	for _, o := range list {
+		if o.Setup != nil {
+			return side + "_refused_fixture"
+		}
+		if !c.stored(k, o) {
+			return side + "_changed_fixture"
+		}
+		if len(o.Results) == 0 || len(o.Results) != len(list[0].Results) {
+			return "not_run"
+		}
+	}
+	return ""
+}
+
+// changing compares each execution with the first one.
+func (c *Contract) changing(list []Outcome) bool {
+	for _, o := range list[1:] {
+		for i, r := range o.Results {
+			if !c.alike(r, list[0].Results[i]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 type judgement struct {
 	Verdict Verdict
 	Reason  string
@@ -128,16 +159,8 @@ func (c *Contract) judge(k Case, source, target []Outcome, clock, approved bool)
 		name     string
 		outcomes []Outcome
 	}{{"source", source}, {"target", target}} {
-		for _, o := range side.outcomes {
-			if o.Setup != nil {
-				return skip(side.name + "_refused_fixture")
-			}
-			if !c.stored(k, o) {
-				return skip(side.name + "_changed_fixture")
-			}
-			if len(o.Results) == 0 || len(o.Results) != len(side.outcomes[0].Results) {
-				return skip("not_run")
-			}
+		if reason := c.unusable(k, side.name, side.outcomes); reason != "" {
+			return skip(reason)
 		}
 	}
 	left, right := results(source), results(target)
@@ -159,19 +182,9 @@ func (c *Contract) judge(k Case, source, target []Outcome, clock, approved bool)
 			return differ("target_value_outside_contract")
 		}
 	}
-	changing := func(outcomes []Outcome) bool {
-		for _, o := range outcomes[1:] {
-			for i, r := range o.Results {
-				if !c.alike(r, outcomes[0].Results[i]) {
-					return true
-				}
-			}
-		}
-		return false
-	}
 	declared := k.Masked[Return] != ""
-	moving := clock || changing(source)
-	if (moving || changing(target) || c.TargetClock && !c.sourceReadsClock()) && !declared {
+	moving := clock || c.changing(source)
+	if (moving || c.changing(target) || c.TargetClock && !c.sourceReadsClock()) && !declared {
 		return differ("undeclared_nondeterminism")
 	}
 	if declared && !moving {

@@ -37,7 +37,7 @@ var progCommands = map[string]struct {
 	"context":          {"OBJECT", progContext},
 	"lint":             {"OBJECT", progLint},
 	"compile":          {"OBJECT --config FILE", progCompile},
-	"test":             {"OBJECT --config FILE", progTest},
+	"test":             {"OBJECT --config FILE [--side source|target|both]", progTest},
 	"waive":            {"OBJECT (--branch ID | --nondeterministic CASE) --reason TEXT", progWaive},
 	"twin init":        {"--config FILE", progTwinInit},
 	"sandbox init":     {"--config FILE", progSandboxInit},

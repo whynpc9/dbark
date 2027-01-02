@@ -63,6 +63,9 @@ type Contract struct {
 	// all that it calls.
 	SourceClocks map[string]bool
 	TargetClock  bool
+	// Private keeps values and server messages out of every report, because
+	// the workspace may hold real rows.
+	Private bool
 	// The report binds to the exact target text and to both registrations.
 	TargetSHA256, Twin, Sandbox string
 }

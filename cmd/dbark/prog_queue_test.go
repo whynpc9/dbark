@@ -736,3 +736,34 @@ func TestProgQueueKeepsWhatNobodyCanCompile(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// Wrong or missing prerequisites of --side end before any connection.
+func TestProgTestSides(t *testing.T) {
+	q := startQueue(t, testkit.Build(t, "dbark"), map[string][]string{"a": nil})
+	writeFile(t, filepath.Join(q.agent.Dir, "sandbox.yaml"), []byte(sandboxOnly))
+	test := func(args ...string) testkit.Output {
+		return q.agent.CLI(t, append([]string{"test", "dbo.a", "--config", "sandbox.yaml"}, args...)...)
+	}
+	for _, side := range []string{"", "left", "Source", "both ", "source,target"} {
+		if out := test("--side", side); out.Code != 2 || out.Stdout != "" || !strings.Contains(out.Stderr, "--side must be") {
+			t.Errorf("%q: %+v", side, out)
+		}
+	}
+	if out := test("--side", "source"); out.Code != 3 || !strings.Contains(out.Stderr, "prog twin init") {
+		t.Errorf("source without a twin: %+v", out)
+	}
+	q.tested(t, "a", "")
+	id := q.ask(t, 0, "status").Items[0].ID
+	if out := test("--side", "target"); out.Code == 0 || strings.Contains(out.Stderr, "twin") {
+		t.Errorf("the target asks for the twin: %+v", out)
+	}
+	if out := test("--side", "source"); out.Code != 3 || !strings.Contains(out.Stderr, "prog twin init") {
+		t.Errorf("%+v", out)
+	}
+	if s := q.ask(t, 0, "status"); s.Items[0].State != "tested" {
+		t.Errorf("a refused diagnosis changed the state: %+v", s.Items[0])
+	}
+	if _, err := os.Stat(filepath.Join(q.dir, id, "results/diagnosis_source.json")); !os.IsNotExist(err) {
+		t.Error("a refused diagnosis left a report", err)
+	}
+}

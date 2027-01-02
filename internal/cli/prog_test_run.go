@@ -46,14 +46,25 @@ type testResult struct {
 	Report     string                     `json:"result_file"`
 }
 
+// both is the only mode whose result can become evidence.
+const both = "both"
+
 // progTest holds two credentials: the source twin and the sandbox. Neither
-// production nor the migration target can be reached from here.
+// production nor the migration target can be reached from here. With one side
+// selected it holds only that credential and never asks for the other side.
 func progTest(c *progCall) int {
 	path := c.flags.String("config", "", "migration YAML with a programs section")
+	side := c.flags.String("side", both, "source or target runs one side as a diagnosis, which never counts as a test")
 	if !c.parse(1, 1) || *path == "" {
 		return c.misuse()
 	}
-	cfg, err := config.LoadTests(*path)
+	load := map[string]func(string) (config.Config, error){both: config.LoadTests, difftest.SourceOnly: config.LoadTwin, difftest.TargetOnly: config.LoadSandbox}[*side]
+	if load == nil {
+		fmt.Fprintln(c.stderr, "--side must be source, target or both")
+		return Usage
+	}
+	onSource, onTarget := *side != difftest.TargetOnly, *side != difftest.SourceOnly
+	cfg, err := load(*path)
 	if err != nil {
 		fmt.Fprintln(c.stderr, err)
 		return Usage
@@ -71,30 +82,40 @@ func progTest(c *progCall) int {
 	if code, stop := c.unsupported(s); stop {
 		return code
 	}
-	checked, err := s.lint()
-	if err != nil {
-		return c.fail(err, Unsafe)
+	if *side == both {
+		checked, err := s.lint()
+		if err != nil {
+			return c.fail(err, Unsafe)
+		}
+		if checked.Status != "lint_ok" {
+			return c.lintResult(s, checked)
+		}
 	}
-	if checked.Status != "lint_ok" {
-		return c.lintResult(s, checked)
-	}
-	if s.registry == nil {
+	if onTarget && s.registry == nil {
 		return c.fail(sandbox.ErrNotAdmitted, Blocked)
 	}
-	if s.twin == nil {
+	if onSource && s.twin == nil {
 		return c.fail(twin.ErrNotRegistered, Blocked)
 	}
-	if !s.space.State.Reached(workspace.Compiled) {
+	if onTarget && !s.space.State.Reached(workspace.Compiled) {
 		fmt.Fprintf(c.stderr, "the object is %s (%s). Run prog compile first\n", s.space.State, s.space.Reason)
 		return Blocked
 	}
-	t, err := c.trial(s, cfg.Programs.Sandbox.Namespace)
+	// A diagnosis checks the text again as well, but records nothing. Text
+	// that is compiled by its evidence and fails now means forged evidence.
+	if *side == difftest.TargetOnly && s.check().Status != "lint_ok" {
+		return c.fail(artifact.ErrInvalid, Unsafe)
+	}
+	t, err := c.trial(s, cfg.Programs.Sandbox.Namespace, onTarget)
 	if err != nil {
 		return c.fail(err, Unsafe)
 	}
 	suite, waivers, err := s.suite(t.contract)
 	if err != nil {
 		return c.fail(err, Unsafe)
+	}
+	if *side != both {
+		return c.diagnose(s, t, cfg, suite, *side)
 	}
 	inputs := s.inputs
 	var report difftest.Report
@@ -124,10 +145,13 @@ func progTest(c *progCall) int {
 	return c.testResult(s, report)
 }
 
+// trialRunner is a sandbox that can be the target side.
+type trialRunner interface {
+	Trial(*difftest.Contract) difftest.Side
+}
+
 func (c *progCall) execute(ctx context.Context, s *subject, t trial, cfg config.Config, box sandbox.Target, suite difftest.Suite, w difftest.Waivers) (difftest.Report, error) {
-	runner, ok := box.(interface {
-		Trial(*difftest.Contract) difftest.Side
-	})
+	runner, ok := box.(trialRunner)
 	if !ok {
 		return difftest.Report{}, artifact.ErrInvalid
 	}
@@ -206,14 +230,21 @@ type trial struct {
 
 // trial follows every called routine, because a fixture also has to fill the
 // tables that only a callee reads.
-func (c *progCall) trial(s *subject, namespace string) (trial, error) {
+// Without the target it asks for no compiled object and no sandbox.
+func (c *progCall) trial(s *subject, namespace string, onTarget bool) (trial, error) {
 	t := trial{expected: twin.Expected{Inventory: s.root.Inventory}}
 	k, err := s.contract()
 	if err != nil {
 		return t, err
 	}
 	t.contract = k
-	if t.job, err = c.job(s, namespace); err != nil {
+	jobOf := func(from *subject) (sandbox.Job, error) {
+		if !onTarget {
+			return sandbox.Job{}, from.space.Workable()
+		}
+		return c.job(from, namespace)
+	}
+	if t.job, err = jobOf(s); err != nil {
 		return t, err
 	}
 	t.expected.Routines = []inventory.Object{s.space.Object}
@@ -252,7 +283,7 @@ func (c *progCall) trial(s *subject, namespace string) (trial, error) {
 	var follow func(from *subject) (bool, error)
 	// follow reports whether the source text or anything below reads a clock.
 	follow = func(from *subject) (bool, error) {
-		job, err := c.job(from, namespace)
+		job, err := jobOf(from)
 		if err != nil {
 			return false, err
 		}
@@ -265,6 +296,9 @@ func (c *progCall) trial(s *subject, namespace string) (trial, error) {
 			id := r.StableID
 			if _, seen := clock[id]; !seen {
 				clock[id] = true // holds while a cycle is open
+				if !s.root.Exists(id) {
+					return false, workspace.ErrNoWorkspace
+				}
 				// Another agent may hold it. Look at it without writing.
 				need, err := s.builder.peek(s.registry, s.twin, id)
 				if err != nil {
@@ -317,6 +351,7 @@ func (s *subject) contract() (*difftest.Contract, error) {
 		return nil, artifact.ErrInvalid
 	}
 	k := &difftest.Contract{StableID: o.StableID, Schema: o.Schema, Name: o.Name, Target: target.Name, TargetSHA256: s.inputs[workspace.InTarget],
+		Private: s.space.Privacy != nil && s.space.Privacy.Sensitive,
 		Returns: difftest.Field{Type: target.Returns.Type, Column: sig.Returns.Column()}}
 	if s.twin != nil {
 		k.Twin = s.twin.Hash

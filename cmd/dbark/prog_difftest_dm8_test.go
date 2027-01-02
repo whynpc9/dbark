@@ -197,6 +197,8 @@ func TestDifftestCorpusSQLServerDM8(t *testing.T) {
 	t.Logf("mutants per class: %v", classes)
 	d.claims(t)
 	d.together(t)
+	d.sides(t)
+	d.sensitive(t)
 	d.db.SQL(t, `USE twin35
 IF (SELECT COUNT(*) FROM dbo.Lines)<>2 OR (SELECT COUNT(*) FROM dbo.Audit)<>0 OR (SELECT COUNT(*) FROM sys.triggers WHERE is_disabled=1)<>0
   OR (SELECT COUNT(*) FROM sys.foreign_keys WHERE is_disabled=1 OR is_not_trusted=1)<>0 THROW 50001,'the twin changed',1`)
@@ -293,7 +295,9 @@ func (d *diffRun) together(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if len(finished) != len(corpus) || slices.Index(finished, "dbo.fn_open") < slices.Index(finished, "dbo.fn_net") || !waited {
+	// A caller may finish before the routine it needs is tested. Before that
+	// one is compiled, its own compile would have failed above.
+	if len(finished) != len(corpus) || !waited {
 		t.Fatalf("finished %v, waited %v", finished, waited)
 	}
 }
@@ -447,6 +451,15 @@ GO
 	if r := d.test(t, 6, age); r.reason("today") != "not_comparable nondeterminism_not_approved" || r.Reasons[0] != "cases_not_comparable" {
 		t.Fatalf("%+v", r)
 	}
+	// One side alone sees the clock too, and asks for no decision of a person.
+	if r := d.diagnose(t, 0, d.only("source"), "source", age); r.outcome("today") != "value" || r.State != "compiled" {
+		t.Fatalf("%+v", r)
+	}
+	suite(fixed, today)
+	if r := d.diagnose(t, 6, d.only("source"), "source", age); r.outcome("today") != "undeclared_nondeterminism" {
+		t.Fatalf("%+v", r)
+	}
+	suite(fixed, masked)
 	waive := func(code int, answer string, args ...string) {
 		t.Helper()
 		out := d.bin.RunTTY(t, d.dir, nil, "to confirm: ", answer, append([]string{"prog", "waive", age}, args...)...)

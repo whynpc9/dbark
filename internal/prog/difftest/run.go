@@ -40,18 +40,21 @@ type CaseResult struct {
 
 // Report is the content of results/test.json. It can hold fixture values.
 type Report struct {
-	FormatVersion int            `json:"format_version"`
-	Status        string         `json:"status"` // tested or test_failed
-	Rules         string         `json:"rules"`
-	StableID      string         `json:"stable_id"`
-	SourceSide    string         `json:"source_side"`
-	Twin          string         `json:"twin_registration_hash,omitempty"`
-	Sandbox       string         `json:"sandbox_registration_hash,omitempty"`
-	SourceSHA256  string         `json:"source_sha256"`
-	TargetSHA256  string         `json:"target_sha256"`
-	SuiteHash     string         `json:"test_suite_hash"`
-	ResultHash    string         `json:"test_result_hash"`
-	Counts        map[string]int `json:"counts"`
+	FormatVersion int    `json:"format_version"`
+	Status        string `json:"status"` // tested or test_failed
+	Rules         string `json:"rules"`
+	StableID      string `json:"stable_id"`
+	SourceSide    string `json:"source_side"`
+	Twin          string `json:"twin_registration_hash,omitempty"`
+	Sandbox       string `json:"sandbox_registration_hash,omitempty"`
+	SourceSHA256  string `json:"source_sha256"`
+	TargetSHA256  string `json:"target_sha256"`
+	SuiteHash     string `json:"test_suite_hash"`
+	ResultHash    string `json:"test_result_hash"`
+	// Withheld marks a sensitive workspace. Its report and result hash hold
+	// verdicts and kinds of results only.
+	Withheld bool           `json:"values_withheld,omitempty"`
+	Counts   map[string]int `json:"counts"`
 	// Reasons say why the object is not tested. Empty only on success.
 	Reasons  []string         `json:"reasons"`
 	Cases    []CaseResult     `json:"cases"`
@@ -65,7 +68,7 @@ func (r Report) Passed() bool { return r.Status == "tested" }
 // Run executes the suite. Without a valid suite it asks no server at all.
 func (c *Contract) Run(ctx context.Context, s Suite, w Waivers, source, target Side) (Report, error) {
 	r := Report{FormatVersion: ReportVersion, Status: "test_failed", Rules: Rules, StableID: c.StableID, SourceSide: SourceTwin,
-		Twin: c.Twin, Sandbox: c.Sandbox, SourceSHA256: c.Outline.SourceSHA256, TargetSHA256: c.TargetSHA256, SuiteHash: s.Hash, Counts: map[string]int{}, Reasons: []string{}, Cases: []CaseResult{}, Findings: s.Findings}
+		Twin: c.Twin, Sandbox: c.Sandbox, SourceSHA256: c.Outline.SourceSHA256, TargetSHA256: c.TargetSHA256, SuiteHash: s.Hash, Withheld: c.Private, Counts: map[string]int{}, Reasons: []string{}, Cases: []CaseResult{}, Findings: s.Findings}
 	r.Coverage = c.coverage(s.Cases, w)
 	if len(s.Findings) > 0 {
 		r.Reasons = append(r.Reasons, "invalid_suite")
@@ -167,6 +170,11 @@ func (c *Contract) observed(list []Outcome) []Observed {
 			}
 		}
 	}
+	if c.Private {
+		for i := range out {
+			out[i].Value, out[i].Message = "", ""
+		}
+	}
 	return out
 }
 
@@ -202,6 +210,7 @@ func (r *Report) seal() error {
 		Cases                                            []result
 		Coverage                                         Coverage
 		Findings                                         []lint.Finding
-	}{r.FormatVersion, r.Status, r.Rules, r.StableID, r.SourceSide, r.Twin, r.Sandbox, r.SourceSHA256, r.TargetSHA256, r.SuiteHash, r.Reasons, cases, r.Coverage, r.Findings})
+		Withheld                                         bool `json:",omitempty"`
+	}{r.FormatVersion, r.Status, r.Rules, r.StableID, r.SourceSide, r.Twin, r.Sandbox, r.SourceSHA256, r.TargetSHA256, r.SuiteHash, r.Reasons, cases, r.Coverage, r.Findings, r.Withheld})
 	return err
 }

@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -98,5 +99,25 @@ func (w *Workspace) Waivers() ([]byte, error) {
 
 // Waive replaces the recorded decisions.
 func (w *Workspace) Waive(data []byte) error {
-	return w.seal.commit(map[string][]byte{WaiverFile: data}, w.Meta)
+	return w.keep(WaiverFile, data)
+}
+
+// Diagnose stores what one side alone did. No evidence refers to this file,
+// and the report of a full test stays as it is.
+func (w *Workspace) Diagnose(side string, report any) error {
+	data, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return err
+	}
+	return w.keep(DiagnosisFile(side), append(data, '\n'))
+}
+
+// DiagnosisFile never equals the ResultFile of a stage.
+func DiagnosisFile(side string) string { return "results/diagnosis_" + side + ".json" }
+
+func (w *Workspace) keep(name string, data []byte) error {
+	if w.SamplesStale() {
+		return ErrStale
+	}
+	return w.seal.commit(w.cleanupOrphanSample(map[string][]byte{name: data}), w.Meta)
 }

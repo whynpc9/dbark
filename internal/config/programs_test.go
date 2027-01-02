@@ -61,6 +61,14 @@ func TestTwinAccount(t *testing.T) {
 	if c, err = config.LoadSandbox(path); err != nil || c.Programs.Twin != nil {
 		t.Fatal("the sandbox commands hold the twin", err)
 	}
+	c, err = config.LoadTwin(path)
+	if err != nil || c.Source.Credential != none || c.Target.Credential != none || c.Programs.Witness.Credential != none || c.Programs.Sandbox.Credential != none ||
+		c.Programs.Twin.Credential == none {
+		t.Fatal("source side credentials", err)
+	}
+	if _, err := config.LoadTwin(write(t, path, minimal+programs)); err == nil {
+		t.Fatal("no twin")
+	}
 	if _, err := config.LoadTests(write(t, path, minimal+programs)); err == nil {
 		t.Fatal("no twin")
 	}
