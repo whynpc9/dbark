@@ -129,7 +129,7 @@ func TestTriggerProgramsSQLServerDM8(t *testing.T) {
 	for _, z := range triggerCases39 {
 		objects = append(objects, z.name)
 	}
-	f := programSetupObjects(t, base+triggerSchema39, 9, 9, objects...)
+	f := programSetupObjects(t, programSetupSpec{source: base + triggerSchema39, tables: 9, exclusions: 9, twin: true, objects: objects})
 	p := f.data.plan
 	if p.DeferredTriggers == nil || len(p.DeferredTriggers.Items) != len(triggerCases39) || len(p.Views()) != 1 {
 		t.Fatal("unproved deferrals")
