@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/whynpc9/dbark/internal/artifact"
@@ -285,4 +286,41 @@ func TestChangedRecords(t *testing.T) {
 	if _, err := Load(root); !errors.Is(err, artifact.ErrInvalid) {
 		t.Error("renamed record", err)
 	}
+}
+
+// Status and lint load the registry while another agent compiles.
+func TestLoadWhileRecordsChange(t *testing.T) {
+	r, g := start(t)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 60 {
+			if _, err := g.put(Record{StableID: "f", Kind: Function, Name: "f", SQLSHA256: "x", PhysicalID: int64(i)}); err != nil {
+				t.Error(err)
+			}
+			if i%3 == 0 {
+				if err := g.forget("f"); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+	}()
+	var readers sync.WaitGroup
+	for range 8 {
+		readers.Go(func() {
+			for {
+				if _, err := Load(r); err != nil {
+					t.Error("a reader met a writer: ", err)
+					return
+				}
+				select {
+				case <-done:
+					return
+				default:
+				}
+			}
+		})
+	}
+	readers.Wait()
+	<-done
 }

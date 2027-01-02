@@ -107,7 +107,7 @@ func (v *survey) look(item triage.Item) (queue.Entry, error) {
 	s, err := v.builder.peek(v.registry, item.StableID)
 	switch {
 	case errors.Is(err, progctx.ErrTooLarge):
-		e.Blockers = []progctx.Blocker{{Reason: "context_too_large"}}
+		e.Blockers, e.Holder = []progctx.Blocker{{Reason: "context_too_large"}}, v.root.Holder(item.StableID)
 		return e, nil
 	case errors.Is(err, artifact.ErrInvalid), errors.Is(err, workspace.ErrTooLarge):
 		e.Invalid, e.State, e.Reason, e.Holder = true, workspace.Pending, "invalid_files", v.root.Holder(item.StableID)

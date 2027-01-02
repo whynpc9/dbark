@@ -166,3 +166,44 @@ func TestReadersNeedNoLock(t *testing.T) {
 		t.Fatal("tampering not seen", err)
 	}
 }
+
+// An agent may save its file by renaming while somebody asks for the status.
+func TestAgentFileReplacedWhileRead(t *testing.T) {
+	r, o := start(t)
+	w, err := r.Workspace(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	dir := filepath.Join(r.Dir, o.StableID)
+	save := func() error {
+		temp := filepath.Join(dir, "draft.tmp")
+		return errors.Join(os.WriteFile(temp, []byte("x"), 0644), os.Rename(temp, filepath.Join(dir, TargetFile)))
+	}
+	if err := save(); err != nil {
+		t.Fatal(err)
+	}
+	wg.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				if err := save(); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}
+	})
+	for range 20000 {
+		if data, err := w.Agent(TargetFile); err != nil || string(data) != "x" {
+			t.Error(data, err)
+			break
+		}
+	}
+	close(stop)
+	wg.Wait()
+}

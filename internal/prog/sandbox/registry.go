@@ -138,7 +138,7 @@ func Load(r *workspace.Root) (*Registry, error) {
 }
 
 func (g *Registry) decode(name string, v any) error {
-	data, err := artifact.ReadPrivateAt(g.root, name, 1<<20)
+	data, err := workspace.ReadOwned(g.root, name)
 	if err != nil {
 		return err
 	}

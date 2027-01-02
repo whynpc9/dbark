@@ -83,7 +83,7 @@ type sealed struct {
 func open[T any](root *os.Root, name, kind string, owned func(string) bool, data *T) (*sealed, error) {
 	var last []byte
 	for range 100 {
-		text, err := readManifest(root, name)
+		text, err := ReadOwned(root, name)
 		if err != nil || last != nil && string(text) == string(last) {
 			break
 		}
@@ -100,9 +100,10 @@ func open[T any](root *os.Root, name, kind string, owned func(string) bool, data
 	return nil, artifact.ErrInvalid
 }
 
-// readManifest tries again because the file can be replaced while it is read.
-func readManifest(root *os.Root, name string) (text []byte, err error) {
-	for range 5 {
+// ReadOwned reads a file that dbark replaces as a whole. It tries again,
+// because another command can do that in the middle of the checks.
+func ReadOwned(root *os.Root, name string) (text []byte, err error) {
+	for range 20 {
 		if text, err = artifact.ReadPrivateAt(root, name, catalog.MaxBytes); err == nil || errors.Is(err, os.ErrNotExist) {
 			break
 		}
@@ -329,8 +330,20 @@ func replace(root *os.Root, file string, data []byte) error {
 }
 
 // readAgent reads a file that the agent owns. Its mode may be anything, but
-// it must be a plain file in the workspace itself.
-func readAgent(root *os.Root, name string, limit int64) ([]byte, error) {
+// it must be a plain file in the workspace itself. Editors often save by
+// renaming, so a file that was just replaced is looked at again.
+func readAgent(root *os.Root, name string, limit int64) (data []byte, err error) {
+	for range 20 {
+		if data, err = readAgentOnce(root, name, limit); !errors.Is(err, errReplaced) {
+			return data, err
+		}
+	}
+	return nil, artifact.ErrInvalid
+}
+
+var errReplaced = errors.New("file was replaced while it was opened")
+
+func readAgentOnce(root *os.Root, name string, limit int64) ([]byte, error) {
 	st, err := root.Lstat(name)
 	if err != nil {
 		return nil, err
@@ -347,7 +360,7 @@ func readAgent(root *os.Root, name string, limit int64) ([]byte, error) {
 	}
 	defer f.Close()
 	if now, err := f.Stat(); err != nil || !os.SameFile(st, now) {
-		return nil, artifact.ErrInvalid
+		return nil, errReplaced
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err == nil && int64(len(data)) > limit {
