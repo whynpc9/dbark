@@ -196,7 +196,8 @@ func TestProgCorpusSQLServerDM8(t *testing.T) {
 	d.db.SQL(t, `USE twin35
 IF (SELECT COUNT(*) FROM dbo.Lines)<>2 OR (SELECT COUNT(*) FROM dbo.Audit)<>0 OR (SELECT COUNT(*) FROM sys.triggers WHERE is_disabled=1)<>0
   OR (SELECT COUNT(*) FROM sys.foreign_keys WHERE is_disabled=1 OR is_not_trusted=1)<>0 THROW 50001,'the twin changed',1`)
-	d.dm.AssertSQL(t, `(SELECT COUNT(*) FROM "DBARK_SANDBOX"."Lines")=0`)
+	// One case wrote the largest identity value. The next one starts over.
+	d.dm.AssertSQL(t, `(SELECT COUNT(*) FROM "DBARK_SANDBOX"."Lines")=0 AND IDENT_CURRENT('DBARK_SANDBOX.Lines')=1`)
 }
 
 type wireType struct {
@@ -458,7 +459,8 @@ GO
 	d.dm.Admin(t, `CREATE TABLE "DBARK_SANDBOX"."FOREIGN"(A INT);`)
 	refused(3, d.a, "did not register", "test", age)
 	d.dm.Admin(t, `DROP TABLE "DBARK_SANDBOX"."FOREIGN";`)
-	d.dm.Admin(t, `CREATE OR REPLACE FUNCTION "DBARK_SANDBOX"."fn_age"(BORN TIMESTAMP(3), NOW TIMESTAMP(3)) RETURN INT AS BEGIN RETURN 2; END;`)
+	d.dm.Admin(t, `CREATE OR REPLACE FUNCTION "DBARK_SANDBOX"."fn_age"(BORN TIMESTAMP(3), NOW TIMESTAMP(3)) RETURN INT AS BEGIN RETURN 2; END;
+/`)
 	refused(3, d.a, "prog compile again", "test", age)
 	d.compile(t, age, goodAge)
 	d.test(t, 0, age)

@@ -43,3 +43,30 @@ func TestProgramAccounts(t *testing.T) {
 		}
 	}
 }
+
+func TestTwinAccount(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	none := config.Credential{}
+	twin := programs + "  twin: {dsn_file: twin, ca_file: ca.pem}\n"
+	c, err := config.Load(write(t, path, minimal+twin))
+	if err != nil || c.Programs.Twin == nil || c.Programs.Twin.File != filepath.Join(filepath.Dir(path), "twin") || c.Programs.Twin.CAFile != filepath.Join(filepath.Dir(path), "ca.pem") {
+		t.Fatal(err, c.Programs)
+	}
+	// A test holds the two accounts that run code, and nothing else.
+	c, err = config.LoadTests(path)
+	if err != nil || c.Source.Credential != none || c.Target.Credential != none || c.Programs.Witness.Credential != none ||
+		c.Programs.Twin.Credential == none || c.Programs.Sandbox.Credential == none {
+		t.Fatal("test credentials", err)
+	}
+	if c, err = config.LoadSandbox(path); err != nil || c.Programs.Twin != nil {
+		t.Fatal("the sandbox commands hold the twin", err)
+	}
+	if _, err := config.LoadTests(write(t, path, minimal+programs)); err == nil {
+		t.Fatal("no twin")
+	}
+	for _, bad := range []string{"{ca_file: x}", "{dsn_env: A, dsn_file: b}", "{dsn_env: 'sqlserver://u:NEVER_LOG@h'}", "{dsn_file: 'sqlserver://u:NEVER_LOG@h'}", "{dsn_env: A, namespace: B}"} {
+		if _, err := config.Load(write(t, path, minimal+programs+"  twin: "+bad+"\n")); err == nil || strings.Contains(err.Error(), "NEVER_LOG") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}
