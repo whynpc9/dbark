@@ -287,6 +287,46 @@ func TestProgQueueConfirmsAgainstTheLatestCompile(t *testing.T) {
 	if _, err := sandbox.Register(root, sandbox.Registration{ProfileID: root.ProfileID, Identity: sandbox.Identity{Namespace: "BOX", Settings: map[string]string{}}}); err != nil {
 		t.Fatal(err)
 	}
+	got := q.nextAfter(t, func() { q.compiled(t, "a", "") })
+	if gate, more := workspace.Compiled.NextGate(); more {
+		if got.State != "compiled" || got.Gate != gate.Name {
+			t.Errorf("expected the gate after compile, got %s (%s)", got.Gate, got.Reason)
+		}
+	} else if got.Name != "[dbo].[b]" {
+		t.Errorf("expected the newly unblocked caller, got %s: %s (%s)", got.Status, got.Name, got.Reason)
+	}
+}
+
+func TestProgQueueRechecksCompletedCallers(t *testing.T) {
+	q := startQueue(t, testkit.Build(t, "dbark"), map[string][]string{"a": nil, "b": {"a"}})
+	q.compiled(t, "a", "")
+	q.compiled(t, "b", "", "a")
+	if got := q.ask(t, 0, "next"); got.Status != "queue_done" {
+		t.Fatalf("expected a finished queue before recompilation, got %+v", got)
+	}
+	got := q.nextAfter(t, func() { q.compiled(t, "a", "") })
+	if got.Status != "claimed" || got.Name != "[dbo].[b]" || got.State != "lint_ok" || got.Reason != "dependencies_changed" || got.Gate != "compile" {
+		t.Fatalf("expected to recompile the caller, got %+v", got)
+	}
+}
+
+func TestProgQueueRechecksReleasedClaims(t *testing.T) {
+	q := startQueue(t, testkit.Build(t, "dbark"), map[string][]string{"a": nil})
+	first := q.ask(t, 0, "next")
+	got := q.nextAfter(t, func() { q.ask(t, 0, "release", first.ID, "--claim", first.Claim) })
+	if got.Status != "claimed" || got.ID != first.ID || got.ClaimID == first.ClaimID {
+		t.Fatalf("expected to claim the released object, got %+v", got)
+	}
+}
+
+// Hold next at the queue lock until another command has changed the queue.
+func (q *queueRun) nextAfter(t *testing.T, change func()) queueAnswer {
+	t.Helper()
+	root, err := workspace.Open(q.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
 	set, err := locks.Open(root.FS())
 	if err != nil {
 		t.Fatal(err)
@@ -296,8 +336,6 @@ func TestProgQueueConfirmsAgainstTheLatestCompile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Stop next between the initial survey and the locked confirmation.
-	// The other writer finishes a compile while next waits for the queue.
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, string(q.agent.Binary), "prog", "next", "--dir", q.dir, "--json")
@@ -319,22 +357,16 @@ func TestProgQueueConfirmsAgainstTheLatestCompile(t *testing.T) {
 	if line, err := bufio.NewReader(stderr).ReadString('\n'); err != nil || !strings.Contains(line, "waiting for another dbark command") {
 		t.Fatalf("next did not wait: %q %v", line, err)
 	}
-	q.compiled(t, "a", "")
+	change()
 	set.Release(locks.Queue)
 	if err := cmd.Wait(); err != nil {
-		t.Fatal(err)
+		t.Fatalf("next: %v, got %s", err, out.Bytes())
 	}
 	var got queueAnswer
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if gate, more := workspace.Compiled.NextGate(); more {
-		if got.State != "compiled" || got.Gate != gate.Name {
-			t.Errorf("expected the gate after compile, got %s (%s)", got.Gate, got.Reason)
-		}
-	} else if got.Name != "[dbo].[b]" {
-		t.Errorf("expected the newly unblocked caller, got %s: %s (%s)", got.Status, got.Name, got.Reason)
-	}
+	return got
 }
 
 // Real processes race for the same objects, over and over.

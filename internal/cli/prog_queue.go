@@ -182,9 +182,8 @@ type nextResult struct {
 	Release  string         `json:"release_command"`
 }
 
-// progNext hands one object to the calling agent. The long look at all
-// objects runs without the queue lock. What it found is checked again under
-// the lock, so no two calls can take the same object.
+// progNext hands one object to the calling agent. Survey optimistically
+// outside the queue lock so agents can scan large runs in parallel.
 func progNext(c *progCall) int {
 	name := c.flags.String("as", "agent", "name that other people see")
 	if !c.parse(0, 1) || !plainText(*name) || len(*name) > 64 || c.claim != "" {
@@ -232,33 +231,30 @@ func progNext(c *progCall) int {
 	if err := c.lock(locks.Queue, locks.Exclusive); err != nil {
 		return c.fail(err, Unsafe)
 	}
-	busy := 0
-	// Confirming a candidate may make a later caller ready in this pass.
-	for _, id := range v.All() {
-		if v.Place(id) != queue.Ready {
-			continue
-		}
-		if err := c.locks.Acquire(c.ctx, id, locks.Exclusive, 0, nil); err != nil {
-			var b *locks.BusyError
-			if !errors.As(err, &b) {
-				return c.fail(err, Unsafe)
-			}
-			busy++ // somebody works on it without a claim
-			continue
-		}
-		if err := v.confirm(id); err != nil {
-			return c.fail(err, Unsafe)
-		}
-		if v.Place(id) == queue.Ready {
-			return c.take(v, id, *name)
-		}
-		c.locks.Release(id)
+	if id, _, err := c.lockReady(v); err != nil {
+		return c.fail(err, Unsafe)
+	} else if id != "" {
+		return c.take(v, id, *name)
+	}
+	// A release or recompile while we waited may have made even a finished
+	// object ready. Before reporting an empty queue, re-derive every entry
+	// under the queue lock and try once more with the new registry.
+	v, err = c.survey(root)
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	id, busy, err := c.lockReady(v)
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	if id != "" {
+		return c.take(v, id, *name)
 	}
 	// Nothing to hand out. The exit code says whether waiting can help.
 	counts := v.counts()
 	status, code := "queue_done", OK
 	switch {
-	case busy > 0 || counts[queue.Claimed] > 0:
+	case busy || counts[queue.Claimed] > 0:
 		status, code = "queue_waiting", Recoverable
 	case counts[queue.Invalid] > 0:
 		status, code = "queue_blocked", Unsafe
@@ -269,6 +265,34 @@ func progNext(c *progCall) int {
 		Status string              `json:"status"`
 		Queue  map[queue.Place]int `json:"queue"`
 	}{status, counts}, status+": "+countText(counts), code)
+}
+
+// lockReady leaves the first confirmed candidate locked for take. If none
+// is available, busy says whether another writer held a workspace lock.
+func (c *progCall) lockReady(v *survey) (string, bool, error) {
+	busy := false
+	// Confirming a candidate may make a later caller ready in this pass.
+	for _, id := range v.All() {
+		if v.Place(id) != queue.Ready {
+			continue
+		}
+		if err := c.locks.Acquire(c.ctx, id, locks.Exclusive, 0, nil); err != nil {
+			var b *locks.BusyError
+			if !errors.As(err, &b) {
+				return "", false, err
+			}
+			busy = true
+			continue
+		}
+		if err := v.confirm(id); err != nil {
+			return "", false, err
+		}
+		if v.Place(id) == queue.Ready {
+			return id, false, nil
+		}
+		c.locks.Release(id)
+	}
+	return "", busy, nil
 }
 
 // A compile may have finished since the survey. Under the workspace lock,
