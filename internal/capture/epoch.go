@@ -258,21 +258,28 @@ func matchLiveInventory(p plan.Plan, live catalog.Inventory) (catalog.Inventory,
 	if live.InventoryHash == p.InventoryHash {
 		return live, nil
 	}
-	if p.PostgresSource() || p.FormatVersion != plan.ViewVersion || live.FormatVersion != catalog.ViewVersion || !live.Complete {
+	if p.PostgresSource() || p.DeferredTriggers != nil || live.FormatVersion != catalog.ViewVersion || !live.Complete ||
+		p.FormatVersion != plan.ViewVersion && p.FormatVersion != plan.CrossVersion && p.FormatVersion != plan.OceanBaseVersion {
 		return catalog.Inventory{}, artifact.ErrInvalid
 	}
 	// Only a pre-deferral, explicitly excluded SQL trigger could have
 	// recorded INSERTED/DELETED as a plain anonymous expression. A new
 	// deferral must never consume this weaker representation.
 	legacy := make(map[string]bool)
-	if p.DeferredTriggers == nil {
-		for _, o := range p.Objects {
-			if o.Kind == "sql_trigger" && o.Decision == plan.Excluded && o.Exclusion != nil && o.Exclusion.Approved &&
-				slices.Contains(o.Dependencies, catalog.Dependency{Kind: "expression"}) &&
-				!slices.Contains(o.Dependencies, catalog.Dependency{Kind: catalog.TriggerTransition}) {
-				legacy[o.StableID] = true
+	for _, o := range p.Objects {
+		if o.Kind != "sql_trigger" || o.Decision != plan.Excluded || o.Exclusion == nil || !o.Exclusion.Approved ||
+			!slices.Contains(o.Dependencies, catalog.Dependency{Kind: "expression"}) ||
+			slices.Contains(o.Dependencies, catalog.Dependency{Kind: catalog.TriggerTransition}) {
+			continue
+		}
+		if len(legacy) == 0 {
+			// Verify the complete original scope, exclusion hashes and
+			// blocked-parent rules before any legacy trigger projection.
+			if _, err := p.Embedded(p.PlanHash); err != nil {
+				return catalog.Inventory{}, artifact.ErrInvalid
 			}
 		}
+		legacy[o.StableID] = true
 	}
 	changed := false
 	for _, o := range live.Objects {
@@ -290,6 +297,12 @@ func matchLiveInventory(p plan.Plan, live catalog.Inventory) (catalog.Inventory,
 		if inv, err := catalog.Seal(live.Snapshot); err == nil && inv.InventoryHash == p.InventoryHash {
 			return inv, nil
 		}
+	}
+	// SQL Server -> KingbaseES v13 and OceanBase v14 also inspected
+	// SQL Server catalog v5. Only the local trigger rows were new there.
+	// Never erase a view binding on those routes.
+	if p.FormatVersion != plan.ViewVersion {
+		return catalog.Inventory{}, artifact.ErrInvalid
 	}
 	clear(legacy)
 	for _, o := range p.Objects {
