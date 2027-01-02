@@ -10,6 +10,8 @@
 
 操作员使用受信二进制和配置，独立保管源端凭据和 `security.encryption_key_env` 指定的工件主密钥。双侧测试和部署审批复测还需沙箱凭据。不要把源端凭据、审批私钥或主密钥交给代理，也不要从可由代理改写的工作区选择配置。普通孪生测试、离线状态和审阅均不需要这些秘密。
 
+`readonly approve` 和 `test --side source --production-readonly` 可以共用一份仅提供源端凭据的配置。保留 `target.kind`、`target.namespace` 等计划信息，可省略目标凭据及整个 `programs` 段。若提供了其他账号的声明，仍会检查凭据格式。双侧测试和部署复测须恢复沙箱及见证账号的配置，运行时只解析源端与沙箱的凭据。
+
 ```sh
 dbark prog readonly approve dbo.pure40 --config migration.yaml \
   --approver reviewer --reason "仅核对已审核的合成用例"

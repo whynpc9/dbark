@@ -183,6 +183,29 @@ func (r *readonlyRun) tested(t *testing.T, approval string) string {
 	return report.ResultHash
 }
 
+// A dedicated operator file need not declare the twin or either target
+// account. The same permission must work later with the sandbox restored.
+func (r *readonlyRun) approveSourceOnly(t *testing.T, answer func() string) string {
+	t.Helper()
+	path := filepath.Join(r.dir, "migration.yaml")
+	original := readFile(t, path)
+	thin := strings.NewReplacer(progAccounts, "", "dsn_env: DST35, ", "").Replace(original)
+	if strings.Contains(thin, "programs:") || strings.Contains(thin, "DST35") {
+		t.Fatal("expected a source-only operator file")
+	}
+	writeFile(t, path, []byte(thin))
+	defer writeFile(t, path, []byte(original))
+	one := *r
+	one.operator.Env = []string{"SRC35=" + r.reader, "KEY35=" + r.key, "BOX35=", "WIT35=", "DST35=", "TWIN35="}
+	approval := one.approve(t, 0, answer)
+	out := one.command(t, one.operator, 0, "test", readonlyObject, "--production-readonly", "--side", "source")
+	if !strings.Contains(out.Stdout, approval) || !strings.Contains(out.Stdout, difftest.ProductionReadonly) {
+		t.Fatal("source-only authorization missing")
+	}
+	one.command(t, one.operator, 7, "test", readonlyObject, "--production-readonly")
+	return approval
+}
+
 func TestReadonlySQLServerDM8(t *testing.T) {
 	r := startReadonly(t)
 	const object = readonlyObject
@@ -229,7 +252,7 @@ func TestReadonlySQLServerDM8(t *testing.T) {
 	}
 	r.compile(t, object, readonlyTarget)
 	test(r.operator, 7, "both")
-	approval := r.approve(t, 0, answer)
+	approval := r.approveSourceOnly(t, answer)
 	r.command(t, r.operator, 7, "test", object, "--production-readonly", "--claim", "not-a-claim")
 	r.a.Write(t, "dbo.other40", "tests/basic.yaml", strings.Replace(readonlyCases, object, "dbo.other40", 1))
 	for _, name := range []string{"dbo.other40", "dbo.read40", "dbo.write40"} {

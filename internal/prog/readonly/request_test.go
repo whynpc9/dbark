@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
 	"testing"
 
@@ -17,7 +18,7 @@ import (
 	"github.com/whynpc9/dbark/internal/source"
 )
 
-func requestFor(t *testing.T, inv inventory.Inventory, k *difftest.Contract) (Request, difftest.Call) {
+func suiteFor(t *testing.T, k *difftest.Contract) (difftest.Suite, workspace.Inputs) {
 	t.Helper()
 	text := []byte("format_version: 1\nobject: " + k.Schema + "." + k.Name + "\ncases:\n- name: simple\n  call: {arguments: {x: 7}}\n  observe: {return: true}\n")
 	suite := k.Parse(map[string][]byte{"tests/one.yaml": text}, nil, artifact.SHA256(text))
@@ -25,12 +26,44 @@ func requestFor(t *testing.T, inv inventory.Inventory, k *difftest.Contract) (Re
 		t.Fatal("could not parse test cases")
 	}
 	inputs := workspace.Inputs{workspace.InSource: k.Outline.SourceSHA256, workspace.InTests: suite.Hash, workspace.InTestRules: difftest.Rules}
+	return suite, inputs
+}
+
+func requestFor(t *testing.T, inv inventory.Inventory, k *difftest.Contract) (Request, difftest.Call) {
+	t.Helper()
+	suite, inputs := suiteFor(t, k)
 	r, err := Prepare("run40", artifact.SHA256([]byte("plan40")), inv, inputs, k, suite)
 	if err != nil {
 		t.Fatal("preparing request", err)
 	}
 	c := suite.Cases[0]
 	return r, difftest.Call{Arguments: c.Arguments, Omitted: c.Omitted, Rows: c.Rows}
+}
+
+func TestApprovalTracksEveryTestGateInput(t *testing.T) {
+	inv, k := sqlObjects(t)
+	suite, in := suiteFor(t, k)
+	prepare := func(in workspace.Inputs) (Request, error) {
+		return Prepare("run40", artifact.SHA256([]byte("plan40")), inv, in, k, suite)
+	}
+	base, err := prepare(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Derive this list from the gate so that new dependency evidence is
+	// covered without adding another, parallel list in the runner.
+	for key := range workspace.StageInputs("test", in) {
+		changed := maps.Clone(in)
+		changed[key] = artifact.SHA256([]byte("changed"))
+		next, err := prepare(changed)
+		same := err == nil && next.binding == base.binding
+		// The previous test's route and authorization are independent of
+		// a new decision, which always authorizes only the production side.
+		previous := key == workspace.InSourceSide || key == workspace.InTwin || key == workspace.InReadonlyApproval
+		if same != previous {
+			t.Errorf("unexpected authorization binding for %s", key)
+		}
+	}
 }
 
 func sqlObjects(t *testing.T) (inventory.Inventory, *difftest.Contract) {

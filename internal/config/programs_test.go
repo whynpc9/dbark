@@ -132,7 +132,22 @@ func TestReadonlyProgramAccounts(t *testing.T) {
 			t.Fatal("normal test route exposed production or lost its twin requirement")
 		}
 	}
-	if _, err := config.LoadReadonlyTests(write(t, path, text), false); err == nil {
-		t.Fatal("missing programs section")
+	thin := strings.Replace(text, "dsn_file: missing-target, ", "", 1)
+	for _, section := range []string{"", "programs: {}\n", "programs:\n  twin: {dsn_file: unused}\n", "programs:\n  sandbox: {namespace: BOX}\n"} {
+		c, err := config.LoadReadonlyTests(write(t, path, thin+section), false)
+		if err != nil || c.Source.File != filepath.Join(filepath.Dir(path), "missing-source") || c.Target.Credential != none ||
+			c.Programs != nil && (c.Programs.Twin != nil || c.Programs.Sandbox.Credential != none || c.Programs.Witness.Credential != none) {
+			t.Fatal("production diagnosis required a target account", err)
+		}
+		if _, err := config.LoadReadonlyTests(path, true); err == nil {
+			t.Fatal("production comparison without sandbox")
+		}
+	}
+	for _, bad := range []string{
+		"sandbox: {dsn_file: 'dm://u:NEVER_LOG@h'}", "witness: {dsn_file: x, dsn_env: W}", "twin: {dsn_env: 'sqlserver://u:NEVER_LOG@h'}",
+	} {
+		if _, err := config.LoadReadonlyTests(write(t, path, thin+"programs:\n  "+bad+"\n"), false); err == nil || strings.Contains(err.Error(), "NEVER_LOG") {
+			t.Fatal("invalid unused credential accepted or disclosed")
+		}
 	}
 }

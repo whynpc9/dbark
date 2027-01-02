@@ -139,7 +139,11 @@ func progTest(c *progCall) int {
 			return c.fail(artifact.ErrInvalid, Unsafe)
 		}
 	}
-	t, err := c.trial(s, cfg.Programs.Sandbox.Namespace, onTarget)
+	var namespace string
+	if onTarget {
+		namespace = cfg.Programs.Sandbox.Namespace
+	}
+	t, err := c.trial(s, namespace, onTarget)
 	if err != nil {
 		if *production {
 			return c.refuseReadonly(err)

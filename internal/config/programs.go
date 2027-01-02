@@ -77,18 +77,22 @@ func LoadTwin(path string) (Config, error) {
 // Leave the source credential unopened until the local approval is verified.
 // Neither a twin nor a witness nor the migration account can be used here.
 func LoadReadonlyTests(path string, withSandbox bool) (Config, error) {
-	c, err := load(path, programSource)
+	mode := programSourceOnly
+	if withSandbox {
+		mode = programSource
+	}
+	c, err := load(path, mode)
 	if err != nil {
 		return Config{}, err
 	}
 	if c.Programs == nil {
-		return Config{}, errPrograms
+		if withSandbox {
+			return Config{}, errPrograms
+		}
+		return c, nil
 	}
 	c.Programs.Twin = nil
 	c.Programs.Witness.Credential = Credential{}
-	if !withSandbox {
-		c.Programs.Sandbox.Credential = Credential{}
-	}
 	return c, nil
 }
 
@@ -125,7 +129,7 @@ func (p *Programs) validate(dir, target string, secrets access) error {
 			t.CAFile = filepath.Join(dir, t.CAFile)
 		}
 	}
-	if secrets == twinOnly {
+	if secrets == twinOnly || secrets == programSourceOnly {
 		// Neither target account is required. Still reject malformed or
 		// inline credentials if the operator supplied a shared config.
 		if p.Sandbox.withhold() != nil || p.Witness.withhold() != nil {
