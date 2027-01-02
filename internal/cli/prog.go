@@ -139,6 +139,7 @@ func (c *progCall) fail(err error, fallback int) int {
 		code int
 	}{
 		{workspace.ErrAmbiguous, Usage}, {workspace.ErrNotInspected, Blocked}, {workspace.ErrNotTriaged, Blocked}, {workspace.ErrNotBound, Blocked},
+		{workspace.ErrTooLarge, fallback},
 		{workspace.ErrNoWorkspace, Blocked}, {workspace.ErrStale, Blocked}, {workspace.ErrSensitivePermissions, Unsafe}, {progctx.ErrTooLarge, Blocked}, {inventory.ErrUnsupportedSource, Blocked},
 		{samples.ErrNoRelations, Blocked}, {samples.ErrLimit, Blocked},
 		{sandbox.ErrBreached, Unsafe}, {sandbox.ErrUnknown, Unknown}, {sandbox.ErrNotAdmitted, Blocked}, {sandbox.ErrInUse, Blocked},

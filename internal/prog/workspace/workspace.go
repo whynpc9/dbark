@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/samples"
 	"github.com/whynpc9/dbark/internal/prog/secretscan"
@@ -303,20 +304,33 @@ func (e *VerdictError) Error() string {
 	return "triage verdict " + string(e.Item.Verdict) + ": " + strings.Join(e.Item.Reasons, ", ")
 }
 
+// encodeReport checks the exact bytes the workspace will have to read back
+// before Record can change the evidence of this or any later stage.
+func encodeReport(report any) ([]byte, error) {
+	text, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if len(text) >= catalog.MaxBytes { // reserve the final newline
+		return nil, ErrTooLarge
+	}
+	return append(text, '\n'), nil
+}
+
 // Record stores the outcome of a stage together with its report. Evidence of
 // later stages is dropped unless this only repeats the recorded outcome.
 func (w *Workspace) Record(name string, passed bool, in Inputs, report any) error {
 	if w.SamplesStale() {
 		return ErrStale
 	}
-	text, err := json.MarshalIndent(report, "", "  ")
+	text, err := encodeReport(report)
 	if err != nil {
 		return err
 	}
 	s := stage(name)
 	old, ran := w.Evidence[name]
 	same := ran && old.Passed == passed && s.changed(old, in) == ""
-	files := map[string][]byte{ResultFile(name): append(text, '\n')}
+	files := map[string][]byte{ResultFile(name): text}
 	w.Evidence[name] = Evidence{Passed: passed, Inputs: s.bind(in), Result: ResultFile(name), At: time.Now().UTC().Truncate(time.Second)}
 	later := false
 	for _, other := range Stages {

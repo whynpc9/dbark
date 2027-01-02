@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -105,11 +104,11 @@ func (w *Workspace) Waive(data []byte) error {
 // Diagnose stores what one side alone did. No evidence refers to this file,
 // and the report of a full test stays as it is.
 func (w *Workspace) Diagnose(side string, report any) error {
-	data, err := json.MarshalIndent(report, "", "  ")
+	data, err := encodeReport(report)
 	if err != nil {
 		return err
 	}
-	return w.keep(DiagnosisFile(side), append(data, '\n'))
+	return w.keep(DiagnosisFile(side), data)
 }
 
 // DiagnosisFile never equals the ResultFile of a stage.

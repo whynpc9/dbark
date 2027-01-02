@@ -131,6 +131,68 @@ func TestStatesFollowTheInputs(t *testing.T) {
 	}
 }
 
+func TestOversizeReportPreservesEvidence(t *testing.T) {
+	r, o := start(t)
+	w, err := r.Workspace(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	in := Inputs{InTarget: "hash"}
+	for _, name := range []string{"lint", "compile", "test"} {
+		if err := w.Record(name, true, in, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := w.seal.Hash
+	// Each '<' escapes to six bytes. The quotes exactly fill the limit,
+	// so it is the final newline that would make this file unreadable.
+	large := strings.Repeat("<", (catalog.MaxBytes-2)/6) + strings.Repeat("x", (catalog.MaxBytes-2)%6)
+	if err := w.Record("test", false, in, large); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("oversize report: %v", err)
+	}
+	if w.seal.Hash != before || w.State != Tested || !w.Evidence["test"].Passed {
+		t.Fatal("oversize report changed the seal or current evidence")
+	}
+	again, err := r.Workspace(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	if got, err := again.Read(ResultFile("test")); err != nil || string(got) != "\"test\"\n" || again.seal.Hash != before {
+		t.Fatalf("previous result lost after reopen: %v", err)
+	}
+}
+
+func TestSealRejectsOversizeBatchBeforePublishing(t *testing.T) {
+	r, o := start(t)
+	w, err := r.Workspace(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	before := w.seal.Hash
+	files := map[string][]byte{
+		SourceFile:              []byte("changed"),
+		ContextFile:             nil,
+		DiagnosisFile("source"): make([]byte, catalog.MaxBytes+1),
+	}
+	if err := w.seal.commit(files, w.Meta); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("oversize batch: %v", err)
+	}
+	if w.seal.Hash != before || len(w.seal.Pending) != 0 {
+		t.Fatal("oversize batch published a pending change")
+	}
+	again, err := r.Workspace(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	if again.seal.Hash != before {
+		t.Fatal("oversize batch changed the manifest")
+	}
+}
+
 func TestVerdictAndSourceOverrideEvidence(t *testing.T) {
 	r, o := start(t)
 	ex := r.Exclusions
