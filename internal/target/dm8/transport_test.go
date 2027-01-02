@@ -36,7 +36,7 @@ func TestDMResponseWarnings(t *testing.T) {
 			t.Fatal("framing drift")
 		}
 	}
-	for _, code := range []int32{1, 121, compiledWithErrors, 345, -7036} {
+	for _, code := range []int32{1, nullsIgnored, 121, compiledWithErrors, 345, -7036} {
 		for split := 0; split < 64; split++ {
 			var c checkedResponses
 			b := frame(code, []byte("synthetic"))
@@ -46,8 +46,9 @@ func TestDMResponseWarnings(t *testing.T) {
 		}
 	}
 	// A program session keeps the compilation warning and nothing else.
-	c := checkedResponses{compile: new(atomic.Bool)}
-	if !c.accept(frame(0, nil)) || c.compile.Load() || !c.accept(frame(compiledWithErrors, nil)) || !c.compile.Load() || c.accept(frame(121, nil)) {
+	c := checkedResponses{compile: new(atomic.Bool), refused: new(atomic.Int32)}
+	if !c.accept(frame(0, nil)) || c.compile.Load() || !c.accept(frame(compiledWithErrors, nil)) || !c.compile.Load() || !c.accept(frame(nullsIgnored, nil)) || c.refused.Load() != 0 ||
+		c.accept(frame(121, nil)) || c.refused.Load() != 121 {
 		t.Fatal("wrong warning on a program session")
 	}
 	// Only an empty answer to a fetch from the reported total ends the rows.

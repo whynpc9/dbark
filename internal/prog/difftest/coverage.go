@@ -11,9 +11,11 @@ import (
 // branches they take, and nothing measures it.
 const Declared = "declared"
 
-// clocks are the T-SQL functions whose value changes between two calls.
+// clocks are the T-SQL functions whose value changes between two calls, or
+// depends on a counter that no fixture describes.
 var clocks = map[string]bool{"getdate": true, "getutcdate": true, "sysdatetime": true, "sysutcdatetime": true, "sysdatetimeoffset": true,
-	"current_timestamp": true, "current_date": true, "newid": true, "newsequentialid": true, "rand": true, "crypt_gen_random": true}
+	"current_timestamp": true, "current_date": true, "newid": true, "newsequentialid": true, "rand": true, "crypt_gen_random": true,
+	"ident_current": true}
 
 // ReadsClock reports whether a call can change its value by itself. known
 // answers for the routines that the object calls. An unknown one counts.
@@ -74,7 +76,8 @@ type DefaultCoverage struct {
 type Coverage struct {
 	Basis string `json:"basis"`
 	// Status is complete, incomplete, or unknown for a partial outline,
-	// whose list of branches proves nothing.
+	// whose list of branches proves nothing. It is waived when a person
+	// accepted each branch that has no case.
 	Status          string            `json:"status"`
 	SourceSHA256    string            `json:"source_sha256"`
 	BranchIDVersion int               `json:"branch_id_version"`
@@ -97,6 +100,8 @@ func (c *Contract) coverage(cases []Case, w Waivers) Coverage {
 		if len(v.Cases) == 0 {
 			if v.Waived = w.branch(b.ID); v.Waived == "" {
 				r.Uncovered, r.Status = append(r.Uncovered, b.ID), "incomplete"
+			} else if r.Status == "complete" {
+				r.Status = "waived"
 			}
 		}
 		r.Branches = append(r.Branches, v)

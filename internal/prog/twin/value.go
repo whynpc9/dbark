@@ -78,7 +78,10 @@ func project(c catalog.Column, x string) string {
 		return "CONVERT(varchar(10)," + x + ",23)"
 	case "time":
 		return "CONVERT(varchar(16),CONVERT(time(7)," + x + "),121)"
-	case "datetime", "smalldatetime", "datetime2":
+	case "datetime":
+		// Its ticks are 1/300 s, and all of them differ in milliseconds.
+		return "CONVERT(varchar(27),CONVERT(datetime2(7),CONVERT(datetime2(3)," + x + ")),121)"
+	case "smalldatetime", "datetime2":
 		return "CONVERT(varchar(27),CONVERT(datetime2(7)," + x + "),121)"
 	case "datetimeoffset":
 		return "CONVERT(varchar(34),CONVERT(datetimeoffset(7)," + x + "),121)"
@@ -91,6 +94,10 @@ var layouts = map[string]string{"date": "2006-01-02", "time": "15:04:05.0000000"
 
 // bind gives the driver a value without a zone or a precision of its own.
 func bind(c catalog.Column, v any) any {
+	// The server would read bytes in its own mixed order.
+	if b, ok := v.([]byte); ok && c.Type == "uniqueidentifier" && len(b) == 16 {
+		return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+	}
 	t, ok := v.(time.Time)
 	if !ok {
 		return v

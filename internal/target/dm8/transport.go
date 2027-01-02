@@ -49,9 +49,9 @@ func (d connector) Connect(ctx context.Context) (driver.Conn, error) {
 				raw.Close()
 				return nil, err
 			}
-			return &checkedResponses{Conn: secure, compile: d.compile}, nil
+			return &checkedResponses{Conn: secure, compile: d.compile, refused: d.refused}, nil
 		}
-		return &checkedResponses{Conn: bounded{raw}, compile: d.compile}, nil
+		return &checkedResponses{Conn: bounded{raw}, compile: d.compile, refused: d.refused}, nil
 	})
 	defer dm.RegisterDialContext("dbark_probe", func(context.Context, string) (net.Conn, error) { return nil, errSession })
 	// Handshake writes negotiated settings back into the vendor connector.
@@ -125,6 +125,7 @@ type checkedResponses struct {
 	frames
 	request frames
 	compile *atomic.Bool
+	refused *atomic.Int32
 }
 
 const fetchRows = 7
@@ -132,6 +133,10 @@ const fetchRows = 7
 // The server creates an object with compilation errors, answers with this
 // warning and marks it INVALID. The driver returns success.
 const compiledWithErrors = 125
+
+// An aggregate met a NULL and skipped it, as the standard says. Every SUM in
+// a program can answer so. The migration itself never runs such a query.
+const nullsIgnored = 102
 
 // A connection carries one request at a time. Remember its header before
 // the response can arrive.
@@ -165,9 +170,14 @@ func (c *checkedResponses) accept(p []byte) bool {
 			}
 			c.compile.Store(true)
 			return true
+		case nullsIgnored:
+			return c.compile != nil
 		case dm.EC_RN_EXCEED_ROWSET_SIZE.ErrCode:
 			return c.exhausted()
 		default:
+			if code > 0 && c.refused != nil {
+				c.refused.Store(code)
+			}
 			return code <= 0
 		}
 	})

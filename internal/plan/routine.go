@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -9,8 +10,10 @@ import (
 )
 
 // RoutineType is the target type of a parameter, return value or result
-// column. It follows the column rules, except that a type cannot carry the
-// CHECK constraint that keeps the range of a tinyint column.
+// column. It follows the column rules with two exceptions. A type cannot carry
+// the CHECK constraint that keeps the range of a tinyint column. And DM8 counts
+// the length of CHAR and VARCHAR in bytes inside programs, even if it is
+// declared in characters, so a program needs room for the UTF-8 form.
 type RoutineType struct {
 	Target   string   `json:"target_type"`
 	Behavior []string `json:"behavior_changes,omitempty"`
@@ -29,6 +32,21 @@ func (c Contract) RoutineType(col catalog.Column) (RoutineType, bool) {
 	out := RoutineType{Target: target, Behavior: slices.Clone(m.Behavior)}
 	if checked {
 		out.Behavior = append(out.Behavior, "range_not_enforced")
+	}
+	switch col.Type {
+	case "char", "varchar", "nchar", "nvarchar":
+		// At most three bytes per source unit: a UTF-16 unit, or one byte of a
+		// code page. CHAR would pad to a number of bytes, which depends on the
+		// text, so VARCHAR takes its place.
+		units := col.MaxBytes
+		if strings.HasPrefix(col.Type, "n") {
+			units /= 2
+		}
+		out.Target = fmt.Sprintf("VARCHAR(%d)", 3*units)
+		out.Behavior = []string{"program_length_in_bytes", "length_limit_not_enforced"}
+		if strings.HasSuffix(col.Type, "nchar") || col.Type == "char" {
+			out.Behavior = append(out.Behavior, "fixed_length_not_padded")
+		}
 	}
 	return out, true
 }

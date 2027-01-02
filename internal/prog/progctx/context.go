@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	FormatVersion = 2
+	FormatVersion = 3
 	// MaxBytes keeps the context readable for a model in one piece.
 	MaxBytes = 256 << 10
 )

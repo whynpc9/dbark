@@ -34,6 +34,10 @@ func TestRoutineTypesFollowTheColumnRules(t *testing.T) {
 	for want, c := range map[string]catalog.Column{
 		"INT":           {Type: "int", MaxBytes: 4, Precision: 10},
 		"DECIMAL(19,4)": {Type: "decimal", MaxBytes: 9, Precision: 19, Scale: 4},
+		"VARCHAR(60)":   {Type: "nvarchar", MaxBytes: 40},
+		"VARCHAR(30)":   {Type: "varchar", MaxBytes: 10},
+		"VARCHAR(15)":   {Type: "nchar", MaxBytes: 10},
+		"VARCHAR(12)":   {Type: "char", MaxBytes: 4},
 		"":              {Type: "sql_variant", MaxBytes: 8016},
 	} {
 		c.Ordinal, c.Name = 1, "x"

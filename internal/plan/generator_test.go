@@ -88,6 +88,10 @@ func TestIdentityApprovalAndTemplate(t *testing.T) {
 	if err != nil || !strings.Contains(ddl, "IDENTITY(-5,1)") {
 		t.Fatal("reseed below declared start was lost")
 	}
+	// Fixtures state every identity value, so a sandbox takes any valid seed.
+	if ddl, err = p.SandboxTable(p.Objects[0], "BOX"); err != nil || !strings.Contains(ddl, "IDENTITY(1,1)") {
+		t.Fatal("sandbox table without a seed", ddl, err)
+	}
 	for _, bad := range []int64{math.MinInt32 - 1, math.MaxInt32 + 1} {
 		if _, err := p.CreateSeededTable(p.Objects[0], bad); err == nil {
 			t.Fatal("outside domain")

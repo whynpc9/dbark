@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -29,7 +30,9 @@ func (t *programTrial) table(o difftest.Table) string {
 	return ident(t.box.user) + "." + ident(o.Target)
 }
 
-// Begin requires empty fixture tables: nothing may hide in the sandbox.
+// Begin requires empty fixture tables: nothing may hide in the sandbox. An
+// explicit identity value moves the counter and no rollback moves it back, so
+// an empty table also gets its counter reset.
 func (t *programTrial) Begin(ctx context.Context) error {
 	for _, o := range t.contract.Tables {
 		var n int64
@@ -38,6 +41,12 @@ func (t *programTrial) Begin(ctx context.Context) error {
 		}
 		if n != 0 {
 			return errRemains
+		}
+		if !slices.ContainsFunc(o.Columns, func(f difftest.Field) bool { return f.Identity }) {
+			continue
+		}
+		if _, err := t.box.conn.ExecContext(ctx, "TRUNCATE TABLE "+t.table(o)); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -66,7 +75,9 @@ func (t *programTrial) Run(ctx context.Context, c difftest.Call) (out difftest.O
 	}()
 	setup := func(err error) error {
 		if out.Setup = programFailure(err); out.Setup == nil {
-			return err
+			if out.Setup = t.warning(); out.Setup == nil {
+				return err
+			}
 		}
 		discard = true
 		return nil
@@ -108,7 +119,10 @@ func (t *programTrial) Run(ctx context.Context, c difftest.Call) (out difftest.O
 			result.Timeout, discard = true, true
 		case err != nil:
 			if result.Failure = programFailure(err); result.Failure == nil {
-				return out, err
+				if result.Failure = t.warning(); result.Failure == nil {
+					return out, err
+				}
+				discard = true
 			}
 		default:
 			if result.Value, err = programValue(r, raw); err != nil {
@@ -121,6 +135,15 @@ func (t *programTrial) Run(ctx context.Context, c difftest.Call) (out difftest.O
 		}
 	}
 	return out, nil
+}
+
+// warning is set when the session ended because of a status that the driver
+// would have hidden.
+func (t *programTrial) warning() *difftest.Failure {
+	if n := t.box.refused.Swap(0); n != 0 {
+		return &difftest.Failure{Category: difftest.OtherError, Code: "warning " + strconv.Itoa(int(n))}
+	}
+	return nil
 }
 
 // reconnect replaces a session whose state is unknown. Ending it makes the
@@ -364,7 +387,7 @@ func programCategory(code string) string {
 	switch code {
 	case "-6103":
 		return difftest.DivideZero
-	case "-6111", "-6118", "-6133", "-6147":
+	case "-6111", "-6118", "-6133", "-6134", "-6147":
 		return difftest.Conversion
 	case "-6102", "-6149":
 		return difftest.Overflow
