@@ -1,6 +1,9 @@
 package difftest
 
-import "slices"
+import (
+	"reflect"
+	"slices"
+)
 
 // TriggerEvidence fixes the firing conditions and the exact table order
 // used by every effect digest. A source function, if separate, has its
@@ -31,7 +34,9 @@ func (c *Contract) triggerEvidence() *TriggerEvidence {
 	return p
 }
 
-func (p *TriggerEvidence) valid() bool {
+// Valid checks the route-independent portion of the firing evidence.
+// The release adapter must also bind all identities to its own inventory.
+func (p *TriggerEvidence) Valid() bool {
 	if p == nil || p.TableID == "" || !isSHA256(p.SettingsHash) || len(p.Tables) == 0 || len(p.Events) == 0 ||
 		!slices.Contains([]string{"row", "statement"}, p.Level) || !slices.Contains([]string{"before", "after", "instead_of"}, p.Timing) {
 		return false
@@ -62,12 +67,12 @@ func (r Report) validTrigger() bool {
 		}
 		return true
 	}
-	if !p.valid() || r.SourceSide != SourceTwin {
+	if !p.Valid() || r.SourceSide != SourceTwin {
 		return false
 	}
 	got := triggerCoverage{}
 	for _, k := range r.Cases {
-		if k.Verdict != Equal || len(k.Masked) > 0 || len(k.Target) != Repetitions || len(k.Executed) > maxStatements {
+		if k.Verdict != Equal || len(k.Masked) > 0 || len(k.Source) != Repetitions || len(k.Target) != Repetitions || len(k.Executed) > maxStatements {
 			return false
 		}
 		var counts []int64
@@ -80,7 +85,8 @@ func (r Report) validTrigger() bool {
 		}
 		for _, observations := range [][]Observed{k.Source, k.Target} {
 			for _, o := range observations {
-				if len(counts) > 0 && o.Kind != "trigger" || len(counts) == 0 && (o.Kind != "error" || o.Category == "") {
+				if !reflect.DeepEqual(o, k.Source[0]) || len(counts) > 0 && (o.Kind != "trigger" || o.Category != "") ||
+					len(counts) == 0 && (o.Kind != "error" || !slices.Contains([]string{Constraint, DivideZero, Conversion, Overflow, Truncation, Domain, Cardinality, NoData, UserRaised}, o.Category)) {
 					return false
 				}
 				if r.Withheld {
@@ -91,8 +97,17 @@ func (r Report) validTrigger() bool {
 				}
 				e := o.Effects
 				if e == nil || e.Isolation != Reset || len(e.Initial) != len(p.Tables) || len(e.Tables) != len(p.Tables) || len(e.Durable) != len(p.Tables) ||
-					len(counts) > 0 && !slices.Equal(e.Affected, counts) {
+					len(e.Out)+len(e.Sets) != 0 || e.RowCount != nil || e.DurableWrites || !slices.Equal(e.Initial, e.Durable) ||
+					!slices.Contains([]string{Open, RolledBack, Doomed}, e.Transaction) || e.RolledBack != (e.Transaction == RolledBack) ||
+					e.PartialWrites != (len(counts) == 0 && !slices.Equal(e.Initial, e.Tables)) ||
+					len(counts) > 0 && !slices.Equal(e.Affected, counts) || len(counts) == 0 && len(e.Affected) >= maxStatements ||
+					slices.ContainsFunc(e.Affected, func(n int64) bool { return n < 0 || n > MaxRows }) {
 					return false
+				}
+				for i, d := range e.Initial {
+					if !validDigest(d) || !validDigest(e.Tables[i]) || d.Schema != e.Tables[i].Schema {
+						return false
+					}
 				}
 			}
 		}

@@ -6,7 +6,7 @@ import "slices"
 
 // CatalogVersion is part of context, test evidence and every human decision.
 // A change to the entries or to their meaning requires a new version.
-const CatalogVersion = 2
+const CatalogVersion = 3
 const Route = "sqlserver_dm8"
 const Novel = "novel"
 
@@ -26,8 +26,11 @@ var catalog = []Entry{
 	{"procedure_transaction", "过程内事务", "检查调用方已有写入、内部提交与回滚的边界。"},
 	{"try_catch_transaction", "TRY/CATCH 后的事务状态", "区分可提交、不可提交、已回滚和部分写入。"},
 	{"raiserror_severity", "RAISERROR 严重级别", "区分提示、错误和会话终止，核对声明的消息片段。"},
-	{"trigger_granularity", "触发器粒度", "用多行 DML 检查语句级与行级行为。"},
-	{"trigger_nesting", "嵌套与递归触发", "核对触发顺序、递归设置和嵌套写入。"},
+	{"trigger_granularity", "触发器粒度", "用同一条实际影响多行的 DML 核对语句级和行级副作用，避免把多条单行操作当作多行测试。"},
+	{"trigger_timing", "触发时机和宿主", "核对 AFTER 和 INSTEAD OF、表和视图、启用状态及每个事件。检查替代写入是否落到正确的底表。"},
+	{"trigger_transition_rows", "新旧行映射", "覆盖 inserted、deleted 与 NEW、OLD 的对应关系，检查空值和多行更新前后的配对。"},
+	{"trigger_nesting", "嵌套触发", "核对服务器 nested triggers 设置、触发链和所有下游表的实际写入。"},
+	{"trigger_recursion", "递归触发", "核对数据库 RECURSIVE_TRIGGERS、递归终止条件及每层留下的行。"},
 	{"collation", "排序规则", "检查大小写、重音、尾部空格、比较与排序。"},
 	{"implicit_conversion", "隐式转换", "检查类型优先级、精度、溢出与非法输入。"},
 }

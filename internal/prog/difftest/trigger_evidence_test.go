@@ -151,3 +151,44 @@ func TestTriggerNoProduction(t *testing.T) {
 		t.Fatal("production diagnosis")
 	}
 }
+
+func TestTriggerPersistedEvidenceClosed(t *testing.T) {
+	c := triggerContract()
+	s := parseProcedure(c, triggerSuite)
+	for name, mutate := range map[string]func(*Report){
+		"missing effect": func(r *Report) { r.Cases[0].Target[1].Effects = nil },
+		"one invocation": func(r *Report) { r.Cases[0].Target = r.Cases[0].Target[:1] },
+		"kind":           func(r *Report) { r.Cases[0].Source[0].Kind = "procedure" },
+		"count":          func(r *Report) { r.Cases[0].Target[0].Effects.Affected[0] = 1 },
+		"state":          func(r *Report) { r.Cases[0].Target[1].Effects.Tables[1] = sampleDigest("other", 2) },
+		"missing digest": func(r *Report) {
+			for _, v := range [][]Observed{r.Cases[0].Source, r.Cases[0].Target} {
+				for _, a := range v {
+					a.Effects.Tables[1].Hash = ""
+				}
+			}
+		},
+		"unproved commit": func(r *Report) {
+			for _, v := range [][]Observed{r.Cases[0].Source, r.Cases[0].Target} {
+				for _, a := range v {
+					a.Effects.Transaction = Committed
+				}
+			}
+		},
+		"wrong result": func(r *Report) {
+			for _, v := range [][]Observed{r.Cases[0].Source, r.Cases[0].Target} {
+				for _, a := range v {
+					a.Effects.Out = []string{"output"}
+				}
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := runProc(t, c, s, triggerResult, triggerResult)
+			mutate(&r)
+			if r.seal() != nil || r.Verifiable() {
+				t.Fatal("invalid trigger report accepted after reseal")
+			}
+		})
+	}
+}

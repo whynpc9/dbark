@@ -206,3 +206,11 @@ func TestLegacyScalarPlansDoNotGainExceptions(t *testing.T) {
 		}
 	}
 }
+
+func TestTriggerDifferences(t *testing.T) {
+	for _, id := range []string{"trigger_timing", "trigger_granularity", "trigger_transition_rows", "trigger_nesting", "trigger_recursion"} {
+		if !Known(id) {
+			t.Error("missing trigger check", id)
+		}
+	}
+}

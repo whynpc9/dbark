@@ -18,7 +18,8 @@ import (
 const (
 	// Version 3 binds the verification mode, individual decisions and any
 	// dependency changes caused by an observed fixture rebuild during replay.
-	Version        = 3
+	// Version 4 binds the trigger DML evidence and catalog v3.
+	Version        = 4
 	CatalogVersion = disposition.CatalogVersion
 	Interactive    = "tty"
 	Signed         = "ed25519"

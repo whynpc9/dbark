@@ -309,7 +309,7 @@ func verifyProcedure(t *testing.T, d *diffRun, object string) {
 	}
 	type observation struct {
 		Kind, Category string
-		Procedure      struct {
+		Effects        struct {
 			Transaction string
 			Isolation   string   `json:"fixture_isolation"`
 			Partial     bool     `json:"partial_writes"`
@@ -339,7 +339,7 @@ func verifyProcedure(t *testing.T, d *diffRun, object string) {
 			t.Fatal("missing repeats")
 		}
 		for i := range k.Source {
-			a, b := k.Source[i].Procedure, k.Target[i].Procedure
+			a, b := k.Source[i].Effects, k.Target[i].Effects
 			if len(a.Tables) == 0 || len(a.Tables) != len(b.Tables) || len(a.Initial) != len(a.Tables) ||
 				len(a.Final) != len(a.Tables) || len(b.Final) != len(b.Tables) || !slices.Equal(a.Initial, b.Initial) || a.Tables[0].Hash == "" {
 				t.Fatal("missing table proof")
@@ -464,7 +464,7 @@ func scopedProcedureReview(t *testing.T, d *diffRun, pending func()) (string, st
 			return
 		}
 		g := r.Gate
-		if len(r.Pending) != 0 || g == nil || g.Catalog != 2 || g.Mode != "tested" || !slices.Equal(g.Differences, []string{"novel"}) ||
+		if len(r.Pending) != 0 || g == nil || g.Catalog != 3 || g.Mode != "tested" || !slices.Equal(g.Differences, []string{"novel"}) ||
 			len(g.Hashes) != 2 || g.Hashes[0] == g.Hashes[1] || len(g.Hashes[0]) != 64 || len(g.Hashes[1]) != 64 || strings.Contains(result(), "pending_testing_strategies") {
 			t.Fatal("missing separate strategy and difference approvals")
 		}
@@ -489,7 +489,7 @@ func procedureErrors(t *testing.T, d *diffRun, obj string, want []string) {
 			Reason         string
 			Source, Target []struct {
 				Kind, Category string
-				Procedure      struct{ Transaction string }
+				Effects        struct{ Transaction string }
 			}
 		}
 	}
@@ -503,7 +503,7 @@ func procedureErrors(t *testing.T, d *diffRun, obj string, want []string) {
 		}
 		a, b := c.Source[0], c.Target[0]
 		if c.Reason != "" || a.Category != want[i] || b.Category != want[i] || a.Kind != "error" || b.Kind != "error" {
-			t.Errorf("error %d: %s %s/%s %s/%s", i, c.Reason, a.Category, b.Category, a.Procedure.Transaction, b.Procedure.Transaction)
+			t.Errorf("error %d: %s %s/%s %s/%s", i, c.Reason, a.Category, b.Category, a.Effects.Transaction, b.Effects.Transaction)
 		}
 	}
 	if out.Code != 0 {

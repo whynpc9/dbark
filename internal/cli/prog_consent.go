@@ -12,6 +12,7 @@ import (
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
 	"github.com/whynpc9/dbark/internal/prog/disposition"
+	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
 )
@@ -174,7 +175,7 @@ func (c *progCall) consentRequest(s *subject, kind, item string) (disposition.Re
 
 func (s *subject) compiledOnlyScope(p disposition.Plan) (string, bool) {
 	_, ran := s.space.Evidence["test"]
-	if !s.space.State.Reached(workspace.Compiled) || ran || s.inputs[workspace.InTests] != "" || s.inputs[workspace.InResult] != "" ||
+	if s.space.Object.Kind == inventory.Trigger || !s.space.State.Reached(workspace.Compiled) || ran || s.inputs[workspace.InTests] != "" || s.inputs[workspace.InResult] != "" ||
 		s.inputs[workspace.InReadonlyApproval] != "" || s.inputs[workspace.InWaivers] != "" || len(p.Differences) != 0 || len(p.Testing) != 0 ||
 		s.inputs[workspace.InObject] == "" || s.inputs[workspace.InDependencies] == "" || s.inputs[workspace.InTestDependencies] == "" {
 		return "", false
@@ -192,7 +193,7 @@ func (s *subject) testReport() (difftest.Report, error) {
 		r.CatalogVersion != disposition.CatalogVersion || r.StableID != s.space.StableID || !workspace.Matches("test", r.Inputs, s.inputs) ||
 		r.SuiteHash != s.inputs[workspace.InTests] || r.SourceSHA256 != s.inputs[workspace.InSource] || r.TargetSHA256 != s.inputs[workspace.InTarget] ||
 		!s.matchesSource(r, s.space.ReviewPrivacy().Sensitive) || r.Sandbox != s.inputs[workspace.InSandbox] ||
-		!r.ValidHash() {
+		!s.matchesTrigger(r.Trigger) || !r.ValidHash() {
 		return r, artifact.ErrInvalid
 	}
 	return r, nil

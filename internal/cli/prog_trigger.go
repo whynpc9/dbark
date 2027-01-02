@@ -69,3 +69,19 @@ func (s *subject) triggerMember(k *difftest.Contract) error {
 	}
 	return twin.ErrTrigger
 }
+
+// The DML proof belongs to this particular object and its host. Do not
+// infer an association from a name or accept a function's scalar test.
+func (s *subject) matchesTrigger(e *difftest.TriggerEvidence) bool {
+	o := s.space.Object
+	if o.Kind != inventory.Trigger {
+		return e == nil
+	}
+	t := o.Trigger
+	if t == nil || !e.Valid() || e.FunctionID != "" || t.TableID != e.TableID || t.Timing != e.Timing ||
+		t.Level != e.Level || !slices.Equal(t.Events, e.Events) {
+		return false
+	}
+	sum, err := s.triggerSettings()
+	return err == nil && sum == e.SettingsHash
+}

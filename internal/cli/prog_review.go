@@ -304,6 +304,13 @@ func (s *subject) releaseable(d review.Document) error {
 	case inventory.ScalarFunction:
 	case inventory.Procedure:
 		kind = sandbox.Procedure
+	case inventory.Trigger:
+		if g.Mode != disposition.Tested || len(g.Differences) > 0 || d.Test == nil || d.Test.SourceSide != difftest.SourceTwin ||
+			d.Test.Trigger == nil || !s.matchesTrigger(d.Test.Trigger) ||
+			!s.builder.plan.TriggerDeferred(s.space.StableID, d.Test.Trigger.TableID) {
+			return artifact.ErrInvalid
+		}
+		kind = sandbox.Trigger
 	default:
 		return artifact.ErrInvalid
 	}

@@ -85,7 +85,7 @@ func (c *Contract) Run(ctx context.Context, s Suite, w Waivers, source, target S
 	coverage := triggerCoverage{}
 	if c.Trigger != nil {
 		r.Trigger = c.triggerEvidence()
-		if c.Procedure != nil || len(c.Parameters) != 0 || !r.Trigger.valid() {
+		if c.Procedure != nil || len(c.Parameters) != 0 || !r.Trigger.Valid() {
 			return Report{}, artifact.ErrInvalid
 		}
 	}
