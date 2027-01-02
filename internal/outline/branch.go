@@ -72,6 +72,9 @@ func (b *builder) tokens(i, j int) []byte {
 	for _, t := range b.toks[i:j] {
 		text := t.Text
 		switch t.Kind {
+		case sqlsyntax.TokenEscape:
+			// B'10' and X'10' are different values.
+			text = strings.ToUpper(b.src.SQL[t.Start:t.Start+1]) + text
 		case sqlsyntax.TokenWord, sqlsyntax.TokenVariable, sqlsyntax.TokenNumber:
 			text = upperASCII(text)
 		case sqlsyntax.TokenBad:

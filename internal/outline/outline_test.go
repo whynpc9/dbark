@@ -863,3 +863,28 @@ func TestQuotedNamesAreNotSyntax(t *testing.T) {
 		t.Errorf("quoted dynamic function: %+v", o.Dynamic)
 	}
 }
+
+func TestLiteralPrefixChangesBranch(t *testing.T) {
+	id := func(quote, literal string) string {
+		body := "BEGIN IF x = " + literal + " THEN NULL; END IF; END"
+		if quote == "'" {
+			body = strings.ReplaceAll(body, "'", "''")
+		}
+		o := build(t, sqlsyntax.PostgreSQL, "CREATE FUNCTION f(x text) RETURNS void LANGUAGE plpgsql AS "+quote+body+quote)
+		if o.Status != outline.Complete || len(o.Branches) != 2 {
+			t.Fatalf("%s: %+v", literal, o)
+		}
+		return o.Branches[0].ID
+	}
+	seen := map[string]string{}
+	for _, literal := range []string{"'10'", "B'10'", "X'10'", "E'10'", "U&'10'"} {
+		got := id("$$", literal)
+		if other, ok := seen[got]; ok {
+			t.Errorf("%s and %s share a branch id", literal, other)
+		}
+		seen[got] = literal
+		if id("$$", strings.ToLower(literal)) != got || id("'", literal) != got {
+			t.Errorf("%s: prefix case or body quoting changed the id", literal)
+		}
+	}
+}
