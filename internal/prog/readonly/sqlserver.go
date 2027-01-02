@@ -23,8 +23,9 @@ FROM sys.databases d JOIN sys.database_recovery_status r ON r.database_id=d.data
 WHERE d.database_id=DB_ID() AND d.database_id>4 AND d.state=0 AND d.is_read_only=1
   AND CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),'Updateability'))=N'READ_ONLY'
   AND @@TRANCOUNT=1 AND XACT_STATE()=1 AND @@LOCK_TIMEOUT=4000
-  AND IS_SRVROLEMEMBER('sysadmin')=0 AND HAS_PERMS_BY_NAME(NULL,NULL,'CONTROL SERVER')=0
-  AND IS_MEMBER('db_owner')=0 AND HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','CONTROL')=0`
+  AND ORIGINAL_LOGIN()=SUSER_SNAME() AND IS_SRVROLEMEMBER('sysadmin')=0 AND IS_SRVROLEMEMBER('securityadmin')=0
+  AND HAS_PERMS_BY_NAME(NULL,NULL,'CONTROL SERVER')=0 AND IS_MEMBER('db_owner')=0 AND IS_MEMBER('db_securityadmin')=0
+  AND HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','CONTROL')=0 AND HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','ALTER')=0`
 
 // The inventory resolves some unbound names for triage. Permission to run
 // requires an actual, unambiguous catalog binding for every reference.

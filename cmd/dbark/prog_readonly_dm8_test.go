@@ -94,7 +94,15 @@ GRANT EXECUTE ON SCHEMA::dbo TO reader40
 GO`)
 	r := &readonlyRun{diffRun: d, operator: d.agent, key: operatorKey(t), box: box,
 		reader: strings.Replace(d.db.DSN("reader40", d.db.Password), "database=master", "database=prog35", 1)}
-	d.private = []string{r.key, "918273644", "918273645"}
+	d.private = []string{"918273644", "918273645", "918273646"}
+	check := func(t testing.TB, out testkit.Output) {
+		t.Helper()
+		if strings.Contains(out.Stdout+out.Stderr, r.key) {
+			t.Fatal("key leaked in output")
+		}
+		d.check(t, out)
+	}
+	r.operator.Check, d.agent.Check = check, check
 	d.a = d.agent
 	d.a.Env = []string{"BOX35=" + box, "SRC35=", "KEY35=", "DST35=", "WIT35=", "TWIN35="}
 	r.operator.Env = []string{"SRC35=" + r.reader, "KEY35=" + r.key, "BOX35=" + box, "DST35=", "WIT35=", "TWIN35="}
@@ -116,7 +124,7 @@ func (r *readonlyRun) command(t *testing.T, a testkit.Agent, code int, args ...s
 func (r *readonlyRun) approve(t *testing.T, code int, answer func() string) string {
 	t.Helper()
 	out := r.bin.RunTTYWith(t, r.dir, r.operator.Env, "to authorize: ", answer, "prog", "readonly", "approve", readonlyObject, "--config", "migration.yaml", "--approver", "operator40", "--reason", "synthetic inputs", "--json")
-	r.check(t, out)
+	r.operator.Check(t, out)
 	if out.Code != code {
 		t.Fatalf("approval expected %d, got %d (%s)", code, out.Code, out.Stderr)
 	}
@@ -142,7 +150,7 @@ func (r *readonlyRun) privateFile(t *testing.T, name string) []byte {
 		t.Fatal("missing or public report", name)
 	}
 	text := readFile(t, path)
-	for _, protected := range append([]string{r.reader, r.db.Password, r.box, "sqlserver://", "dm+tls://"}, r.private...) {
+	for _, protected := range append([]string{r.key, r.reader, r.db.Password, r.box, "sqlserver://", "dm+tls://"}, r.private...) {
 		if strings.Contains(text, protected) {
 			t.Fatal("plain text in protected report", name)
 		}
@@ -191,6 +199,12 @@ func TestReadonlySQLServerDM8(t *testing.T) {
 	r.command(t, r.operator, 2, "readonly", "approve", object, "--yes")
 	r.approve(t, 7, answer) // still writable
 	r.db.SQL(t, "ALTER DATABASE prog35 SET READ_ONLY")
+	noKey := *r
+	noKey.operator.Env = []string{"SRC35=" + r.reader, "KEY35="}
+	noKey.approve(t, 7, func() string {
+		t.Error("prompted without a trusted operator key")
+		return ""
+	})
 	r.approve(t, 7, func() string { return "READ ONLY [dbo].[other40]" })
 	var restore func()
 	r.approve(t, 7, func() string {
@@ -204,7 +218,20 @@ func TestReadonlySQLServerDM8(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(r.path, workspace.ReadonlyApprovalFile)); !os.IsNotExist(err) {
 		t.Fatal("unexpected approval")
 	}
+	// A fresh approval lets an incorrect translation run, never pass.
+	r.compile(t, object, strings.Replace(readonlyTarget, "X+1", "X+2", 1))
+	r.approve(t, 0, answer)
+	test(r.operator, 6, "both")
+	var wrongReport difftest.Report
+	if artifact.Decode(r.privateFile(t, workspace.ResultFile("test")), &wrongReport) != nil || !wrongReport.ValidHash() ||
+		!wrongReport.Withheld || wrongReport.Passed() || wrongReport.Counts[string(difftest.Differ)] != 1 {
+		t.Fatal("a difference did not produce a protected failing result")
+	}
+	r.compile(t, object, readonlyTarget)
+	test(r.operator, 7, "both")
 	approval := r.approve(t, 0, answer)
+	r.command(t, r.operator, 7, "test", object, "--production-readonly", "--claim", "not-a-claim")
+	r.a.Write(t, "dbo.other40", "tests/basic.yaml", strings.Replace(readonlyCases, object, "dbo.other40", 1))
 	for _, name := range []string{"dbo.other40", "dbo.read40", "dbo.write40"} {
 		r.command(t, r.operator, 7, "test", name, "--production-readonly")
 	}
@@ -242,8 +269,9 @@ func TestReadonlySQLServerDM8(t *testing.T) {
 	r.replayChecks(t, approval, hash)
 	r.db.SQL(t, "ALTER DATABASE prog35 SET READ_WRITE")
 	test(r.operator, 7, "source")
-	r.twinChecks(t)
+	reviewed := r.twinChecks(t)
 	r.db.SQL(t, "ALTER DATABASE prog35 SET READ_WRITE\nGO\nUSE prog35\nGO\nSET QUOTED_IDENTIFIER ON\nSET ANSI_NULLS ON\nGO\nALTER FUNCTION dbo.pure40(@x int) RETURNS int AS BEGIN RETURN @x+2 END\nGO\nUSE master\nGO\nALTER DATABASE prog35 SET READ_ONLY")
+	r.replay(t, r.operator, reviewed, true, 7, nil)
 	test(r.operator, 7, "both")
 	if r.db.SQL(t, "SELECT COUNT(*) FROM prog35.dbo.canary40 WHERE id=51") != "1" || r.db.SQL(t, "SELECT COUNT(*) FROM prog35.dbo.canary40") != "1" {
 		t.Fatal("source canary changed")

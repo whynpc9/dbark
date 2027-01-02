@@ -89,7 +89,7 @@ func (c *Contract) Diagnose(ctx context.Context, s Suite, name string, side Side
 	stopped, complete := false, len(s.Cases) > 0
 	for _, k := range s.Cases {
 		var list []Outcome
-		for i := 0; i < repeats && !stopped; i++ {
+		for i := 0; i < Repetitions && !stopped; i++ {
 			o, err := side.Run(ctx, Call{k.Arguments, k.Omitted, k.Rows})
 			if err != nil {
 				return d, err

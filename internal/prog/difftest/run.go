@@ -12,8 +12,9 @@ import (
 
 const branchVersion = outline.BranchIDVersion
 
-// repeats is how often each case runs on each side.
-const repeats = 2
+// Repetitions is how often each case runs on each side. The production
+// authorization signs this limit as well as the individual calls.
+const Repetitions = 2
 
 // Observed is one result in the private report.
 type Observed struct {
@@ -96,7 +97,7 @@ func (c *Contract) Run(ctx context.Context, s Suite, w Waivers, source, target S
 	for _, k := range s.Cases {
 		var left, right []Outcome
 		call := Call{k.Arguments, k.Omitted, k.Rows}
-		for range repeats {
+		for range Repetitions {
 			if stopped {
 				break // the session of a runaway function is gone
 			}

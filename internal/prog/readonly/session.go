@@ -55,7 +55,14 @@ func (r Request) session(cfg config.Source) (*Session, error) {
 
 // Inspect obtains the physical identity to show the operator. It cannot call
 // a routine. Repeat it after confirmation and compare the complete binding.
-func (r Request) Inspect(ctx context.Context, cfg config.Source) (Binding, error) {
+func (r Request) Inspect(ctx context.Context, cfg config.Source, keyEnv string) (Binding, error) {
+	// A caller who cannot authorize a test must not reach the source
+	// credential or prompt the operator for an unusable decision.
+	k, err := key(keyEnv, r.binding.RunID)
+	if err != nil {
+		return Binding{}, err
+	}
+	clear(k)
 	s, err := r.session(cfg)
 	if err != nil {
 		return Binding{}, err
@@ -93,7 +100,7 @@ func (r Request) Open(cfg config.Source, keyEnv string, data []byte) (*Session, 
 	s.approval, s.observationKey = artifact.SHA256(data), secret
 	s.remaining = map[string]int{}
 	for _, sum := range r.calls {
-		s.remaining[sum] += 2 // the two repetitions of the differential engine
+		s.remaining[sum] += a.Repetitions
 	}
 	return s, nil
 }
@@ -162,7 +169,9 @@ func begin(ctx context.Context, db *sql.DB, kind string) (*sql.Tx, error) {
 // A timeout during verification is a refusal, never an observed SQL error.
 func (s *Session) transaction(ctx context.Context, c *difftest.Call) (out difftest.Outcome, identity string, err error) {
 	defer func() {
-		if ctx.Err() != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			err = ErrProtection
+		} else if err == nil {
 			err = ctx.Err()
 		}
 		if err != nil {
@@ -192,6 +201,9 @@ func (s *Session) transaction(ctx context.Context, c *difftest.Call) (out diffte
 		}
 	case source.SQLServer:
 		live, identity, err = inspectSQLServer(check, tx, r.schemas, r.binding.StableID)
+	}
+	if check.Err() != nil {
+		err = ErrProtection
 	}
 	cancel()
 	if err != nil {

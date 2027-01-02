@@ -132,9 +132,23 @@ func TestPurityRequiresEveryReachableObject(t *testing.T) {
 func TestSignedApprovalIsNotWorkspaceTrust(t *testing.T) {
 	inv, k := sqlObjects(t)
 	r, _ := requestFor(t, inv, k)
+	t.Setenv(keyName, "")
+	if _, err := r.Inspect(t.Context(), config.Source{}, keyName); !errors.Is(err, ErrApproval) {
+		t.Fatal("missing operator key did not stop before credential resolution", err)
+	}
 	setKey(t)
 	b := r.binding
 	b.IdentityHash = artifact.SHA256([]byte("actual identity"))
+	other := b
+	other.Repetitions++
+	if _, err := other.Confirm(keyName, "operator", "test"); !errors.Is(err, ErrApproval) {
+		t.Fatal("unexpected execution count")
+	}
+	other = b
+	other.TimeoutMS++
+	if _, err := other.Confirm(keyName, "operator", "test"); !errors.Is(err, ErrApproval) {
+		t.Fatal("unexpected timeout")
+	}
 	data, err := b.Confirm(keyName, "operator", "test")
 	if err != nil {
 		t.Fatal(err)

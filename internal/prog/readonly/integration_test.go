@@ -133,7 +133,7 @@ CREATE FUNCTION math40.default40(x integer DEFAULT 1) RETURNS integer LANGUAGE S
 
 func TestReadonlySQLServer(t *testing.T) {
 	db := testkit.StartDatabase(t, source.SQLServer)
-	db.SQL(t, "CREATE LOGIN reader40 WITH PASSWORD='"+db.Password+"'\nGO\n"+`
+	db.SQL(t, "CREATE LOGIN reader40 WITH PASSWORD='"+db.Password+"'\nGO\nCREATE LOGIN alt40 WITH PASSWORD='"+db.Password+"'\nGO\n"+`
 CREATE DATABASE prog40
 GO
 USE prog40
@@ -142,6 +142,10 @@ SET QUOTED_IDENTIFIER ON
 SET ANSI_NULLS ON
 GO
 CREATE USER reader40 FOR LOGIN reader40
+CREATE USER alt40 FOR LOGIN alt40
+GRANT VIEW DEFINITION TO alt40
+GRANT SELECT ON sys.sql_expression_dependencies TO alt40
+GRANT EXECUTE ON SCHEMA::dbo TO alt40
 GRANT VIEW DEFINITION TO reader40
 GRANT SELECT ON sys.sql_expression_dependencies TO reader40
 GRANT EXECUTE ON SCHEMA::dbo TO reader40
@@ -215,12 +219,18 @@ GO
 		return requestFor(t, res.Inventory, k)
 	}
 	r, c := request("calls")
-	if _, err := r.Inspect(t.Context(), cfg); !errors.Is(err, ErrProtection) {
+	setKey(t)
+	if _, err := r.Inspect(t.Context(), cfg, keyName); !errors.Is(err, ErrProtection) {
 		t.Fatal("writable database admitted", err)
 	}
 	db.SQL(t, "ALTER DATABASE prog40 SET READ_ONLY")
 	a := approved(t, cfg, r)
 	assertCalls(t, cfg, r, a, c)
+	alt := fixture(t, db, "alt40")
+	if _, err := r.Inspect(t.Context(), alt, keyName); err != nil {
+		t.Fatal("control login cannot independently pass the catalog checks", err)
+	}
+	refuseLive(t, alt, r, a)
 	refuseLive(t, fixture(t, db, "sa"), r, a)
 	cfg = fixture(t, db, "reader40")
 	for _, name := range []string{"inline40", "empty40", "multiple40"} {
@@ -242,7 +252,7 @@ GO
 		})
 	}
 	f, _ := request("clrformat")
-	if _, err := f.Inspect(t.Context(), cfg); !errors.Is(err, ErrImpure) {
+	if _, err := f.Inspect(t.Context(), cfg, keyName); !errors.Is(err, ErrImpure) {
 		t.Fatal("CLR-backed builtin admitted", err)
 	}
 	txFor(t, cfg, nil, func(tx *sql.Tx) {
@@ -305,7 +315,7 @@ func txFor(t *testing.T, cfg config.Source, wantRollback error, do func(*sql.Tx)
 func approved(t *testing.T, cfg config.Source, r Request) []byte {
 	t.Helper()
 	setKey(t)
-	b, err := r.Inspect(t.Context(), cfg)
+	b, err := r.Inspect(t.Context(), cfg, keyName)
 	if err != nil {
 		t.Fatal("production inspection", err)
 	}
@@ -327,6 +337,11 @@ func assertCalls(t *testing.T, cfg config.Source, r Request, a []byte, c difftes
 	if _, err := s.Run(ctx, c); !errors.Is(err, ErrApproval) {
 		t.Fatal("ran before Begin")
 	}
+	expired, cancel := context.WithDeadline(ctx, time.Unix(0, 0))
+	defer cancel()
+	if err := s.Begin(expired); !errors.Is(err, ErrProtection) {
+		t.Fatal("expired deadline was not a safety refusal", err)
+	}
 	if err := s.Begin(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +359,7 @@ func assertCalls(t *testing.T, cfg config.Source, r Request, a []byte, c difftes
 	if _, err := s.Run(ctx, wrong); !errors.Is(err, ErrApproval) {
 		t.Fatal("accepted fixture")
 	}
-	for range 2 {
+	for range difftest.Repetitions {
 		o, err := s.Run(ctx, c)
 		if err != nil || len(o.Arguments) != 1 || o.Arguments[0] != int64(7) || len(o.Results) != 1 || o.Results[0].Value != int64(8) {
 			t.Fatal("incorrect approved call", err)

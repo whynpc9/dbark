@@ -48,16 +48,14 @@ func Prepare(run, plan string, inv inventory.Inventory, in workspace.Inputs, k *
 		}
 		r.calls = append(r.calls, sum)
 	}
-	// Exclude the independent twin and any later approval or result. Repeating
-	// a test must not change its own authorization.
-	inputs := workspace.Inputs{}
-	for _, key := range []string{workspace.InSource, workspace.InOutline, workspace.InContext, workspace.InTarget, workspace.InDisposition,
-		workspace.InProfile, workspace.InLintRules, workspace.InSandbox, workspace.InObject, workspace.InDependencies,
-		workspace.InTests, workspace.InTestRules, workspace.InWaivers} {
-		inputs[key] = in[key]
-	}
+	// Bind every test input except the independent twin and this approval.
+	// Repeating a test must not change its own authorization.
+	inputs := workspace.StageInputs("test", in)
+	delete(inputs, workspace.InTwin)
+	delete(inputs, workspace.InReadonlyApproval)
+	inputs[workspace.InSourceSide] = difftest.ProductionReadonly
 	b := Binding{FormatVersion: ApprovalVersion, Rules: Rules, RunID: run, PlanHash: plan, StableID: k.StableID, Kind: inv.Source.Kind,
-		Definition: o.Definition.SHA256, SuiteHash: suite.Hash, Cases: len(r.calls), TimeoutMS: difftest.CallTimeout.Milliseconds()}
+		Definition: o.Definition.SHA256, SuiteHash: suite.Hash, Cases: len(r.calls), Repetitions: difftest.Repetitions, TimeoutMS: difftest.CallTimeout.Milliseconds()}
 	b.ClosureHash, err = g.hash()
 	if err != nil {
 		return Request{}, ErrImpure

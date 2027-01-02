@@ -22,7 +22,7 @@ var (
 	ErrImpure     = errors.New("cannot prove that the function and everything it calls are pure")
 	ErrApproval   = errors.New("production read-only execution needs a current approval for this object and these inputs")
 	ErrProtection = errors.New("cannot verify the source identity, current definitions or enforced read-only transaction")
-	ErrSuite      = errors.New("production read-only tests require valid scalar calls without fixtures")
+	ErrSuite      = errors.New("production read-only tests require valid single-value calls without fixtures")
 )
 
 func digest(s string) bool { return len(s) == 64 && strings.Trim(s, "0123456789abcdef") == "" }

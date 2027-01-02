@@ -30,13 +30,14 @@ type Binding struct {
 	SuiteHash     string `json:"test_suite_hash"`
 	CallsHash     string `json:"calls_hash"`
 	Cases         int    `json:"cases"`
+	Repetitions   int    `json:"executions_per_case"`
 	TimeoutMS     int64  `json:"statement_timeout_ms"`
 }
 
 func (b Binding) valid() bool {
 	if b.FormatVersion != ApprovalVersion || b.Rules != Rules || b.RunID == "" ||
 		(b.Kind != source.SQLServer && b.Kind != source.Postgres) ||
-		b.Cases <= 0 || b.TimeoutMS != difftest.CallTimeout.Milliseconds() {
+		b.Cases <= 0 || b.Repetitions != difftest.Repetitions || b.TimeoutMS != difftest.CallTimeout.Milliseconds() {
 		return false
 	}
 	for _, field := range []string{b.StableID, b.PlanHash, b.IdentityHash, b.Definition, b.ClosureHash, b.InputsHash, b.SuiteHash, b.CallsHash} {

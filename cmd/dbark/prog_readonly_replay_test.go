@@ -11,6 +11,7 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
+	"github.com/whynpc9/dbark/internal/prog/readonly"
 	"github.com/whynpc9/dbark/internal/prog/review"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
 	"github.com/whynpc9/dbark/internal/testkit"
@@ -70,13 +71,16 @@ func (r *readonlyRun) replay(t *testing.T, a testkit.Agent, d review.Document, p
 		}
 		return d.Name + "\n" + d.ReviewHash
 	}, args...)
-	r.check(t, out)
+	r.operator.Check(t, out)
 	if out.Code != code || (during != nil && !prompted) {
 		t.Fatalf("approval replay wanted %d, got %d (prompt %t, %s)", code, out.Code, prompted, out.Stderr)
 	}
 	after := r.sourceCalls(t)
 	if code != 0 {
-		if before != after || strings.Contains(out.Stderr, "checking the selected source") || out.Stdout != "" {
+		// Only a live identity/definition mismatch requires a catalog
+		// read. The execution counter must stay unchanged in either case.
+		checkedLive := strings.Contains(out.Stderr, "checking the selected source")
+		if before != after || checkedLive != strings.Contains(out.Stderr, readonly.ErrProtection.Error()) || out.Stdout != "" {
 			t.Fatal("refusal reached execution or issued an approval")
 		}
 		return
@@ -138,7 +142,7 @@ func (r *readonlyRun) replayChecks(t *testing.T, approval, hash string) {
 }
 
 // Introduce a registered twin only after the entire no-twin flow passed.
-func (r *readonlyRun) twinChecks(t *testing.T) {
+func (r *readonlyRun) twinChecks(t *testing.T) review.Document {
 	t.Helper()
 	const obj = readonlyObject
 	r.restore(t, "twin35")
@@ -182,10 +186,12 @@ func (r *readonlyRun) twinChecks(t *testing.T) {
 	d := r.review(t, difftest.SourceTwin, "", report.ResultHash)
 	r.replay(t, r.operator, d, true, 7, nil) // no switching a twin review into production
 	beforeTest := r.evidence(t, r.path)
-	r.approve(t, 0, answer)
+	approval := r.approve(t, 0, answer)
 	r.command(t, r.operator, 0, "test", obj, "--side", "source", "--production-readonly")
 	if r.evidence(t, r.path) != beforeTest {
 		t.Fatal("production diagnosis invalidated a twin test")
 	}
 	state("tested")
+	// A fresh, full test is required to review the other route.
+	return r.review(t, difftest.ProductionReadonly, approval, r.tested(t, approval))
 }

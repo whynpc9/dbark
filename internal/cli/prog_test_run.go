@@ -68,6 +68,9 @@ func progTest(c *progCall) int {
 	}
 	onSource, onTarget := *side != difftest.TargetOnly, *side != difftest.SourceOnly
 	if *production {
+		if c.claim != "" {
+			return c.refuseReadonly(readonly.ErrApproval)
+		}
 		if !onSource {
 			fmt.Fprintln(c.stderr, "--production-readonly requires --side source or both")
 			return Usage

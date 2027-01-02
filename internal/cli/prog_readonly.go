@@ -111,7 +111,7 @@ func (s *subject) inspectReadonly(ctx context.Context, cfg config.Config) (reado
 	if err != nil {
 		return readonly.Binding{}, err
 	}
-	return r.Inspect(ctx, cfg.Source)
+	return r.Inspect(ctx, cfg.Source, cfg.Security.EncryptionKeyEnv)
 }
 
 func progReadonlyApprove(c *progCall) int {
@@ -138,7 +138,6 @@ func progReadonlyApprove(c *progCall) int {
 	if err != nil {
 		return c.refuseReadonly(err)
 	}
-	c.passive = true
 	s, err := c.open(c.objects[0])
 	if err != nil {
 		return c.refuseReadonly(err)
@@ -155,7 +154,7 @@ func progReadonlyApprove(c *progCall) int {
 	}
 	fmt.Fprintf(prompt, "Authorize production_readonly for %q in %q (%s)\n", full, database, before.Kind)
 	fmt.Fprintf(prompt, "Instance and principal  %s\nDefinition  %s\nDependency closure  %s\n", before.IdentityHash, before.Definition, before.ClosureHash)
-	fmt.Fprintf(prompt, "Suite  %s\nInputs  %s\n%d case(s), two executions each per run, %d ms per call. No fixtures or deployment.\n", before.SuiteHash, before.InputsHash, before.Cases, before.TimeoutMS)
+	fmt.Fprintf(prompt, "Suite  %s\nInputs  %s\n%d case(s), %d executions each per run, %d ms per call. No fixtures or deployment.\n", before.SuiteHash, before.InputsHash, before.Cases, before.Repetitions, before.TimeoutMS)
 	fmt.Fprintf(prompt, "Operator %q, reason %q\nType READ ONLY followed by the full name to authorize: ", *approver, *reason)
 	line, err := bufio.NewReader(c.stdin).ReadString('\n')
 	if err != nil || strings.TrimRight(line, "\r\n") != "READ ONLY "+full {

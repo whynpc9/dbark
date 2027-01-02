@@ -106,7 +106,7 @@ WHERE n.nspname=$1 AND p.proname=$2 AND p.prokind='f' AND p.provolatile IN ('i',
  AND p.proconfig IS NULL AND p.prosupport=0 AND p.provariadic=0 AND p.pronargdefaults=0 AND p.proargmodes IS NULL
  AND p.prorettype IN (20,21,23) AND p.proargtypes::oid[] <@ ARRAY[20,21,23]::oid[]
  AND has_function_privilege(p.oid,'EXECUTE') AND has_schema_privilege(n.oid,'USAGE')
- AND NOT has_schema_privilege(n.oid,'CREATE') AND NOT pg_has_role(p.proowner,'USAGE')
+ AND NOT has_schema_privilege(n.oid,'CREATE') AND NOT pg_has_role(p.proowner,'USAGE') AND NOT pg_has_role(p.proowner,'SET')
  AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc x WHERE x.pronamespace=p.pronamespace AND x.proname=p.proname AND x.oid<>p.oid)`
 
 const pgDependencies = `
