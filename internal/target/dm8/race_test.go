@@ -8,6 +8,7 @@ import (
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/profile"
+	"github.com/whynpc9/dbark/internal/target"
 	"github.com/whynpc9/dbark/internal/testkit"
 )
 
@@ -15,13 +16,15 @@ import (
 // driver in this instrumented process, particularly cancel vs statement close.
 func TestLiveDriverUnderRaceDetector(t *testing.T) {
 	db := testkit.StartDM8(t)
+	db.PreparePrograms(t)
 	dsn, root := db.Gateway(t)
-	r, ok, err := Run(t.Context(), dsn, root, 65536)
+	sandbox, business := db.ProgramURLs(dsn)
+	r, ok, err := Run(t.Context(), target.Options{DSN: dsn, Sandbox: sandbox, Business: business, CAFile: root, ValueBytes: 65536})
 	if err != nil || ok {
 		t.Fatal("expected blocked CGO-enabled test build", err)
 	}
 	for _, key := range []string{"tls_verify", "cleanup", "commit_reconciliation", "bulk_commit_reconciliation", "claim_wait_commit", "claim_wait_rollback",
-		"cancel_semantics", "query_timeout", "deadlock_rollback", "identity_explicit_insert", "sequence_reseed"} {
+		"cancel_semantics", "query_timeout", "deadlock_rollback", "prog_sandbox_isolation", "prog_object_status", "identity_explicit_insert", "sequence_reseed"} {
 		if r.Profile.Capabilities[key].State != profile.Supported {
 			t.Errorf("%s: %s", key, r.Evidence.Observations[key])
 		}

@@ -9,6 +9,8 @@
 | SQL Server | [受限试点](pilot/sqlserver-dm8/README.md) | [受限试点](pilot/sqlserver-kingbasees/README.md) | [受限试点](pilot/sqlserver-oceanbase_mysql/README.md) |
 | PostgreSQL | [受限试点](pilot/postgresql-dm8/README.md) | [受限试点](pilot/postgresql-kingbasees/README.md) | [受限试点](pilot/postgresql-oceanbase_mysql/README.md) |
 
+[可编程能力与沙箱隔离](programmability/README.md)单独记录三类目标的存储过程、函数和触发器能力。它不改变上表的线路结论，也不代表已支持翻译程序。
+
 ## SQL Server → DM8
 
 **`restricted_pilot`**　适用于 SQL Server 2022 CU27、兼容级别 160 → DM8 244896 单机 NORMAL、`COMPATIBLE_MODE=0`、经验证的本机 TLS 网关，Linux amd64，Go 1.27.4，CGO 关闭。见[机器记录](pilot/sqlserver-dm8/acceptance.json)和[操作手册](../docs/sqlserver-dm8-pilot.md)。

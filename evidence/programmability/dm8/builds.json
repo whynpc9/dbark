@@ -1,0 +1,58 @@
+[
+  {
+    "platform": "linux/amd64",
+    "toolchain": "go1.27.4",
+    "cgo_enabled": "0",
+    "executable_sha256": "725604f79039eac94d41c61bcc4b62f2bc8468773dab705ca9552cc3f5187063",
+    "imported_libraries": []
+  },
+  {
+    "platform": "linux/arm64",
+    "toolchain": "go1.27.4",
+    "cgo_enabled": "0",
+    "executable_sha256": "f848f00f7a7cf0be18d351dd35e06033390a0ba5355ecf064daebe727b02ba19",
+    "imported_libraries": []
+  },
+  {
+    "platform": "windows/amd64",
+    "toolchain": "go1.27.4",
+    "cgo_enabled": "0",
+    "executable_sha256": "50093c1cc75982efb202dae08311bb8dab08b74b71f0dea58e838b24f344fcf3",
+    "imported_libraries": [
+      "kernel32.dll"
+    ]
+  },
+  {
+    "platform": "windows/arm64",
+    "toolchain": "go1.27.4",
+    "cgo_enabled": "0",
+    "executable_sha256": "c8404000c6732bc40f47ee2ad697fcb09ff884a5e38ea3568d4bfeac8cfaf8ec",
+    "imported_libraries": [
+      "kernel32.dll"
+    ]
+  },
+  {
+    "platform": "darwin/amd64",
+    "toolchain": "go1.27.4",
+    "cgo_enabled": "0",
+    "executable_sha256": "6892d1e045a6bedc428e11d4ccfd3709f9e92cf5df27bb06f3f097d19b3fd27f",
+    "imported_libraries": [
+      "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+      "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+      "/usr/lib/libSystem.B.dylib",
+      "/usr/lib/libresolv.9.dylib"
+    ]
+  },
+  {
+    "platform": "darwin/arm64",
+    "toolchain": "go1.27.4",
+    "cgo_enabled": "0",
+    "executable_sha256": "c4c70ba0289e2e5b7dd8f129042645ddb5d4dd02e2621f1286e9d13fd967c3ac",
+    "imported_libraries": [
+      "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+      "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+      "/usr/lib/libSystem.B.dylib",
+      "/usr/lib/libresolv.9.dylib"
+    ]
+  }
+]

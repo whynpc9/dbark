@@ -20,15 +20,22 @@ import (
 type SQLTarget struct {
 	Database
 	probe, sys string
+	programs   [2]string // sandbox and business passwords
 	standby    bool
 }
 
 func StartSQLTarget(t testing.TB, kind string) SQLTarget {
 	t.Helper()
-	return startSQLTarget(t, kind, false)
+	return startSQLTarget(t, kind, "pg", false)
 }
 
-func startSQLTarget(t testing.TB, kind string, standbyPort bool) SQLTarget {
+// StartKingbaseMode initializes a cluster in another compatibility mode.
+func StartKingbaseMode(t testing.TB, mode string) SQLTarget {
+	t.Helper()
+	return startSQLTarget(t, "kingbasees", mode, false)
+}
+
+func startSQLTarget(t testing.TB, kind, mode string, standbyPort bool) SQLTarget {
 	t.Helper()
 	tag := "KINGBASEES"
 	if kind == "oceanbase_mysql" {
@@ -38,7 +45,8 @@ func startSQLTarget(t testing.TB, kind string, standbyPort bool) SQLTarget {
 		t.Skip("requires an authorized local database fixture")
 	}
 	ca, env := fixtureTLS(t)
-	d := SQLTarget{Database: Database{Kind: kind, CAFile: ca, Password: "Db2" + rand.Text()}, probe: "Db3" + rand.Text(), sys: "Db4" + rand.Text()}
+	d := SQLTarget{Database: Database{Kind: kind, CAFile: ca, Password: "Db2" + rand.Text()}, probe: "Db3" + rand.Text(), sys: "Db4" + rand.Text(),
+		programs: [2]string{"Db5" + rand.Text(), "Db6" + rand.Text()}}
 	var args []string
 	var port string
 	switch kind {
@@ -53,8 +61,8 @@ func startSQLTarget(t testing.TB, kind string, standbyPort bool) SQLTarget {
 				t.Fatal("incomplete KingbaseES Server directory")
 			}
 		}
-		env = append(env, "KES_PASS="+d.Password)
-		args = []string{"--user=postgres", "--entrypoint=/bin/sh", "--env", "KES_PASS", "--env", "DBARK_CERT", "--env", "DBARK_KEY",
+		env = append(env, "KES_PASS="+d.Password, "KES_MODE="+mode)
+		args = []string{"--user=postgres", "--entrypoint=/bin/sh", "--env", "KES_PASS", "--env", "KES_MODE", "--env", "DBARK_CERT", "--env", "DBARK_KEY",
 			"--mount", "type=bind,source=" + home + ",target=/opt/kes,readonly", "postgres:17.6", "-c", startKingbase}
 	case "oceanbase_mysql":
 		port = "2881"
@@ -148,6 +156,48 @@ func (d SQLTarget) URL() string {
 	return u.String()
 }
 
+// PreparePrograms does what an administrator must do once before the program
+// checks: a sandbox account, a stand-in for business data, and grants that
+// keep every other namespace closed.
+func (d SQLTarget) PreparePrograms(t testing.TB) {
+	t.Helper()
+	if d.Kind == "kingbasees" {
+		d.Admin(t, `\connect dbark_probe
+REVOKE CREATE ON SCHEMA sysaudit FROM PUBLIC;
+CREATE USER dbark_sandbox PASSWORD '`+d.programs[0]+`';
+CREATE SCHEMA dbark_sandbox AUTHORIZATION dbark_sandbox;
+CREATE USER dbark_business PASSWORD '`+d.programs[1]+`';
+CREATE SCHEMA dbark_business AUTHORIZATION dbark_business;
+CREATE TABLE dbark_business.dbark_witness (id int PRIMARY KEY, v int);
+INSERT INTO dbark_business.dbark_witness VALUES (1,1);
+ALTER TABLE dbark_business.dbark_witness OWNER TO dbark_business;`)
+		return
+	}
+	d.Admin(t, `GRANT ALTER ON dbark_probe.* TO 'dbark_probe'@'%';
+CREATE DATABASE dbark_sandbox CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+CREATE USER 'dbark_sandbox'@'%' IDENTIFIED BY '`+d.programs[0]+`';
+GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,DROP,ALTER,INDEX,CREATE VIEW,CREATE ROUTINE,ALTER ROUTINE,EXECUTE,TRIGGER ON dbark_sandbox.* TO 'dbark_sandbox'@'%';
+CREATE DATABASE dbark_business CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+CREATE USER 'dbark_business'@'%' IDENTIFIED BY '`+d.programs[1]+`';
+GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,DROP,ALTER ON dbark_business.* TO 'dbark_business'@'%';
+CREATE TABLE dbark_business.dbark_witness (id INT PRIMARY KEY, v INT);
+INSERT INTO dbark_business.dbark_witness VALUES (1,1);`)
+}
+
+func (d SQLTarget) ProgramURLs() (sandbox, business string) {
+	u, _ := url.Parse(d.URL())
+	make := func(name, password string) string {
+		v := *u
+		user := name
+		if d.Kind == "oceanbase_mysql" {
+			v.Path, user = "/"+name, name+"@dbark_t"
+		}
+		v.User = url.UserPassword(user, password)
+		return v.String()
+	}
+	return make("dbark_sandbox", d.programs[0]), make("dbark_business", d.programs[1])
+}
+
 func (d SQLTarget) Admin(t testing.TB, query string) string {
 	t.Helper()
 	out, err := d.admin(t.Context(), query)
@@ -181,7 +231,7 @@ mkdir /tmp/kb
 cd /tmp/kb
 printf '%s\n' "$KES_PASS" > pw
 unset KES_PASS
-initdb -D /tmp/kb/data -U system --dbmode=pg --locale=C -E UTF8 --pwfile=pw --auth-host=scram-sha-256 --auth-local=trust >/dev/null
+initdb -D /tmp/kb/data -U system --dbmode="$KES_MODE" --locale=C -E UTF8 --pwfile=pw --auth-host=scram-sha-256 --auth-local=trust >/dev/null
 rm pw
 echo "hostssl all all 0.0.0.0/0 scram-sha-256" >>data/sys_hba.conf
 exec kingbase -D /tmp/kb/data -h '*' -p 54321 -c ssl=on -c ssl_cert_file=/tmp/server.pem -c ssl_key_file=/tmp/server.key -c ssl_min_protocol_version=TLSv1.2

@@ -25,6 +25,7 @@ import (
 type DM8 struct {
 	Database
 	probePassword string
+	programs      [2]string // sandbox and business passwords
 }
 
 func StartDM8(t testing.TB) DM8 {
@@ -36,7 +37,8 @@ func StartDM8(t testing.TB) DM8 {
 	if image == "" {
 		image = "dm8_single:dm8_20241022_rev244896_x86_rh6_64"
 	}
-	db := DM8{Database: Database{Kind: "dm8", Password: "Db7" + rand.Text()}, probePassword: "Db8" + rand.Text()}
+	db := DM8{Database: Database{Kind: "dm8", Password: "Db7" + rand.Text()}, probePassword: "Db8" + rand.Text(),
+		programs: [2]string{"Db6" + rand.Text(), "Db5" + rand.Text()}}
 	id, err := docker(t.Context(), time.Minute, []string{"SYSDBA_PWD=" + db.Password, "DM_USER_PWD=Db9" + rand.Text()}, "",
 		"run", "--pull=never", "--rm", "--detach", "--publish", "127.0.0.1::5236",
 		"--env", "SYSDBA_PWD", "--env", "DM_USER_PWD", "--env", "UNICODE_FLAG=1", "--env", "PAGE_SIZE=16",
@@ -81,6 +83,29 @@ GRANT SELECT ON V$TRX TO DBARK_PROBE;`)
 func (db DM8) URL() string {
 	u := url.URL{Scheme: "dm", Host: db.Address, User: url.UserPassword("DBARK_PROBE", db.probePassword)}
 	return u.String()
+}
+
+// PreparePrograms does what an administrator must do once before the program
+// checks: a sandbox account, a stand-in for business data, and one grant.
+func (db DM8) PreparePrograms(t testing.TB) {
+	t.Helper()
+	db.Admin(t, `GRANT SELECT ON V$IFUN TO DBARK_PROBE;
+CREATE USER DBARK_SANDBOX IDENTIFIED BY "`+db.programs[0]+`";
+GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE PROCEDURE, CREATE TRIGGER TO DBARK_SANDBOX;
+CREATE USER DBARK_BUSINESS IDENTIFIED BY "`+db.programs[1]+`";
+GRANT CREATE SESSION, CREATE TABLE TO DBARK_BUSINESS;
+CREATE TABLE DBARK_BUSINESS.DBARK_WITNESS (ID INT PRIMARY KEY, V INT);
+INSERT INTO DBARK_BUSINESS.DBARK_WITNESS VALUES (1,1);
+COMMIT;`)
+}
+
+// ProgramURLs reach the same endpoint as dsn, directly or by its gateway.
+func (db DM8) ProgramURLs(dsn string) (sandbox, business string) {
+	u, _ := url.Parse(dsn)
+	u.User = url.UserPassword("DBARK_SANDBOX", db.programs[0])
+	sandbox = u.String()
+	u.User = url.UserPassword("DBARK_BUSINESS", db.programs[1])
+	return sandbox, u.String()
 }
 
 func (db DM8) Admin(t testing.TB, sql string) {

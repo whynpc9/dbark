@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gitee.com/chunanyong/dm"
@@ -48,9 +49,9 @@ func (d connector) Connect(ctx context.Context) (driver.Conn, error) {
 				raw.Close()
 				return nil, err
 			}
-			return &checkedResponses{Conn: secure}, nil
+			return &checkedResponses{Conn: secure, compile: d.compile}, nil
 		}
-		return &checkedResponses{Conn: bounded{raw}}, nil
+		return &checkedResponses{Conn: bounded{raw}, compile: d.compile}, nil
 	})
 	defer dm.RegisterDialContext("dbark_probe", func(context.Context, string) (net.Conn, error) { return nil, errSession })
 	// Handshake writes negotiated settings back into the vendor connector.
@@ -123,9 +124,14 @@ type checkedResponses struct {
 	net.Conn
 	frames
 	request frames
+	compile *atomic.Bool
 }
 
 const fetchRows = 7
+
+// The server creates an object with compilation errors, answers with this
+// warning and marks it INVALID. The driver returns success.
+const compiledWithErrors = 125
 
 // A connection carries one request at a time. Remember its header before
 // the response can arrive.
@@ -152,6 +158,12 @@ func (c *checkedResponses) accept(p []byte) bool {
 		// 100 means no matching rows (also checked by RowsAffected).
 		// 111 means the result set has been fully fetched.
 		case 100, 111:
+			return true
+		case compiledWithErrors:
+			if c.compile == nil {
+				return false
+			}
+			c.compile.Store(true)
 			return true
 		case dm.EC_RN_EXCEED_ROWSET_SIZE.ErrCode:
 			return c.exhausted()

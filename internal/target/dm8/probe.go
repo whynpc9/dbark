@@ -13,6 +13,7 @@ import (
 	"github.com/whynpc9/dbark/internal/profile"
 	"github.com/whynpc9/dbark/internal/target"
 	"github.com/whynpc9/dbark/internal/target/contract"
+	"github.com/whynpc9/dbark/internal/target/programs"
 )
 
 var checks = []string{
@@ -31,11 +32,16 @@ var checks = []string{
 // Run emits a profile even for a blocked combination. The current native
 // driver cannot prove peer verification, so success of the transaction
 // experiment by itself never enables a migration.
-func Run(ctx context.Context, dsn, caFile string, n int) (*profile.Report, bool, error) {
-	e, err := parse(dsn, caFile)
+func Run(ctx context.Context, o target.Options) (*profile.Report, bool, error) {
+	e, err := parse(o.DSN, o.CAFile)
 	if err != nil {
 		return nil, false, target.ErrDSN
 	}
+	test, err := programAccounts(o, e)
+	if err != nil {
+		return nil, false, err
+	}
+	n := o.ValueBytes
 	if n < 1 || n > maxValue || dm.GetDriverVersion() != "8.1.4.200" {
 		return nil, false, errSession
 	}
@@ -46,6 +52,7 @@ func Run(ctx context.Context, dsn, caFile string, n int) (*profile.Report, bool,
 	for _, name := range checks {
 		r.Record(name, profile.Unverified, "requires a successful live test", "not reached")
 	}
+	programs.Declare(r)
 	r.Record("redistribution_license", profile.Unverified, "manual approval required for source and binaries", "no redistribution decision")
 	r.Record("native_tls_verify", profile.Unverified, "driver v1.8.23 skips server certificate verification", "no native TLS claim")
 	r.Record("tls_verify", profile.Unverified, "requires a verified external TLS endpoint", "unverified transport; production use blocked")
@@ -72,6 +79,9 @@ func Run(ctx context.Context, dsn, caFile string, n int) (*profile.Report, bool,
 	defer c.Close()
 	r.Record("authentication", profile.Supported, "test login only", "password login succeeded")
 	base, err := inspect(ctx, c, e.user)
+	if base.version != "" {
+		programs.Mode(r, fmt.Sprintf("COMPATIBLE_MODE=%d", base.compat), "COMPATIBLE_MODE=0")
+	}
 	if err != nil {
 		record(r, "strong_read_route", "requires a standalone writable NORMAL instance, native mode, UTF-8 and session inspection privileges", "", err)
 		return r, false, nil
@@ -82,7 +92,7 @@ func Run(ctx context.Context, dsn, caFile string, n int) (*profile.Report, bool,
 		r.Profile.Environment.Settings["transport"] = "verified TLS gateway on loopback"
 		r.Record("tls_verify", profile.Supported, "TLS 1.2+ to the gateway only; backend link outside this check", "trusted chain and IP address verified before database login")
 	}
-	f := &fixture{sessions: &sessions{db: db, endpoint: e, base: base, control: c}}
+	f := &fixture{sessions: &sessions{db: db, endpoint: e, base: base, control: c}, test: test}
 	f.run(ctx, r, n)
 	if n := target.PeakRSS(); n > 0 {
 		r.Record("process_peak_rss", profile.Supported, "process high-water mark before publication, not a memory bound", "Linux /proc/self/status VmHWM")
@@ -175,6 +185,7 @@ func (f *fixture) run(ctx context.Context, r *profile.Report, n int) {
 		record(r, name, "observed row lock wait; socket close on cancel or 1500 ms timeout, 3 s grace",
 			"worker interrupted and transaction absent from V$TRX while the blocking lock was still held", f.interrupt(ctx, name == "query_timeout"))
 	}
+	f.programs(ctx, r)
 }
 
 func (f *fixture) catalog(ctx context.Context, r *profile.Report) {

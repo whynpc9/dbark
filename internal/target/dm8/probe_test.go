@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/whynpc9/dbark/internal/profile"
+	"github.com/whynpc9/dbark/internal/target"
 	"github.com/whynpc9/dbark/internal/testkit"
 )
 
@@ -89,5 +90,25 @@ func TestSanitizedDiagnostics(t *testing.T) {
 	if record(r, "test", "limit", "success", errors.New("DSN_WITH_SECRET")) || strings.Contains(r.Evidence.Observations["test"], "SECRET") ||
 		r.Profile.Capabilities["test"].State != profile.Unverified {
 		t.Fatal("untrusted driver message escaped or support overstated")
+	}
+}
+
+func TestProgramAccountsShareTheEndpoint(t *testing.T) {
+	main, err := parse("dm://DBARK_PROBE:p@127.0.0.1:5236", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sandbox, business = "dm://DBARK_SANDBOX:p@127.0.0.1:5236", "dm://DBARK_BUSINESS_2:p@127.0.0.1:5236"
+	if got, err := programAccounts(target.Options{Sandbox: sandbox, Business: business}, main); err != nil || got.sandbox.compile == nil || main.compile != nil {
+		t.Fatal("dedicated accounts rejected", err)
+	}
+	for _, bad := range []target.Options{
+		{Sandbox: sandbox}, {Business: business}, {Sandbox: business, Business: sandbox},
+		{Sandbox: "dm://SYSDBA:p@127.0.0.1:5236", Business: business}, {Sandbox: "dm://DBARK_SANDBOX:p@127.0.0.1:5237", Business: business},
+		{Sandbox: "dm+tls://DBARK_SANDBOX:p@127.0.0.1:5236", Business: business},
+	} {
+		if _, err := programAccounts(bad, main); !errors.Is(err, target.ErrDSN) {
+			t.Error("unsafe program accounts accepted")
+		}
 	}
 }

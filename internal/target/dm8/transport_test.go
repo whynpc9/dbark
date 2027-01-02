@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/whynpc9/dbark/internal/target"
@@ -35,7 +36,7 @@ func TestDMResponseWarnings(t *testing.T) {
 			t.Fatal("framing drift")
 		}
 	}
-	for _, code := range []int32{1, 121, 345, -7036} {
+	for _, code := range []int32{1, 121, compiledWithErrors, 345, -7036} {
 		for split := 0; split < 64; split++ {
 			var c checkedResponses
 			b := frame(code, []byte("synthetic"))
@@ -43,6 +44,11 @@ func TestDMResponseWarnings(t *testing.T) {
 				t.Fatal("ignored status", code, split)
 			}
 		}
+	}
+	// A program session keeps the compilation warning and nothing else.
+	c := checkedResponses{compile: new(atomic.Bool)}
+	if !c.accept(frame(0, nil)) || c.compile.Load() || !c.accept(frame(compiledWithErrors, nil)) || !c.compile.Load() || c.accept(frame(121, nil)) {
+		t.Fatal("wrong warning on a program session")
 	}
 	// Only an empty answer to a fetch from the reported total ends the rows.
 	message := func(command uint16, code int32, position uint64, data []byte) []byte {
