@@ -9,11 +9,18 @@ type parser struct {
 	lexer
 	tok        token
 	end, depth int
+	calls      bool
 }
 
 // Parse accepts one entire definition or returns a *Rejection and no tree.
 // It never executes SQL, expands stars, or resolves names by spelling alone.
-func Parse(src Source) (tree *Tree, err error) {
+func Parse(src Source) (*Tree, error) { return parse(src, false) }
+
+// ParseCalls admits two-part scalar calls for catalog binding. Other
+// consumers keep the original closed grammar, including manual overrides.
+func ParseCalls(src Source) (*Tree, error) { return parse(src, src.Dialect == SQLServer) }
+
+func parse(src Source, calls bool) (tree *Tree, err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			r, ok := v.(rejected)
@@ -38,7 +45,7 @@ func Parse(src Source) (tree *Tree, err error) {
 		}
 		i += n
 	}
-	p := parser{lexer: lexer{Source: src}}
+	p := parser{lexer: lexer{Source: src}, calls: calls}
 	p.advance()
 	tree = &Tree{Dialect: src.Dialect, Kind: src.Kind}
 	switch src.Kind {

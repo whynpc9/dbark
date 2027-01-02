@@ -6,7 +6,7 @@ ifneq ($(findstring kingbasees,$(TAGS)),)
 GO := python3 scripts/with-gokb.py go
 endif
 
-.PHONY: build test acceptance integration integration-dm8 integration-transfer integration-recovery integration-evidence integration-resources integration-verify integration-cleanup integration-types integration-transform integration-scope integration-structure integration-generators integration-views integration-prog integration-prog-queue integration-prog-privacy integration-prog-test integration-prog-procedures integration-prog-triggers integration-prog-deploy integration-ownership integration-keyless integration-package integration-kingbasees integration-postgres-kingbasees integration-oceanbase integration-outline cross
+.PHONY: build test acceptance integration integration-dm8 integration-transfer integration-recovery integration-evidence integration-resources integration-verify integration-cleanup integration-types integration-transform integration-scope integration-structure integration-generators integration-views integration-prog integration-prog-queue integration-prog-privacy integration-prog-test integration-prog-procedures integration-prog-triggers integration-prog-deploy integration-prog-prereq integration-ownership integration-keyless integration-package integration-kingbasees integration-postgres-kingbasees integration-oceanbase integration-outline cross
 build:
 	$(GO) build -trimpath -mod=readonly -tags="$(TAGS)" -o bin/ ./cmd/...
 
@@ -113,6 +113,9 @@ integration-prog-procedures:
 # one pair alive and include catalog probes and the data-phase deferral.
 integration-prog-triggers:
 	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -p=1 -parallel=1 -timeout=25m -v -run '^TestTrigger' ./internal/plan ./internal/prog/twin ./internal/target/dm8 ./cmd/dbark
+
+integration-prog-prereq:
+	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -p=1 -parallel=1 -timeout=12m -v -run 'TestPrereq' ./cmd/dbark ./internal/target/dm8
 
 # One disposable pair. Agent submissions never receive fixture credentials.
 .PHONY: integration-prog-benchmark

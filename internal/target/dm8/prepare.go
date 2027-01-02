@@ -12,18 +12,24 @@ import (
 	"github.com/whynpc9/dbark/internal/capture"
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/prog/deploy"
 	"github.com/whynpc9/dbark/internal/structure"
 )
 
 type initialStep struct {
 	creation
-	entry     plan.Entry
-	physical  int64
-	published bool
+	function   *deploy.Unit
+	sourceHash string
+	entry      plan.Entry
+	physical   int64
+	published  bool
 }
 
-func (m *migration) initialSteps(p plan.Plan, sealed capture.Manifest) ([]initialStep, error) {
-	var steps []initialStep
+func (m *migration) initialSteps(ctx context.Context, p plan.Plan, sealed capture.Manifest) ([]initialStep, error) {
+	steps, err := m.prerequisiteSteps(ctx, p)
+	if err != nil {
+		return nil, err
+	}
 	add := func(o plan.Entry, kind, name, id, ddl string) error {
 		d, err := m.creation(kind, name, id, ddl)
 		if err != nil {
@@ -101,6 +107,9 @@ func (m *migration) readInitial(ctx context.Context, steps []initialStep, sealed
 			state != "INTENT" && state != "EXPECTED" || state == "EXPECTED" && !physical.Valid {
 			return nil, artifact.ErrInvalid
 		}
+		if s.function != nil && (state != "EXPECTED" || s.physical != 0 && s.physical != physical.Int64) {
+			return nil, artifact.ErrInvalid
+		}
 		delete(byID, id)
 		s.physical, s.published = physical.Int64, state == "EXPECTED"
 	}
@@ -110,6 +119,16 @@ func (m *migration) readInitial(ctx context.Context, steps []initialStep, sealed
 	fresh := len(steps) > 0 && len(byID) == len(steps)
 	if !fresh && len(byID) > 0 || fresh && sealed {
 		return nil, artifact.ErrInvalid
+	}
+	for _, s := range steps {
+		if s.function != nil {
+			if !s.published || s.physical <= 0 {
+				return nil, artifact.ErrInvalid
+			}
+			if _, err := m.observePrerequisite(ctx, s, "EXPECTED", s.physical); err != nil {
+				return nil, err
+			}
+		}
 	}
 	installed, err := m.initialScope(ctx, steps, fresh, sealed)
 	if err != nil {
@@ -176,7 +195,7 @@ func matchPrefix(objects map[objectKey]int64, steps []initialStep, fresh, sealed
 				delete(objects, k)
 			}
 		}
-		if fresh && len(found) > 0 || sealed && !s.published ||
+		if fresh && s.function == nil && len(found) > 0 || sealed && !s.published ||
 			pending && (len(found) > 0 || s.published || s.physical != 0) ||
 			s.classify(found, s.physical, s.published) == conflicting {
 			return nil, artifact.ErrInvalid
@@ -202,6 +221,13 @@ func (m *migration) recordIntents(ctx context.Context, steps []initialStep) erro
 	}
 	defer tx.Rollback()
 	for _, s := range steps {
+		if s.function != nil {
+			if err := exactlyOne(tx.ExecContext(ctx, `INSERT INTO DDL_STEPS (RUN_ID,STEP_ID,EXPECTED_HASH,STEP_STATE,PHYSICAL_ID)
+				VALUES(?,?,?,'EXPECTED',?)`, m.owner.RunID, s.id, s.hash, s.physical)); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := exactlyOne(tx.ExecContext(ctx, `INSERT INTO DDL_STEPS
 			(RUN_ID,STEP_ID,EXPECTED_HASH,STEP_STATE) VALUES (?,?,?,'INTENT')`, m.owner.RunID, s.id, s.hash)); err != nil {
 			return err
@@ -218,14 +244,18 @@ func (m *migration) Prepare(ctx context.Context, dir string, id load.Identity, p
 	if err := privateAccess(ctx, m.control); err != nil {
 		return nil, "", err
 	}
-	steps, err := m.initialSteps(p, sealed)
+	steps, err := m.initialSteps(ctx, p, sealed)
 	if err != nil {
 		return nil, "", err
 	}
 	if err := freeze(); err != nil {
 		return nil, "", err
 	}
-	proofs, err := m.bootstrap(ctx, dir, freeze)
+	var functions []initialStep
+	if p.Prerequisites != nil {
+		functions = steps[:len(p.Prerequisites.Units)]
+	}
+	proofs, err := m.bootstrap(ctx, dir, functions, freeze)
 	if err != nil {
 		return nil, "", err
 	}
@@ -235,6 +265,9 @@ func (m *migration) Prepare(ctx context.Context, dir string, id load.Identity, p
 	}
 	gens := make([]load.Generation, 0, len(sealed.Tables))
 	for _, s := range steps {
+		if s.function != nil {
+			continue
+		}
 		if err := freeze(); err != nil {
 			return nil, "", err
 		}
@@ -350,7 +383,7 @@ func (m *migration) activate(ctx context.Context, b load.Binding, p plan.Plan, s
 	if err := m.Quiescent(ctx); err != nil {
 		return err
 	}
-	steps, err := m.initialSteps(p, sealed)
+	steps, err := m.initialSteps(ctx, p, sealed)
 	if err != nil {
 		return err
 	}
@@ -361,7 +394,7 @@ func (m *migration) activate(ctx context.Context, b load.Binding, p plan.Plan, s
 	n := 0
 	for _, s := range steps {
 		// The complete table shape includes every secondary index.
-		if s.kind == "INDEX" {
+		if s.kind == "INDEX" || s.function != nil {
 			continue
 		}
 		if err := m.confirmInitial(ctx, s, installed, sealed, s.physical, nil); err != nil {

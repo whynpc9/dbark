@@ -38,7 +38,9 @@ func newContextBuilder(root *workspace.Root) (*contextBuilder, error) {
 		return nil, err
 	}
 	var ok bool
-	if b.dialect, ok = lint.For(b.plan.Target.Kind); !ok {
+	if b.plan.FormatVersion == plan.PrereqVersion && b.plan.Prerequisites == nil {
+		b.dialect = lint.DM8PrerequisiteDialect()
+	} else if b.dialect, ok = lint.For(b.plan.Target.Kind); !ok {
 		return nil, inventory.ErrUnsupportedSource
 	}
 	return b, nil

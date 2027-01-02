@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/load"
 )
 
@@ -124,10 +125,11 @@ type controlProof struct {
 }
 
 type bootstrapJournal struct {
-	IdentityHash string         `json:"identity_hash"`
-	Steps        []controlProof `json:"steps"`
-	Confirmed    int            `json:"confirmed"`
-	Hash         string         `json:"hash,omitempty"`
+	Prerequisites *prerequisiteJournal `json:"prerequisites,omitempty"`
+	IdentityHash  string               `json:"identity_hash"`
+	Steps         []controlProof       `json:"steps"`
+	Confirmed     int                  `json:"confirmed"`
+	Hash          string               `json:"hash,omitempty"`
 }
 
 func (j bootstrapJournal) digest() string {
@@ -138,7 +140,7 @@ func (j bootstrapJournal) digest() string {
 
 func readBootstrap(dir string, id load.Identity) (bootstrapJournal, error) {
 	sum, _ := artifact.Hash(id)
-	raw, err := artifact.ReadFile(filepath.Join(dir, "bootstrap.json"), 1<<16)
+	raw, err := artifact.ReadFile(filepath.Join(dir, "bootstrap.json"), catalog.MaxBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		j := bootstrapJournal{IdentityHash: sum}
 		for _, ddl := range controls {
@@ -151,6 +153,18 @@ func readBootstrap(dir string, id load.Identity) (bootstrapJournal, error) {
 		len(j.Steps) != len(controls) || j.Confirmed < 0 || j.Confirmed > len(controls) {
 		return j, artifact.ErrInvalid
 	}
+	// Preserve the old control journal bound. Each approved function adds
+	// two digests, a status, a physical ID and fixed JSON punctuation.
+	limit := 1 << 16
+	if j.Prerequisites != nil {
+		if !j.Prerequisites.validPrefix(j.Confirmed > 0 || j.Steps[0].PhysicalID != 0) {
+			return j, artifact.ErrInvalid
+		}
+		limit += 320 * len(j.Prerequisites.Steps)
+	}
+	if len(raw) > limit {
+		return j, artifact.ErrInvalid
+	}
 	for i, step := range j.Steps {
 		if step.Name != controlName(controls[i]) || step.ExpectedHash != artifact.SHA256([]byte(controls[i])) ||
 			step.PhysicalID < 0 || i < j.Confirmed && step.PhysicalID == 0 || i > j.Confirmed && step.PhysicalID != 0 {
@@ -160,7 +174,7 @@ func readBootstrap(dir string, id load.Identity) (bootstrapJournal, error) {
 	return j, nil
 }
 
-func (m *migration) bootstrap(ctx context.Context, dir string, freeze func() error) ([]controlProof, error) {
+func (m *migration) bootstrap(ctx context.Context, dir string, functions []initialStep, freeze func() error) ([]controlProof, error) {
 	j, err := readBootstrap(dir, m.owner)
 	save := func() error {
 		j.Hash = j.digest()
@@ -170,6 +184,7 @@ func (m *migration) bootstrap(ctx context.Context, dir string, freeze func() err
 		if m.empty(ctx) != nil {
 			return nil, artifact.ErrInvalid
 		}
+		j.Prerequisites = newPrerequisiteJournal(functions)
 		if err := save(); err != nil {
 			return nil, err
 		}
@@ -177,6 +192,9 @@ func (m *migration) bootstrap(ctx context.Context, dir string, freeze func() err
 		return nil, err
 	}
 
+	if err := m.installPrerequisites(ctx, functions, &j, save, freeze); err != nil {
+		return nil, err
+	}
 	var steps []initialStep
 	for i, proof := range j.Steps {
 		d, err := m.creation("TABLE", proof.Name, proof.Name, controls[i])
@@ -189,6 +207,13 @@ func (m *migration) bootstrap(ctx context.Context, dir string, freeze func() err
 		objects, err := m.namespaceObjects(ctx)
 		if err != nil {
 			return nil, err
+		}
+		for _, s := range functions {
+			key := objectKey{"FUNCTION", s.name}
+			if objects[key] != s.physical {
+				return nil, artifact.ErrInvalid
+			}
+			delete(objects, key)
 		}
 		if _, err := matchPrefix(objects, steps, false, false); err != nil {
 			return nil, err

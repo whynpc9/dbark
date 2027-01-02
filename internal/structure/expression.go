@@ -8,10 +8,11 @@ import (
 	"github.com/whynpc9/dbark/internal/sqlsyntax"
 )
 
-// Expr contains no source spans, SQL fragments, user-defined calls or
-// arbitrary literals. Column names are bound to catalog entries before use.
+// Expr contains no source spans, SQL fragments, or arbitrary
+// literals. Both columns and function names require independent binding.
 type Expr struct {
 	Op      string  `json:"op"`
+	Schema  string  `json:"schema,omitempty"`
 	Name    string  `json:"name,omitempty"`
 	Integer int64   `json:"integer,omitempty"`
 	Args    []*Expr `json:"args,omitempty"`
@@ -20,10 +21,14 @@ type Expr struct {
 // Parse is shared by SQL Server discovery and DM8 readback. Only the
 // common subset with the same precedence and explicit parentheses is used.
 func Parse(kind, text string) (*Expr, string) {
-	return parse(kind, text, sqlsyntax.SQLServer)
+	return parse(kind, text, sqlsyntax.SQLServer, false)
 }
 
-func parse(kind, text string, dialect sqlsyntax.Dialect) (*Expr, string) {
+func ParseCalls(kind, text string) (*Expr, string) {
+	return parse(kind, text, sqlsyntax.SQLServer, true)
+}
+
+func parse(kind, text string, dialect sqlsyntax.Dialect, calls bool) (*Expr, string) {
 	k := sqlsyntax.Generated
 	switch kind {
 	case Default:
@@ -31,7 +36,11 @@ func parse(kind, text string, dialect sqlsyntax.Dialect) (*Expr, string) {
 	case Check, Index:
 		k = sqlsyntax.Check
 	}
-	tree, err := sqlsyntax.Parse(sqlsyntax.Source{Kind: k, Dialect: dialect, SQL: text})
+	parseSQL := sqlsyntax.Parse
+	if calls && kind != Index {
+		parseSQL = sqlsyntax.ParseCalls
+	}
+	tree, err := parseSQL(sqlsyntax.Source{Kind: k, Dialect: dialect, SQL: text})
 	if err != nil {
 		return nil, err.(*sqlsyntax.Rejection).Reason
 	}
@@ -43,16 +52,25 @@ func parse(kind, text string, dialect sqlsyntax.Dialect) (*Expr, string) {
 }
 
 func (d *Rule) Parse(text string) {
-	d.parse(text, sqlsyntax.SQLServer)
+	d.parse(text, sqlsyntax.SQLServer, false)
+}
+
+func (d *Rule) ParseCalls(text string) {
+	d.parse(text, sqlsyntax.SQLServer, true)
 }
 
 func (d *Rule) ParsePostgres(text string) {
-	d.parse(text, sqlsyntax.PostgreSQL)
+	d.parse(text, sqlsyntax.PostgreSQL, false)
 }
 
-func (d *Rule) parse(text string, dialect sqlsyntax.Dialect) {
+func (d *Rule) parse(text string, dialect sqlsyntax.Dialect, calls bool) {
 	d.RejectedHash = ""
-	d.Expression, d.Rejected = parse(d.Kind, text, dialect)
+	d.Expression, d.Rejected = parse(d.Kind, text, dialect, calls)
+	if calls && d.Rejected != "" {
+		// No stored call means no new protocol. Preserve the same
+		// rejection a later v5 reinspection would produce.
+		d.Expression, d.Rejected = Parse(d.Kind, text)
+	}
 	if d.Rejected != "" {
 		// Bind even an opaque exclusion to the reviewed definition. Do not
 		// copy unsupported expressions (which may contain secrets) to JSON.
@@ -91,7 +109,10 @@ func normalize(x *sqlsyntax.Expr, depth int) *Expr {
 			return nil
 		}
 		return &Expr{Op: "integer", Integer: n}
-	case "binary", "is_null", "unary":
+	case "binary", "is_null", "unary", "call":
+		if x.Kind == "call" {
+			e.Op, e.Schema, e.Name = "call", x.Name[0].Text, x.Name[1].Text
+		}
 		for _, a := range x.Args {
 			sub := normalize(a, depth+1)
 			if sub == nil {
@@ -116,7 +137,7 @@ func normalize(x *sqlsyntax.Expr, depth int) *Expr {
 			return e.Args[0].Negated()
 		}
 		switch e.Op {
-		case "+", "-", "*", "=", "<>", "<", ">", "<=", ">=", "AND", "OR", "NOT", "IS NULL", "IS NOT NULL":
+		case "call", "+", "-", "*", "=", "<>", "<", ">", "<=", ">=", "AND", "OR", "NOT", "IS NULL", "IS NOT NULL":
 			return e
 		}
 	}
@@ -143,6 +164,24 @@ func (e *Expr) Negated() *Expr {
 		return &Expr{Op: op, Args: []*Expr{e.Args[0].Negated(), e.Args[1].Negated()}}
 	}
 	return &Expr{Op: op, Args: e.Args}
+}
+
+func (e *Expr) Calls() []*Expr {
+	var out []*Expr
+	var visit func(*Expr)
+	visit = func(x *Expr) {
+		if x == nil {
+			return
+		}
+		if x.Op == "call" {
+			out = append(out, x)
+		}
+		for _, a := range x.Args {
+			visit(a)
+		}
+	}
+	visit(e)
+	return out
 }
 
 // Bind renames only proven column nodes, never parts of an identifier.
@@ -173,7 +212,7 @@ func (e *Expr) Bind(lookup func(string) (string, bool)) (*Expr, bool) {
 // SQL never emits operator or literal text outside the closed grammar.
 // It also validates the arity of a decoded expression before rendering.
 func (e *Expr) SQL() (string, error) {
-	if e == nil {
+	if e == nil || (e.Op == "call") != (e.Schema != "") {
 		return "", artifact.ErrInvalid
 	}
 	args := make([]string, len(e.Args))
@@ -185,6 +224,10 @@ func (e *Expr) SQL() (string, error) {
 		args[i] = s
 	}
 	switch e.Op {
+	case "call":
+		if e.Name != "" && e.Schema != "" && !strings.ContainsRune(e.Schema+e.Name, 0) {
+			return Quote(e.Schema) + "." + Quote(e.Name) + "(" + strings.Join(args, ",") + ")", nil
+		}
 	case "integer":
 		if len(args) == 0 {
 			return strconv.FormatInt(e.Integer, 10), nil

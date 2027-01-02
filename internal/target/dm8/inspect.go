@@ -90,6 +90,10 @@ func (m *migration) inspectTable(ctx context.Context, entry plan.Entry) (verify.
 	}
 	var live tableShape
 	observed := make(observations)
+	parse := (*structure.Rule).Parse
+	if entry.Layout.HasCalls() {
+		parse = (*structure.Rule).ParseCalls
+	}
 	rows, err := m.control.QueryContext(ctx, `SELECT COLUMN_NAME,DATA_TYPE,NULLABLE,
 		CASE WHEN DATA_TYPE IN ('BINARY','VARBINARY') THEN DATA_LENGTH ELSE CHAR_LENGTH END,
 		COALESCE(DATA_PRECISION,0),COALESCE(DATA_SCALE,0),DATA_DEFAULT,VIRTUAL_COLUMN,HIDDEN_COLUMN
@@ -114,7 +118,7 @@ func (m *migration) inspectTable(ctx context.Context, entry plan.Entry) (verify.
 			if seq := sequenceDefault(entry, col.Name); d.Kind == structure.Default && seq != nil && def.String == seq.SQL() {
 				d.Sequence = seq
 			} else {
-				d.Parse(def.String)
+				parse(&d, def.String)
 			}
 			if virtual != "YES" && virtual != "NO" {
 				d.Rejected = "unknown_generation"
@@ -131,7 +135,7 @@ func (m *migration) inspectTable(ctx context.Context, entry plan.Entry) (verify.
 	}
 	result.Matches = slices.EqualFunc(live.Columns, o.Columns, columnShape.matches)
 
-	if err := m.constraints(ctx, o.Name, &live, observed); err != nil {
+	if err := m.constraints(ctx, o.Name, &live, observed, parse); err != nil {
 		return result, err
 	}
 	if err := m.indexes(ctx, o.Name, observed); err != nil {

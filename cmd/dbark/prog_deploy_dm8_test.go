@@ -250,9 +250,14 @@ func (f *programFixture) assertReport(t *testing.T, r verify.Report) {
 // OS kill operation, not an injected return code or a simulated receipt.
 func (f *programFixture) pauseAt(t *testing.T, point string, at func(), want int) {
 	t.Helper()
+	f.pauseCommand(t, point, at, want, append([]string{"prog"}, f.deployment()...)...)
+}
+
+func (f *programFixture) pauseCommand(t *testing.T, point string, at func(), want int, args ...string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, string(f.fault), append([]string{"prog"}, f.deployment()...)...)
+	cmd := exec.CommandContext(ctx, string(f.fault), args...)
 	cmd.Dir = f.dir
 	cmd.Env = append(append(os.Environ(), f.env...), "DBARK_TEST_POINT="+point)
 	var stdout bytes.Buffer

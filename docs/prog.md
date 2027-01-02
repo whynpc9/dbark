@@ -13,7 +13,7 @@
 
 ## 操作步骤
 
-前提：已有可读取的 [SQL Server → DM8 迁移计划](sqlserver-dm8-pilot.md)，并使用[含程序能力的 DM8 档案](../evidence/programmability/README.md)。计划中的程序对象本来就不可执行，所以起草时可以使用整体受阻的计划。打包和部署必须使用可执行的全量计划，另行部署的程序须在数据计划中逐项批准排除。触发器另需[绑定延期和宿主](prog-triggers.md#先分开两次批准)。程序引用的每张表必须在计划中为可自动迁移，名称和列类型都取自这份计划。
+前提：已有可读取的 [SQL Server → DM8 迁移计划](sqlserver-dm8-pilot.md)，并使用[含程序能力的 DM8 档案](../evidence/programmability/README.md)。计划中的程序对象本来就不可执行，所以起草时可以使用整体受阻的计划。全量校验后打包和部署需要可执行的全量计划。[建表前部署](prog-prereq.md)使用尚缺前置函数的受阻草案。两条路径都要求另行部署的程序在数据计划中逐项批准排除。触发器另需[绑定延期和宿主](prog-triggers.md#先分开两次批准)。程序引用的每张表必须在计划中为可自动迁移，名称和列类型都取自这份计划。
 
 ```yaml
 programs:
@@ -49,6 +49,8 @@ programs:
 | 17 | `dbark prog sandbox cleanup --config migration.yaml` | 操作员或代理，仅沙箱账号。确认无须再部署或恢复后执行 |
 
 没有测试库时，已具备数据库级只读保护的 SQL Server 源可以省略步骤 6。代理完成步骤 9 后交还领取，由操作员按[只读测试流程](prog-readonly.md)执行 `prog readonly approve`，在步骤 10 和 13 都加上 `--production-readonly`。未获授权的对象不能在生产源运行。
+
+若表或视图依赖函数，步骤 14 改用 [`prog bundle --prereq`](prog-prereq.md)，用包和独立保存的摘要重新生成数据计划。前置函数随数据运行的 `apply` 创建，跳过步骤 15，使用 `verify --level full` 的 `prerequisites` 清单复核。
 
 步骤 7 至 10 由多个代理并行时，先用 `prog next` 领取对象，见[多代理并行](#多代理并行)。
 

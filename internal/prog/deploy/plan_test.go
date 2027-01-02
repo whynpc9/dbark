@@ -16,6 +16,7 @@ import (
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/prog/bundle"
 	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/review"
@@ -43,6 +44,20 @@ func contracts() (Contract, plan.Plan, load.Binding) {
 	b := load.Binding{Identity: load.Identity{RunID: "migration", PlanHash: c.PlanHash, ProfileID: c.ProfileHash, DestinationID: load.DestinationID{Namespace: c.Namespace, TargetIdentity: c.TargetIdentity}}}
 	b.IdentityHash, _ = artifact.Hash(b.Identity)
 	return c, p, b
+}
+
+func TestAfterFullCannotReplacePrerequisite(t *testing.T) {
+	c, p, _ := contracts()
+	p.Prerequisites = &bundle.Prerequisites{Specification: bundle.Specification{Units: []bundle.Function{
+		{StableID: digest("taken"), Name: "ＬＥＡＦ"},
+	}}}
+	if _, err := Build(c, p); !errors.Is(err, ErrConflict) {
+		t.Fatal("reserved prerequisite name", err)
+	}
+	p.Prerequisites.Units[0].Name = "unused"
+	if _, err := Build(c, p); err != nil {
+		t.Fatal("disjoint deployment", err)
+	}
 }
 
 func TestCanonicalDAGAndChecklist(t *testing.T) {

@@ -93,7 +93,7 @@ func (m *migration) FinishVerification(ctx context.Context, status string) error
 	if status != "READY_FOR_CUTOVER" && status != "BLOCKED" && status != "SAMPLED" {
 		return artifact.ErrInvalid
 	}
-	if m.programs != nil {
+	if m.programs != nil || len(m.prerequisites) > 0 {
 		if err := m.programGuard(ctx); err != nil {
 			return err
 		}
@@ -119,6 +119,7 @@ func (m *migration) setVerificationState(ctx context.Context, old, next string) 
 }
 
 type scope struct {
+	prerequisites           map[string]int64
 	exact                   bool
 	tables, chunks, indexes int
 }
@@ -134,11 +135,17 @@ func (m *migration) scope(ctx context.Context, p plan.Plan, whole wholeInventory
 			views[o.PhysicalName()] = true
 		}
 	}
-	programs, err := m.programInventory(ctx)
+	programs, err := m.inspectPrograms(ctx, p)
 	if err != nil {
 		return s, err
 	}
-	stepCount := len(viewShapes) + len(entries) + len(whole.retained) + len(whole.current)
+	if len(m.prerequisites) > 0 {
+		s.prerequisites = map[string]int64{}
+		for _, fn := range m.prerequisites {
+			s.prerequisites[fn.id] = programs[fn.name]
+		}
+	}
+	stepCount := len(m.prerequisites) + len(viewShapes) + len(entries) + len(whole.retained) + len(whole.current)
 	if m.programs != nil {
 		stepCount += len(m.programs.Plan.Units)
 	}
@@ -239,7 +246,7 @@ func (m *migration) Inventory(ctx context.Context, r load.Run, p plan.Plan, seal
 	if err := m.Check(ctx); err != nil {
 		return result, err
 	}
-	if m.programs != nil {
+	if m.programs != nil || p.Prerequisites != nil {
 		if err := m.programGuard(ctx); err != nil {
 			return result, err
 		}
@@ -263,6 +270,7 @@ func (m *migration) Inventory(ctx context.Context, r load.Run, p plan.Plan, seal
 	if err != nil {
 		return result, err
 	}
+	result.Prerequisites = scope.prerequisites
 	entries := p.Tables()
 	active := whole.batches
 	for _, t := range sealed.Tables {

@@ -303,3 +303,77 @@ func TestDM8ClockFor(t *testing.T) {
 		t.Error("a matching or unknown value ruled out a clock")
 	}
 }
+
+func TestPrerequisiteDeterministicClause(t *testing.T) {
+	in := fixture(t)
+	in.SQL = []byte(strings.Replace(head, " AS ", " DETERMINISTIC AS ", 1) + "BEGIN RETURN ID; END;")
+	in.Context.LintRules = DM8PrereqRules
+	if _, ok := PrerequisiteDeclaration(in); ok {
+		t.Fatal("unsubstantiated determinism")
+	}
+	in.Context.Source.Volatility.Deterministic = true
+	for _, k := range []struct {
+		clause string
+		want   bool
+	}{{"DETERMINISTIC", true}, {"determINistic", true}, {"/* DETERMINISTIC */", false}, {"", false}, {"DETERMINISTIC invalid", false}} {
+		in.SQL = []byte(strings.Replace(head, " AS ", " "+k.clause+" AS ", 1) + "BEGIN RETURN ID; END; -- DETERMINISTIC")
+		if d, ok := PrerequisiteDeclaration(in); (ok && d.Deterministic) != k.want {
+			t.Fatal("wrong function header verdict", k.clause)
+		}
+	}
+}
+
+func TestPrerequisiteCalculate(t *testing.T) {
+	in := fixture(t)
+	in.Context.LintRules = DM8PrereqRules
+	in.Context.Source.Volatility.Deterministic = true
+	calc := strings.Replace(head, `"fn_total"`, `"fn_total" FOR CALCULATE `, 1)
+	body := "BEGIN RETURN ID; END;"
+	in.SQL = []byte(calc + body)
+	d := DM8PrerequisiteDialect()
+	if len(d.Run(in)) == 0 {
+		t.Fatal("table dependency accepted")
+	}
+	in.Context.Relations = nil
+	if check(in, calc+body) == "" {
+		t.Fatal("legacy dialect changed")
+	}
+	for _, tc := range []struct {
+		header string
+		want   DM8Declaration
+	}{
+		{calc, DM8Declaration{ForCalculate: true}},
+		{strings.Replace(calc, "FOR CALCULATE", "for /* approved */ calculate", 1), DM8Declaration{ForCalculate: true}},
+		{strings.Replace(calc, " AS ", " DETERMINISTIC AS ", 1), DM8Declaration{ForCalculate: true, Deterministic: true}},
+		{strings.Replace(calc, "FOR CALCULATE", "/* FOR CALCULATE */", 1), DM8Declaration{}},
+	} {
+		in.SQL = []byte(tc.header + body)
+		got, ok := PrerequisiteDeclaration(in)
+		if !ok || got != tc.want || len(d.Run(in)) != 0 {
+			t.Fatal("incorrect modifiers", got, ok)
+		}
+	}
+	for i, sql := range []string{
+		strings.Replace(calc, "FOR CALCULATE", "FOR UPDATE", 1) + body,
+		strings.Replace(head, " AS ", " FOR CALCULATE AS ", 1) + body,
+		strings.Replace(calc, "CREATE", "CREATE OR REPLACE", 1) + body,
+		calc + "V INT; BEGIN SELECT 1 INTO V FROM DUAL; RETURN V; END;",
+		calc + "CURSOR C IS SELECT 1 FROM DUAL; BEGIN RETURN ID; END;",
+		calc + "BEGIN IF ID = 6 THEN RETURN YEAR(SYSDATE); END IF; RETURN ID; END;",
+		calc + "BEGIN UPDATE t SET i=1; RETURN ID; END;",
+		calc + "BEGIN COMMIT; RETURN ID; END;",
+		calc + "BEGIN EXECUTE IMMEDIATE 'no'; RETURN ID; END;",
+	} {
+		in.SQL = []byte(sql)
+		if _, ok := PrerequisiteDeclaration(in); ok || len(d.Run(in)) == 0 {
+			t.Fatal("accepted restricted calculation body", i)
+		}
+	}
+	in.Context.Target.Parameters = nil
+	for _, args := range []string{"", "()"} {
+		in.SQL = []byte(strings.Replace(calc, "(ID INT)", args, 1) + "BEGIN RETURN 7; END;")
+		if got, ok := PrerequisiteDeclaration(in); !ok || !got.ForCalculate {
+			t.Fatal("missing empty signature support")
+		}
+	}
+}

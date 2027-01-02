@@ -7,6 +7,7 @@ import (
 // Version 13 combines the existing source codecs with a different target
 // dialect. Never infer either an older approval or a codec from the target.
 const (
+	PrereqVersion           = 15
 	CrossVersion            = 13
 	OceanBaseVersion        = 14
 	SQLServerOceanBaseRules = "sqlserver_oceanbase_mysql_v1"
@@ -37,7 +38,14 @@ func Supports(source, target string) bool {
 	return ok
 }
 
+// Later versions may extend a single route without inheriting the
+// target restrictions or approval rules of cross-engine plans.
+func crossVersion(v int) bool { return v == CrossVersion || v == OceanBaseVersion }
+
 func (r route) version(inventory int) int {
+	if r.rules == Rules && inventory == catalog.PrereqVersion {
+		return PrereqVersion
+	}
 	if r.rules == KingbaseStructureRules {
 		switch inventory {
 		case catalog.PostgresVersion:
@@ -52,6 +60,9 @@ func (r route) version(inventory int) int {
 func (r route) rule(version int, transformed bool) string {
 	switch r.rules {
 	case Rules:
+		if version == PrereqVersion {
+			version = ViewVersion
+		}
 		switch {
 		case version == 1:
 			return LegacyRules

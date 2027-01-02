@@ -88,6 +88,20 @@ func (b *viewBinder) evaluate(e *sqlsyntax.Expr) viewValue {
 		}
 	}
 	switch e.Kind {
+	case "call":
+		name, ok := b.calls[e]
+		if !ok {
+			return viewValue{}
+		}
+		args := make([]string, len(e.Args))
+		for i, a := range e.Args {
+			v := b.expr(a)
+			if v.col.Type != "int" {
+				return viewValue{}
+			}
+			args[i] = v.sql
+		}
+		return typed(name+"("+strings.Join(args, ",")+")", "int")
 	case "column":
 		f := b.fields[e][0]
 		if viewType(f.col) {

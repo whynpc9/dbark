@@ -264,7 +264,7 @@ bin/adapter-probe --target oceanbase_mysql --disposable-loopback --dsn-env OB_PR
 
 ## 程序迁移工作流
 
-`dbark prog` 盘点 SQL Server 的存储过程、函数和触发器，判断哪些可以交给编码代理，并检查代理写出的目标 SQL。标量函数、[存储过程](docs/prog-procedures.md)和[受限 DML 触发器](docs/prog-triggers.md)可在 DM8 沙箱编译，默认与操作员提供的源端测试库逐用例对比结果。没有测试库时，操作员可对符合条件的纯函数[逐个批准生产源只读测试](docs/prog-readonly.md)，要求源数据库已经只读。多个代理可以用 `prog next` 分头领取对象，中断后用 `prog status` 接着做。操作员逐项审阅、批准和打包后，可在数据运行通过全量校验且仍未向应用开放时部署程序。触发器须以双端实测的多行 DML 验证，排在函数和过程之后。过程和触发器只在隔离的双端测试环境中执行。部署会登记到同一运行的 DDL 账本，完成后再次全量校验。明确批准为 `compiled_only` 的程序在切换清单中单列“未经差分测试”。见[程序工作流](docs/prog.md)和[审批、部署与中断恢复](docs/prog-deploy.md)。
+`dbark prog` 盘点 SQL Server 的存储过程、函数和触发器，判断哪些可以交给编码代理，并检查代理写出的目标 SQL。标量函数、[存储过程](docs/prog-procedures.md)和[受限 DML 触发器](docs/prog-triggers.md)可在 DM8 沙箱编译，默认与操作员提供的源端测试库逐用例对比结果。没有测试库时，操作员可对符合条件的纯函数[逐个批准生产源只读测试](docs/prog-readonly.md)，要求源数据库已经只读。多个代理可以用 `prog next` 分头领取对象，中断后用 `prog status` 接着做。表或视图调用已批准的函数时，可用 [`prog bundle --prereq` 生成前置依赖包](docs/prog-prereq.md)，将包绑定到数据计划并在建表前部署。其他程序经操作员逐项审阅、批准和打包后，可在数据运行通过全量校验且仍未向应用开放时部署。触发器须以双端实测的多行 DML 验证，排在函数和过程之后。过程和触发器只在隔离的双端测试环境中执行。部署会登记到同一运行的 DDL 账本，完成后再次全量校验。明确批准为 `compiled_only` 的程序在切换清单中单列“未经差分测试”。见[程序工作流](docs/prog.md)和[审批、部署与中断恢复](docs/prog-deploy.md)。
 
 [五个 Agent Skills 和离线操作说明](docs/prog-skills.md)随候选包交付。可以用本地模型，也可以由人按同一流程编写和验证。SQL Server → DM8 的[知识卡](skills/dbark-prog-translate/references/tsql-to-dm8.md)逐条区分文档与实测依据。代理表现另看[独立基准](benchmarks/programmability/README.md)。
 
@@ -344,6 +344,7 @@ make integration-prog-readonly # 只读事务、逐对象授权、执行侧审�
 make integration-prog-deploy # 真实审批复跑、逐步强杀、回包丢失、部署及全量复核
 make integration-prog-procedures  # 过程差分、变异拒绝、逐项确认、部署恢复和无孪生库审批
 make integration-prog-triggers    # 表和视图触发器、多行与嵌套写入、部署中断和复核
+make integration-prog-prereq      # 前置包、建表前中断及离线恢复、约束和视图全量复核
 make integration-structure   # 整数键、约束、生成列、外键恢复与结构篡改
 make integration-generators  # 自增值、序列预留、续接中断和首次插入
 make integration-ownership   # 控制器失锁、所有权和 DDL 中断恢复

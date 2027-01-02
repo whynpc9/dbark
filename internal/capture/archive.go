@@ -375,7 +375,7 @@ func openArchive(ctx context.Context, c config.Config, path, mode, approved stri
 	if err == nil && p.Chunking.MaxBytes > 0 && p.Chunking.MaxBytes != c.Limits.ChunkMaxBytes {
 		return nil, Manifest{}, ErrChunkLimit
 	}
-	if err != nil || m.Validate(p) != nil || !p.MatchesConfig(c) {
+	if err != nil || p.Unlock(c.Security.EncryptionKeyEnv) != nil || m.Validate(p) != nil || !p.MatchesConfig(c) {
 		return nil, Manifest{}, artifact.ErrInvalid
 	}
 	if sum, err := artifact.Hash(sealed.Index); err != nil || sum != m.Archive.Root {

@@ -79,9 +79,24 @@ func unsafeViewSource(src Source) (out *ViewDefinition) {
 	}
 }
 
-func FreezeView(src Source) ViewDefinition {
+const CallGrammar = Grammar + "_prereq_v1"
+
+func FreezeView(src Source) ViewDefinition { return freezeView(src, false) }
+
+func FreezeViewCalls(src Source) ViewDefinition {
+	v := freezeView(src, src.Dialect == SQLServer)
+	if src.Dialect == SQLServer && v.Failure != nil {
+		// An opaque definition retains the old error and offsets. A v5
+		// inventory must replay byte-for-byte under its original grammar.
+		return FreezeView(src)
+	}
+	return v
+}
+
+func freezeView(src Source, calls bool) ViewDefinition {
 	src.Kind = View
-	if _, err := Parse(src); err != nil {
+	tree, err := parse(src, calls)
+	if err != nil {
 		r := err.(*Rejection)
 		if unsafe := unsafeViewSource(src); unsafe != nil {
 			return *unsafe
@@ -96,6 +111,9 @@ func FreezeView(src Source) ViewDefinition {
 	}
 	l := lexer{Source: src}
 	v := ViewDefinition{Grammar: Grammar}
+	if calls && len(tree.Query.Calls()) != 0 {
+		v.Grammar = CallGrammar
+	}
 	pos, line, col := 0, 1, 1
 	for {
 		t := l.next()
@@ -118,7 +136,8 @@ func FreezeView(src Source) ViewDefinition {
 // Query always re-parses untrusted artifacts, including override input.
 // Retain original offsets even across multi-byte comments.
 func (v ViewDefinition) Query(d Dialect) *Query {
-	if v.Grammar != Grammar || v.Failure != nil || len(v.Tokens) == 0 || len(v.Tokens) > maxTokens {
+	calls := v.Grammar == CallGrammar && d == SQLServer
+	if !calls && v.Grammar != Grammar || v.Failure != nil || len(v.Tokens) == 0 || len(v.Tokens) > maxTokens {
 		return nil
 	}
 	var b strings.Builder
@@ -130,7 +149,7 @@ func (v ViewDefinition) Query(d Dialect) *Query {
 		b.WriteString(t.Lexeme)
 	}
 	src := Source{Kind: View, Dialect: d, SQL: b.String()}
-	tree, err := Parse(src)
+	tree, err := parse(src, calls)
 	if err != nil {
 		return nil
 	}
@@ -142,4 +161,31 @@ func (v ViewDefinition) Query(d Dialect) *Query {
 		}
 	}
 	return tree.Query
+}
+
+func (q *Query) Calls() []*Expr {
+	var out []*Expr
+	var visit func(*Expr)
+	visit = func(e *Expr) {
+		if e == nil {
+			return
+		}
+		if e.Kind == "call" {
+			out = append(out, e)
+		}
+		for _, a := range e.Args {
+			visit(a)
+		}
+	}
+	for _, p := range q.Select {
+		visit(p.Expr)
+	}
+	for _, j := range q.Joins {
+		visit(j.On)
+	}
+	visit(q.Where)
+	for _, e := range q.GroupBy {
+		visit(e)
+	}
+	return out
 }

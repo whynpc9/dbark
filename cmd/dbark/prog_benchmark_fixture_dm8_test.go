@@ -44,7 +44,7 @@ func startDMBenchmark(t *testing.T, corpus progbench.Corpus) *diffRun {
 	// the deployment fixture's unrelated programs, signing keys or commands.
 	m := &migration{db: p.db, bin: p.bin, dir: p.dir, env: p.env, private: p.private}
 	f := &programFixture{diffRun: d, data: m}
-	f.approveDataPlan(t, 9, len(corpus.Tasks))
+	f.approveDataPlan(t, 9, len(corpus.Tasks), false)
 	if !dmDeferred(m.plan, corpus.Tasks) {
 		t.Fatal("unverified benchmark hosts or data-phase scope")
 	}

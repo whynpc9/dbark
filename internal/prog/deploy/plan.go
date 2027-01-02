@@ -10,6 +10,7 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/prog/bundle"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
 	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
@@ -28,7 +29,7 @@ const (
 var (
 	ErrAbsent     = errors.New("absent: routine not found after creation. Check privileges and resume the same deployment")
 	ErrEmpty      = errors.New("no approved programs to deploy")
-	ErrDependency = errors.New("a required routine is absent, unapproved or cyclic")
+	ErrDependency = bundle.ErrDependency
 	ErrConflict   = errors.New("conflicting: a target name or catalog entry does not belong to this deployment")
 	ErrIncomplete = errors.New("program deployment is incomplete. Resume prog deploy with the same plan before verification")
 	ErrNotReady   = errors.New("the run needs full verification and an exclusive target before deployment")
@@ -106,6 +107,15 @@ func Build(c Contract, p plan.Plan) (Plan, error) {
 	}
 	entries := map[string]plan.Entry{}
 	names := map[string]bool{}
+	if p.Prerequisites != nil {
+		for _, u := range p.Prerequisites.Units {
+			key, err := plan.DM8ProgramKey(u.Name)
+			if err != nil {
+				return Plan{}, err
+			}
+			names[key] = true
+		}
+	}
 	for _, o := range p.Objects {
 		entries[o.StableID] = o
 		if o.Decision != plan.Excluded && o.Names != nil {

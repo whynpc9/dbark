@@ -45,7 +45,11 @@ func (m *migration) inspectView(ctx context.Context, p plan.Plan, entry plan.Ent
 	want := map[objectKey]bool{}
 	for _, other := range p.Objects {
 		if slices.Contains(entry.Conversion.Dependencies, other.StableID) {
-			want[objectKey{strings.ToUpper(other.Kind), other.PhysicalName()}] = true
+			kind := strings.ToUpper(other.Kind)
+			if other.Kind == "sql_scalar_function" {
+				kind = "FUNCTION"
+			}
+			want[objectKey{kind, other.PhysicalName()}] = true
 		}
 	}
 	exact, err := viewDependencies(ctx, m.control, m.id.Namespace, o.Name, want, len(entry.Conversion.Dependencies))

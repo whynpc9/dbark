@@ -189,6 +189,21 @@ func (p *parser) atom(ctx scope) *Expr {
 		return &Expr{Span: span, Kind: "star", Name: name}
 	}
 	if p.tok.key == "(" {
+		if p.calls && len(name) == 2 {
+			p.advance()
+			e := &Expr{Kind: "call", Name: name}
+			if !p.take(")") {
+				for {
+					e.Args = append(e.Args, p.expr(0, scope{}))
+					if !p.take(",") {
+						break
+					}
+				}
+				p.require(")")
+			}
+			e.Span = Span{t.Start, p.end}
+			return e
+		}
 		// Quoted and schema-qualified functions require explicit binding,
 		// even when the last component spells an allowed aggregate.
 		if len(name) != 1 || name[0].Quoted {

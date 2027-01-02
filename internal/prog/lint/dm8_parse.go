@@ -37,13 +37,40 @@ type parser struct {
 	nest        int
 	catch       int         // inside an exception handler
 	clocks      *clockPaths // optional analysis for differential tests
+	declaration *DM8Declaration
 	guard       *clockGuard // conditions required to reach the current statement
 }
 
 func dm8Lint(in Input) []Finding { return dm8Parse(in, nil) }
 
-func dm8Parse(in Input, clocks *clockPaths) (out []Finding) {
-	p := &parser{in: in, clocks: clocks}
+func dm8Parse(in Input, clocks *clockPaths) []Finding { return parseDeclaration(in, clocks, nil) }
+
+// The extended grammar is selected only by an approved v15 base.
+const DM8PrereqRules = "prog_lint_dm8_prereq_v1"
+
+func DM8PrerequisiteDialect() Dialect {
+	d := dialects["dm8"]
+	d.Rules = DM8PrereqRules
+	d.run = func(in Input) []Finding { return parseDeclaration(in, nil, &DM8Declaration{}) }
+	return d
+}
+
+// Only the actual approved header can supply these clauses. In particular,
+// DETERMINISTIC by itself does not permit use in a DEFAULT.
+type DM8Declaration struct {
+	ForCalculate, Deterministic bool
+}
+
+func PrerequisiteDeclaration(in Input) (DM8Declaration, bool) {
+	var d DM8Declaration
+	if in.Context.LintRules != DM8PrereqRules || len(parseDeclaration(in, nil, &d)) != 0 {
+		return DM8Declaration{}, false
+	}
+	return d, true
+}
+
+func parseDeclaration(in Input, clocks *clockPaths, declaration *DM8Declaration) (out []Finding) {
+	p := &parser{in: in, clocks: clocks, declaration: declaration}
 	l := &lexer{s: string(in.SQL), trigger: p.trigger()}
 	defer func() {
 		if v := recover(); v != nil {
@@ -66,6 +93,10 @@ func (p *parser) at(n int) token { return p.toks[min(p.i+n, len(p.toks)-1)] }
 func (p *parser) next() token {
 	t := p.toks[p.i]
 	if t.kind != eof {
+		if p.declaration != nil && p.declaration.ForCalculate &&
+			(t.is("SELECT", "CURSOR", "OPEN", "FETCH", "CLOSE") || dm8ClockAt(p.toks, p.i)) {
+			p.fail(t, "calculate_restriction", "calculation functions cannot query tables, use cursors or read clocks")
+		}
 		if p.clocks != nil && dm8ClockAt(p.toks, p.i) {
 			p.clocks.reads = append(p.clocks.reads, p.guard)
 		}
@@ -198,6 +229,13 @@ func (p *parser) routineBody() {
 	if p.fold(name) != p.exact(target.Name) {
 		p.report(name, "unplanned_object", "the planned name is "+target.Quoted)
 	}
+	if p.declaration != nil && !p.trigger() && !p.procedure() && p.accept("FOR") {
+		p.expect("CALCULATE")
+		p.declaration.ForCalculate = true
+		if len(p.in.Context.Relations) > 0 {
+			p.fail(name, "calculate_restriction", "a calculation function cannot depend on a table")
+		}
+	}
 	p.scopes = []map[string]local{{}}
 	if p.trigger() {
 		p.triggerBody()
@@ -213,6 +251,9 @@ func (p *parser) routineBody() {
 			p.report(at, "return_type", "the planned type is "+returnType(target))
 		}
 		if t := p.peek(); t.is("DETERMINISTIC") {
+			if p.declaration != nil {
+				p.declaration.Deterministic = true
+			}
 			if v := p.in.Context.Source.Volatility; v == nil || !v.Deterministic {
 				p.report(t, "deterministic_not_declared", "the source function is not deterministic")
 			}
@@ -246,6 +287,11 @@ func returnType(t progctx.Target) string {
 }
 
 func (p *parser) parameters(target progctx.Target) {
+	if p.declaration != nil && !p.procedure() && len(target.Parameters) == 0 && p.peek().is("(") && p.at(1).is(")") {
+		p.next()
+		p.next()
+		return
+	}
 	n := 0
 	if p.accept("(") {
 		for {

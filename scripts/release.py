@@ -486,6 +486,7 @@ MANUALS = (
     "docs/prog-skills.md",
     "docs/prog-procedures.md",
     "docs/prog-triggers.md",
+    "docs/prog-prereq.md",
     "docs/prog-deploy.md",
     "docs/prog-readonly.md",
     "docs/oceanbase-mysql.md",

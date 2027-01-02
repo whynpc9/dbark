@@ -20,6 +20,12 @@ func InspectSQLServer(ctx context.Context, db *sql.DB, schemas []string, expecte
 	return inspectSQLServer(ctx, db, schemas, &Discovery{Expected: slices.Clone(expected)}, FormatVersion)
 }
 
+// InspectPrereqSQLServer keeps the historical v5 contract when no call
+// was retained. Only the SQL Server to DM8 route opts in to this grammar.
+func InspectPrereqSQLServer(ctx context.Context, db *sql.DB, schemas []string, expected []Key) (Inventory, error) {
+	return inspectSQLServer(ctx, db, schemas, &Discovery{Expected: slices.Clone(expected)}, PrereqVersion)
+}
+
 // InspectGeneratorSQLServer reproduces inventory v4 for approved v6–v9 plans.
 func InspectGeneratorSQLServer(ctx context.Context, db *sql.DB, schemas []string, expected []Key) (Inventory, error) {
 	return inspectSQLServer(ctx, db, schemas, &Discovery{Expected: slices.Clone(expected)}, GeneratorVersion)
@@ -82,6 +88,9 @@ func inspectSQLServer(ctx context.Context, db *sql.DB, schemas []string, discove
 	}
 	if discovery == nil {
 		return seal(s)
+	}
+	if version == PrereqVersion {
+		return Seal(s)
 	}
 	return sealScope(s, version)
 }
@@ -211,7 +220,7 @@ func (s *Snapshot) readSQLServer(ctx context.Context, conn *sql.Conn, version in
 	if err := s.generators(ctx, conn, byID, inScope); err != nil || version < ViewVersion {
 		return err
 	}
-	return s.views(ctx, conn, inScope)
+	return s.views(ctx, conn, inScope, version, byID)
 }
 
 func (s *Snapshot) gap(scope, reason string) {

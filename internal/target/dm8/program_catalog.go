@@ -69,17 +69,25 @@ type programStep struct {
 }
 
 func (m *migration) programStep(ctx context.Context, id string) (programStep, error) {
+	expected, err := m.programs.StepHash(id)
+	if err != nil {
+		return programStep{}, err
+	}
+	return m.readProgramStep(ctx, id, expected)
+}
+
+func (m *migration) readProgramStep(ctx context.Context, id, expected string) (programStep, error) {
 	var s programStep
-	err := m.control.QueryRowContext(ctx, `SELECT STEP_STATE,EXPECTED_HASH,PHYSICAL_ID FROM DDL_STEPS
-		WHERE RUN_ID=? AND STEP_ID=?`, m.owner.RunID, id).Scan(&s.state, &s.hash, &s.physical)
+	var run, step string
+	err := m.control.QueryRowContext(ctx, `SELECT RUN_ID,STEP_ID,STEP_STATE,EXPECTED_HASH,PHYSICAL_ID FROM DDL_STEPS
+		WHERE RUN_ID=? AND STEP_ID=?`, m.owner.RunID, id).Scan(&run, &step, &s.state, &s.hash, &s.physical)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, deploy.ErrIncomplete
 	}
 	if err != nil {
 		return s, errors.Join(load.ErrUnknown, err)
 	}
-	expected, err := m.programs.StepHash(id)
-	if err != nil || s.hash != expected {
+	if run != m.owner.RunID || step != id || s.hash != expected {
 		return s, artifact.ErrInvalid
 	}
 	switch s.state {
@@ -101,6 +109,10 @@ func (m *migration) programStep(ctx context.Context, id string) (programStep, er
 // A live object needs the private run mark, exact source, return type,
 // signature and dependency set. A published step must retain its identity.
 func (m *migration) observeProgram(ctx context.Context, u deploy.Unit, s programStep) (int64, error) {
+	return m.observeRoutine(ctx, u, s, m.programs.Statements[u.StableID].SourceHash)
+}
+
+func (m *migration) observeRoutine(ctx context.Context, u deploy.Unit, s programStep, sourceHash string) (int64, error) {
 	var id int64
 	var kind, status string
 	err := m.control.QueryRowContext(ctx, `SELECT OBJECT_ID,OBJECT_TYPE,STATUS FROM USER_OBJECTS WHERE OBJECT_NAME=?`, u.Name).Scan(&id, &kind, &status)
@@ -117,7 +129,7 @@ func (m *migration) observeProgram(ctx context.Context, u deploy.Unit, s program
 	if s.state == "PENDING" || s.state == "" || id <= 0 || expected == "" || kind != strings.ToUpper(expected) || status != "VALID" || s.physical.Valid && s.physical.Int64 != id {
 		return 0, deploy.ErrConflict
 	}
-	r, err := readRoutine(ctx, m.control, sandbox.Physical{Name: u.Name, ID: id, Kind: expected, Valid: true}, m.programs.Statements[u.StableID].SourceHash)
+	r, err := readRoutine(ctx, m.control, sandbox.Physical{Name: u.Name, ID: id, Kind: expected, Valid: true}, sourceHash)
 	if err != nil {
 		return 0, errors.Join(load.ErrUnknown, err)
 	}
@@ -179,11 +191,25 @@ func (m *migration) requireProgramSteps(ctx context.Context) error {
 	return nil
 }
 
+// Retain only the expected hashes and catalog identities for the final
+// readback. Verification never needs to run a CREATE statement.
+func (m *migration) inspectPrograms(ctx context.Context, p plan.Plan) (map[string]int64, error) {
+	steps, err := m.prerequisiteSteps(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	for i := range steps {
+		steps[i].create = ""
+	}
+	m.prerequisites = steps
+	return m.programInventory(ctx)
+}
+
 // Only a resuming installer may observe a prefix of EXPECTED steps,
 // at most one INTENT, then PENDING. Ordinary verification and cleanup must
 // independently account for every routine and every step.
 func (m *migration) programInventory(ctx context.Context) (map[string]int64, error) {
-	if m.programs == nil {
+	if m.programs == nil && len(m.prerequisites) == 0 {
 		return nil, nil
 	}
 	// A trigger on one of our tables could belong to another owner and
@@ -198,6 +224,26 @@ func (m *migration) programInventory(ctx context.Context) (map[string]int64, err
 		return nil, deploy.ErrConflict
 	}
 	out := map[string]int64{}
+	for _, s := range m.prerequisites {
+		step, err := m.readProgramStep(ctx, s.id, s.hash)
+		if errors.Is(err, deploy.ErrIncomplete) {
+			return nil, artifact.ErrInvalid
+		}
+		if err != nil {
+			return nil, err
+		}
+		if step.state != "EXPECTED" {
+			return nil, artifact.ErrInvalid
+		}
+		id, err := m.observePrerequisite(ctx, s, step.state, step.physical.Int64)
+		if err != nil {
+			return nil, err
+		}
+		out[s.name] = id
+	}
+	if m.programs == nil {
+		return out, nil
+	}
 	pending := false
 	for _, u := range m.programs.Plan.Ordered() {
 		s, err := m.programStep(ctx, u.StableID)

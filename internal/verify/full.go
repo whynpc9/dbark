@@ -151,6 +151,7 @@ func Execute(ctx context.Context, dir string, run load.Run, c config.Config, src
 	report.Status = status
 	report.ReadyForCutover = status == "READY_FOR_CUTOVER"
 	report.ScopeComplete = report.ReadyForCutover
+	report.Prerequisites = prerequisiteChecklist(src.Plan, report.ReadyForCutover)
 	if proof != nil {
 		report.Programmability = proof.Plan.Checklist(report.ReadyForCutover)
 	}
@@ -185,7 +186,7 @@ func (r *Report) check(ctx context.Context, root *os.Root, run load.Run, c confi
 		return err
 	}
 	entries := src.Plan.Tables()
-	if len(before.Tables) != len(entries) {
+	if len(before.Tables) != len(entries) || !matchedPrerequisites(src.Plan, before) {
 		return artifact.ErrInvalid
 	}
 	// Only independently inspected receipts from the bound generations
@@ -328,7 +329,7 @@ func (r *Report) check(ctx context.Context, root *os.Root, run load.Run, c confi
 		}
 		r.Unverified = append(r.Unverified, "target_generator_changed")
 	}
-	if !reflect.DeepEqual(before.Tables, after.Tables) || before.ExactScope != after.ExactScope {
+	if !reflect.DeepEqual(before.Prerequisites, after.Prerequisites) || !reflect.DeepEqual(before.Tables, after.Tables) || before.ExactScope != after.ExactScope {
 		r.Coverage.ExactTargetScope = false
 		r.Unverified = append(r.Unverified, "target_catalog_changed")
 	}

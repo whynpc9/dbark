@@ -48,7 +48,7 @@ func programSetupSource(t *testing.T, definitions string) *programFixture {
 type programSetupSpec struct {
 	source             string
 	tables, exclusions int
-	twin               bool
+	twin, prereq       bool
 	objects            []string
 }
 
@@ -70,14 +70,14 @@ func programSetupObjects(t *testing.T, spec programSetupSpec) *programFixture {
 GO
 CREATE PROCEDURE dbo.p_unused AS SELECT id FROM dbo.Orders
 GO
-INSERT dbo.Orders VALUES(7,80.0,0.25),(9,14,0)
+INSERT dbo.Orders (id,amount,rate) VALUES(7,80.0,0.25),(9,14,0)
 GO
 `
 	var accounts, twin string
 	if spec.twin {
 		accounts = twinAccount
 	}
-	p := startProgWith(t, testkit.BuildTagged(t, "dbark", "dm8"), dsn, ca, source, accounts)
+	p := startProgData(t, testkit.BuildTagged(t, "dbark", "dm8"), dsn, ca, source, accounts, spec.prereq)
 	d := &diffRun{dm: dm, progRun: p}
 	if spec.twin {
 		d.restore(t, "twin35")
@@ -104,7 +104,7 @@ GO
 	f.key = filepath.Join(credentials, "test.seed")
 	f.signer = artifact.SHA256(pub)
 	writeFile(t, f.key, []byte(base64.StdEncoding.EncodeToString(key.Seed())+"\n"))
-	f.approveDataPlan(t, spec.tables, spec.exclusions)
+	f.approveDataPlan(t, spec.tables, spec.exclusions, spec.prereq)
 	f.run(t, 0, "inspect", "--config", "migration.yaml")
 	f.run(t, 0, "triage")
 	f.terminal(t, 0, "to confirm: ", "[dbo].[p_move]", "exclude", "dbo.p_move", "--reason", "external logic", "--move-to-app", "billing")
@@ -117,9 +117,10 @@ GO
 	return f
 }
 
-// Build a genuinely executable #1 plan. Each program remains in the
+// Approve data exclusions. For a prerequisite fixture, the affected table
+// must still be blocked until a signed package is bound. Each program stays in the
 // discovery set, with its own reviewed exclusion from the table transfer.
-func (f *programFixture) approveDataPlan(t *testing.T, tables, exclusions int) {
+func (f *programFixture) approveDataPlan(t *testing.T, tables, exclusions int, prereq bool) {
 	t.Helper()
 	m := f.data
 	var old plan.Plan
@@ -133,7 +134,7 @@ func (f *programFixture) approveDataPlan(t *testing.T, tables, exclusions int) {
 	base = strings.Replace(base, "security: {", "security: {spool_dir: scratch, ", 1)
 	var excluded []config.Exclusion
 	for _, o := range old.Objects {
-		if o.Kind == "table" || o.Rule != nil || triggerHost(o, old.Objects) {
+		if o.Kind == "table" || o.Rule != nil || triggerHost(o, old.Objects) || prereq && o.Kind == "view" {
 			continue
 		}
 		excluded = append(excluded, config.Exclusion{ObjectID: o.StableID, Reason: "review independently", Approval: config.Approval{Ref: "DB-37"}})
@@ -166,8 +167,12 @@ func (f *programFixture) approveDataPlan(t *testing.T, tables, exclusions int) {
 		}
 	}
 	write()
-	m.cli(t, 0, "plan", "--config", "migration.yaml", "--inventory", "inv.json", "--out", "approved")
-	if json.Unmarshal([]byte(readFile(t, m.file("approved/plan.json"))), &m.plan) != nil || !m.plan.Executable || len(m.plan.Tables()) != tables {
+	code := 0
+	if prereq {
+		code = 3
+	}
+	m.cli(t, code, "plan", "--config", "migration.yaml", "--inventory", "inv.json", "--out", "approved")
+	if json.Unmarshal([]byte(readFile(t, m.file("approved/plan.json"))), &m.plan) != nil || m.plan.Executable == prereq || len(m.plan.Tables()) != tables {
 		t.Fatal("invalid approved data plan")
 	}
 	f.hash = m.plan.PlanHash

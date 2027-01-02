@@ -140,8 +140,8 @@ func decodeDetails(cipher cipher.AEAD, data []byte, run load.Run) (Details, erro
 	var report Details
 	if err != nil || artifact.Decode(raw, &report) != nil || report.RunID != run.RunID ||
 		report.IdentityHash != run.IdentityHash || report.Fingerprints != "" ||
-		report.FormatVersion < FormatVersion && report.Programmability != nil ||
-		report.FormatVersion != FormatVersion && report.FormatVersion != viewVersion && report.FormatVersion != valueVersion && (report.FormatVersion != fingerprintVersion || report.Values != nil) {
+		(report.FormatVersion == PrereqVersion) != (report.Prerequisites != nil) || report.FormatVersion < FormatVersion && report.Programmability != nil ||
+		report.FormatVersion != PrereqVersion && report.FormatVersion != FormatVersion && report.FormatVersion != viewVersion && report.FormatVersion != valueVersion && (report.FormatVersion != fingerprintVersion || report.Values != nil) {
 		return Details{}, artifact.ErrInvalid
 	}
 	return report, nil
