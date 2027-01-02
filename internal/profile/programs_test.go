@@ -119,3 +119,30 @@ func TestEarlierProfilesKeepTheirIdentity(t *testing.T) {
 		}
 	}
 }
+
+// The newer profiles add program items and must not change what table
+// planning sees.
+func TestMeasuredProgramProfiles(t *testing.T) {
+	for name, earlier := range map[string]string{
+		"dm8": "dm8/gateway", "kingbasees": "targets/kingbasees", "oceanbase_mysql": "targets/oceanbase_mysql",
+	} {
+		r, err := profile.Read(filepath.Join("../../evidence/programmability", name, "profile.json"))
+		if err != nil || r.Profile.Environment.Adapter != name || len(r.ProgramRestrictions()) != 0 || !r.Functions.Has("coalesce") {
+			t.Fatal("measured program profile rejected", name, err, r.ProgramRestrictions())
+		}
+		old, err := profile.Read(filepath.Join("../../evidence", earlier, "profile.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range profile.ProgramItems {
+			if r.Profile.Capabilities[k].State == profile.Unverified {
+				t.Errorf("%s: %s left open", name, k)
+			}
+		}
+		for k, c := range old.Profile.Capabilities {
+			if got := r.Profile.Capabilities[k]; got.State != c.State || got.Provenance != c.Provenance {
+				t.Errorf("%s: %s changed from %s to %s", name, k, c.State, got.State)
+			}
+		}
+	}
+}

@@ -1,0 +1,484 @@
+{
+  "format_version": 1,
+  "profile_id": "338a6f84c8e4b92c152be794beee9e3e9db8d76a8120646e70ce414125a2af7e",
+  "environment": {
+    "adapter": "oceanbase_mysql",
+    "role": "target",
+    "product_version": "5.7.25-OceanBase_CE-v4.3.5.6",
+    "mode": "MYSQL",
+    "settings": {
+      "collation": "utf8mb4_bin",
+      "driver": "native verified TLS, rejectReadOnly=true, MaxAllowedPacket=0, parseTime=false, clientFoundRows=false",
+      "encoding": "utf8mb4",
+      "external_loader": "disabled",
+      "isolation": "READ-COMMITTED",
+      "load_data": "disabled",
+      "lower_case_table_names": "1",
+      "max_allowed_packet": "16777216",
+      "ob_query_timeout_us": "86400000000",
+      "ob_read_consistency": "STRONG",
+      "ob_trx_lock_timeout_us": "2200000",
+      "ob_trx_timeout_us": "86400000000",
+      "session_timezone": "+00:00",
+      "sql_mode": "ANSI_QUOTES,NO_BACKSLASH_ESCAPES,STRICT_ALL_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION",
+      "sql_options": "interpolateParams=false, multiStatements=false, allowAllFiles=false, no local readers",
+      "tenant_id": "1002",
+      "tenant_name_sha256": "93892de925e31030653da8e9bcadf2a47b911287a43e459ab92355a344069a44",
+      "tenant_role": "PRIMARY",
+      "tenant_status": "NORMAL",
+      "tenant_type": "USER",
+      "write_strategy": "prepared_multirow"
+    },
+    "driver": {
+      "module": "github.com/go-sql-driver/mysql",
+      "version": "v1.11.0",
+      "zip_sha256": "8dec3a0e7bf03757224eefc6131683193ee0c5547be60118ea43d1382caf7a41",
+      "go_sum": "h1:0dFnuu2mR7g+8Smo/rL18y1WnTLgVrHttzSahf20Gb4="
+    },
+    "toolchain": "go1.27.4",
+    "os": "linux",
+    "arch": "amd64",
+    "cgo_enabled": "0"
+  },
+  "environment_fingerprint": "4858d73238833910ddad024bbb186dbd40e0de9fe639d229b0135007717c61eb",
+  "evidence_file": "evidence.json",
+  "evidence_sha256": "e1800c6565bc41c07ff84c7575115313b35bb99a1f80218c8c0eaf67b214618a",
+  "capabilities": {
+    "authentication": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "disposable test account"
+    },
+    "auto_commit": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "read committed, explicit transactions"
+    },
+    "batch_stop_on_error": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "three-tuple prepared INSERT"
+    },
+    "binary": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) text binding, UTF-8, microsecond local time plus separate offset minutes, UUID network bytes"
+    },
+    "bulk_commit_reconciliation": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "first server reply after COMMIT discarded by TCP proxy, new connection for reconciliation"
+    },
+    "bulk_golden_write": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "two tuples per prepared INSERT"
+    },
+    "cancel_semantics": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "row lock wait, cancel or 1500 ms deadline, up to 5 seconds for server cleanup, no immediate cancellation guarantee"
+    },
+    "cgo_disabled": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "current executable only"
+    },
+    "claim_wait_commit": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "TCP relay on old writer, lock wait observed by GV$OB_LOCKS, TR request linked to holder session"
+    },
+    "claim_wait_rollback": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "TCP relay on old writer, lock wait observed by GV$OB_LOCKS, TR request linked to holder session"
+    },
+    "cleanup": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "only successfully created random names, under both locks"
+    },
+    "client_platform_matrix": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "outside this probe"
+    },
+    "commit_reconciliation": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "first server reply after COMMIT discarded by TCP proxy, new connection for reconciliation"
+    },
+    "controller_mutex": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "GET_LOCK per tenant ID and database, two session keys verified with IS_USED_LOCK"
+    },
+    "datetime_offset": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) text binding, UTF-8, microsecond local time plus separate offset minutes, UUID network bytes"
+    },
+    "ddl_reconciliation": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "one-column CREATE, DROP and recreate"
+    },
+    "deadlock_rollback": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "two pinned workers on two synthetic keys"
+    },
+    "direct_empty_binary": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "direct zero-length byte slice binding only"
+    },
+    "disposable_schema": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "isolated test database and account"
+    },
+    "driver_reconnect": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "single endpoint"
+    },
+    "empty_binary": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) text binding, UTF-8, microsecond local time plus separate offset minutes, UUID network bytes"
+    },
+    "empty_string": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) text binding, UTF-8, microsecond local time plus separate offset minutes, UUID network bytes"
+    },
+    "exact_decimal": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) text binding, UTF-8, microsecond local time plus separate offset minutes, UUID network bytes"
+    },
+    "golden_write": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) text binding, UTF-8, microsecond local time plus separate offset minutes, UUID network bytes"
+    },
+    "identity_explicit_insert": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "outside this probe"
+    },
+    "load_data": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "disabled by default, including LOCAL and external loaders"
+    },
+    "lob_read_mode": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "whole-value binary and ASCII text in the same row, payload bytes only"
+    },
+    "lob_streaming": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "outside this probe"
+    },
+    "lob_write_mode": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "whole-value binary and ASCII text in the same row, payload bytes only"
+    },
+    "local_timestamp": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) text binding, UTF-8, microsecond local time plus separate offset minutes, UUID network bytes"
+    },
+    "max_bind_parameters": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "tested IN predicate, not engine maximum",
+      "verified_count": 1024
+    },
+    "max_decimal_precision": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(65,30) exact text",
+      "verified_count": 65
+    },
+    "max_decimal_scale": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(65,30) exact text",
+      "verified_count": 30
+    },
+    "max_identifier_bytes": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "ASCII table name, conservative UTF-8 byte cap",
+      "verified_bytes": 64
+    },
+    "max_index_bytes": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "unprefixed binary key",
+      "verified_bytes": 16384
+    },
+    "max_rows_unlimited": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "bounded observation"
+    },
+    "max_statement_bytes": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "tested ceiling for ASCII SQL",
+      "verified_bytes": 65536
+    },
+    "max_verified_row_bytes": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "whole-value binary and ASCII text in the same row, payload bytes only",
+      "verified_bytes": 16777216
+    },
+    "max_verified_value_bytes": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "whole-value binary and ASCII text in the same row, payload bytes only",
+      "verified_bytes": 8388608
+    },
+    "namespace_guard": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "GET_LOCK per tenant ID and database, two session keys verified with IS_USED_LOCK"
+    },
+    "null": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) text binding, UTF-8, microsecond local time plus separate offset minutes, UUID network bytes"
+    },
+    "oceanbase_mysql_v1": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "MySQL tenant, exact decimal, stored expression and constrained boolean"
+    },
+    "physical_identity": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "one replacement, not a permanent uniqueness guarantee"
+    },
+    "prefetch_memory": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "outside this probe"
+    },
+    "process_peak_rss": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "process high-water mark before publication, not a memory bound",
+      "verified_bytes": 91598848
+    },
+    "prog_autonomous_transaction": {
+      "state": "unsupported",
+      "provenance": "tested",
+      "limitation": "move independent writes out of the routine"
+    },
+    "prog_commit_in_procedure": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "COMMIT and ROLLBACK in a procedure also end the caller's transaction"
+    },
+    "prog_default_parameters": {
+      "state": "unsupported",
+      "provenance": "tested",
+      "limitation": "callers must pass every argument"
+    },
+    "prog_dynamic_sql": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "PREPARE and EXECUTE in procedures with session variables"
+    },
+    "prog_exception_model": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "condition handlers, GET DIAGNOSTICS and SIGNAL, MySQL error numbers with SQLSTATE"
+    },
+    "prog_function_list": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "names that resolve unqualified in the sandbox session, not a statement about safety or semantics"
+    },
+    "prog_function_out_parameters": {
+      "state": "unsupported",
+      "provenance": "tested",
+      "limitation": "functions accept input parameters only"
+    },
+    "prog_instance_mode": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "only MYSQL mode is supported for programs"
+    },
+    "prog_instead_of_triggers": {
+      "state": "unsupported",
+      "provenance": "tested",
+      "limitation": "views cannot carry triggers"
+    },
+    "prog_language": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "SQL/PSM stored programs only, no external languages"
+    },
+    "prog_multiple_result_sets": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "plain SELECT statements in a procedure, read through the locked driver"
+    },
+    "prog_object_recheck": {
+      "state": "unsupported",
+      "provenance": "tested",
+      "limitation": "no check without running the routine"
+    },
+    "prog_object_status": {
+      "state": "unsupported",
+      "provenance": "tested",
+      "limitation": "STATUS cannot reveal a broken routine, only running every branch can"
+    },
+    "prog_overloading": {
+      "state": "unsupported",
+      "provenance": "tested",
+      "limitation": "one routine per name and kind"
+    },
+    "prog_procedure_inout_parameters": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "through session variables, no driver output binding tested"
+    },
+    "prog_procedure_out_parameters": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "through session variables, no driver output binding tested"
+    },
+    "prog_refcursor": {
+      "state": "unsupported",
+      "provenance": "tested",
+      "limitation": "cursors stay inside one routine, return result sets instead"
+    },
+    "prog_routine_recursion": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "procedures only after raising max_sp_recursion_depth in the session, default 0"
+    },
+    "prog_sandbox_isolation": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "one table per namespace and a grant audit at the time of the probe, later grants need a new probe. Server packages that reach files or the network are not covered"
+    },
+    "prog_sandbox_workspace": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "dedicated empty namespace, disposable fixture"
+    },
+    "prog_statement_triggers": {
+      "state": "unsupported",
+      "provenance": "tested",
+      "limitation": "row triggers only"
+    },
+    "prog_transition_tables": {
+      "state": "unsupported",
+      "provenance": "tested",
+      "limitation": "no set of affected rows is available to a trigger"
+    },
+    "prog_trigger_nesting": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "row triggers on different tables, no setting required"
+    },
+    "prog_trigger_recursion": {
+      "state": "unsupported",
+      "provenance": "tested",
+      "limitation": "a trigger cannot change its own table"
+    },
+    "query_timeout": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "row lock wait, cancel or 1500 ms deadline, up to 5 seconds for server cleanup, no immediate cancellation guarantee"
+    },
+    "reliable_chunk_recovery": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "tested tenant or database, prepared row shape only"
+    },
+    "sequence_reseed": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "outside this probe"
+    },
+    "session_identity": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "requires an initialized and verified session"
+    },
+    "session_reconnect": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "fresh physical sessions, no idle reuse"
+    },
+    "strong_read_route": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "direct user tenant, PRIMARY/NORMAL, SESSION ob_read_consistency=STRONG"
+    },
+    "temporary_files": {
+      "state": "unverified",
+      "provenance": "documented",
+      "limitation": "outside this probe"
+    },
+    "tls_verify": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "native database protocol, loopback IP SAN"
+    },
+    "transactional_bulk_with_ledger": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "ordinary multi-row prepared INSERT only, no loader or bulk LOB"
+    },
+    "transactional_ddl": {
+      "state": "unsupported",
+      "provenance": "tested",
+      "limitation": "reconcile CREATE TABLE through catalog"
+    },
+    "transactional_insert_with_ledger": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "prepared single rows"
+    },
+    "unicode": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) text binding, UTF-8, microsecond local time plus separate offset minutes, UUID network bytes"
+    },
+    "uuid": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "DECIMAL(38,8) text binding, UTF-8, microsecond local time plus separate offset minutes, UUID network bytes"
+    },
+    "warning_rejection": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "live warning inside an explicit transaction"
+    },
+    "write_strategy": {
+      "state": "supported",
+      "provenance": "tested",
+      "limitation": "tested prepared shapes only, no external loader"
+    }
+  },
+  "programs": {
+    "version": 1,
+    "restricted": false,
+    "restrictions": [],
+    "functions_sha256": "bb56f15f0c5511f825b2861a80822d31832ce6fa812f149663e1fa612f176e09",
+    "function_count": 507
+  }
+}
