@@ -32,6 +32,7 @@ type Trigger struct {
 // A sibling or different host invalidates the isolated trial.
 type TriggerBinding struct {
 	StableID, TableID     string
+	PhysicalID            int64 // sandbox object that compile and verify established
 	Target, Table, Timing string
 	Events                []string
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/sqlcall"
 	"github.com/whynpc9/dbark/internal/prog/triage"
+	"github.com/whynpc9/dbark/internal/prog/workspace"
 	"github.com/whynpc9/dbark/internal/source"
 	"github.com/whynpc9/dbark/internal/testkit"
 )
@@ -118,6 +119,7 @@ func TestTriggerSourceSettingsSQLServer(t *testing.T) {
 		t.Fatal("identical twin", err)
 	}
 	t.Run("measured DML", func(t *testing.T) { checkTriggerDML(t, lab) })
+	t.Run("recursive trial", func(t *testing.T) { checkTriggerSession(t, original, lab, r.Inventory, recur) })
 	t.Run("transition names", func(t *testing.T) { checkTransitions(t, server) })
 	mismatch := func() {
 		t.Helper()
@@ -193,5 +195,67 @@ func checkTriggerDML(t *testing.T, db *sql.DB) {
 	d.Set[0].Value = "not-an-int"
 	if _, err := s.triggerDML(ctx, tr, d); !errors.Is(err, difftest.ErrDML) {
 		t.Fatal("conversion treated as a trigger error")
+	}
+}
+
+func checkTriggerSession(t *testing.T, original, lab *sql.DB, inv inventory.Inventory, tr inventory.Object) {
+	ctx := t.Context()
+	data, err := catalog.InspectSQLServer(ctx, original, []string{"dbo"}, nil)
+	if err != nil || !data.Complete {
+		t.Fatal("source metadata", data.Gaps)
+	}
+	i := slices.IndexFunc(data.Objects, func(o catalog.Object) bool { return o.StableID == tr.Trigger.TableID })
+	if i < 0 {
+		t.Fatal("missing parent")
+	}
+	host := data.Objects[i]
+	parent := difftest.Table{StableID: host.StableID, Schema: host.Schema, Name: host.Name, Target: host.Name}
+	for _, col := range host.Columns {
+		parent.Columns = append(parent.Columns, difftest.Field{Source: col.Name, Column: col, Type: "INT", Target: col.Name})
+	}
+	a, _, err := identify(ctx, original)
+	if err != nil {
+		t.Fatal("source identity")
+	}
+	b, _, err := identify(ctx, lab)
+	if err != nil {
+		t.Fatal("twin identity")
+	}
+	c, err := lab.Conn(ctx)
+	if err != nil {
+		t.Fatal("twin session")
+	}
+	defer c.Close()
+	binding := difftest.TriggerBinding{StableID: tr.StableID, Target: tr.Name, Table: host.Name, TableID: host.StableID, Timing: tr.Trigger.Timing, Events: tr.Trigger.Events}
+	k := &difftest.Contract{StableID: tr.StableID, Tables: []difftest.Table{parent}, Target: tr.Name, Trigger: &difftest.Trigger{Parent: parent, Timing: tr.Trigger.Timing, Level: "statement", Events: tr.Trigger.Events, Chain: []difftest.TriggerBinding{binding}}}
+	s := Session{db: lab, conn: c, root: &workspace.Root{Inventory: inv}, reg: Registration{Source: a, Twin: b}, contract: k, expected: Expected{Inventory: inv, Tables: []catalog.Object{host}, Routines: []inventory.Object{tr}}}
+	if s.check(ctx) != nil {
+		t.Fatal("unexpected identity")
+	}
+	if err := s.Begin(ctx); err != nil {
+		t.Fatal("begin", err)
+	}
+	call := difftest.Call{Rows: [][][]any{{{int64(1), int64(1)}}}, DML: []difftest.DML{{Op: "insert", Rows: [][]any{{int64(2), int64(1)}, {int64(3), int64(1)}}, Affected: 2}}}
+	for range 2 {
+		out, err := s.Run(ctx, call)
+		if err != nil || out.Setup != nil || len(out.Results) != 1 || out.Results[0].Procedure == nil || out.Results[0].Failure != nil {
+			t.Fatal("call", err, out.Setup != nil)
+		}
+		e := out.Results[0].Procedure
+		if e.Transaction != difftest.Open || len(e.Before) != 1 || e.Before[0].Count != 1 || !slices.Equal(e.Affected, []int64{2}) || e.After[0].Count != 7 || !slices.Equal(e.Before, e.Durable) {
+			t.Fatal("uncontrolled activation")
+		}
+	}
+	if err := s.End(ctx); err != nil {
+		t.Fatal("reset", err)
+	}
+	if _, err := c.ExecContext(ctx, "CREATE TRIGGER dbo.extra ON dbo.Trace AFTER UPDATE AS RETURN"); err != nil {
+		t.Fatal("extra trigger")
+	}
+	if !errors.Is(s.Begin(ctx), ErrTrigger) {
+		t.Error("extra active trigger allowed")
+	}
+	if _, err := c.ExecContext(ctx, "DROP TRIGGER dbo.extra"); err != nil {
+		t.Fatal("remove extra trigger")
 	}
 }

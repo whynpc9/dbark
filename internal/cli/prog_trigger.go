@@ -60,7 +60,11 @@ func (s *subject) triggerMember(k *difftest.Contract) error {
 		if rel.StableID != o.Trigger.TableID {
 			continue
 		}
-		k.Trigger.Chain = append(k.Trigger.Chain, difftest.TriggerBinding{StableID: o.StableID, TableID: rel.StableID, Table: rel.Name, Target: s.context.Target.Name, Timing: o.Trigger.Timing, Events: slices.Clone(o.Trigger.Events)})
+		var id int64
+		if s.registry != nil {
+			id = s.registry.Objects[o.StableID].PhysicalID
+		}
+		k.Trigger.Chain = append(k.Trigger.Chain, difftest.TriggerBinding{PhysicalID: id, StableID: o.StableID, TableID: rel.StableID, Table: rel.Name, Target: s.context.Target.Name, Timing: o.Trigger.Timing, Events: slices.Clone(o.Trigger.Events)})
 		return nil
 	}
 	return twin.ErrTrigger

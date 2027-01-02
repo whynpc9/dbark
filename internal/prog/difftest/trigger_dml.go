@@ -121,3 +121,23 @@ func (c triggerCoverage) reasons(t *Trigger) []string {
 	}
 	return reasons
 }
+
+// ExecuteDML records only successfully completed statements. A database
+// error ends the batch and is compared with the other side's error, state
+// and transaction witness. Conversion or observation failures invalidate it.
+func ExecuteDML(batch []DML, e *Effects, run func(DML) (int64, error)) error {
+	if len(batch) == 0 || len(batch) > maxStatements || len(e.Affected) > 0 {
+		return ErrDML
+	}
+	for _, d := range batch {
+		n, err := run(d)
+		if err != nil {
+			return err
+		}
+		if n < 0 || n > MaxRows {
+			return ErrDML
+		}
+		e.Affected = append(e.Affected, n)
+	}
+	return nil
+}

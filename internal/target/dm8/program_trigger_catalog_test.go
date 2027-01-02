@@ -5,6 +5,7 @@ package dm8
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -143,6 +144,9 @@ func TestTriggerCatalogDM8(t *testing.T) {
 	affected(`INSERT INTO "V"(ID,V) VALUES(CAST(? AS INT),CAST(? AS INT)),(CAST(? AS INT),CAST(? AS INT))`, 3, 3, 4, 4)
 	db.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_SANDBOX."Base")=4 AND (SELECT COUNT(*) FROM DBARK_SANDBOX."Audit")=6 AND (SELECT COUNT(*) FROM DBARK_SANDBOX."Calls")=9`)
 	checkTriggerDML(t, b)
+	exec(`TRUNCATE TABLE "Calls"`)
+	exec(`CREATE GLOBAL TEMPORARY TABLE "MARKER39" (N INT NOT NULL) ON COMMIT PRESERVE ROWS`)
+	checkTriggerTrial(t, b)
 	exec(`TRUNCATE TABLE "Base"`)
 	expect("RowLog", row)
 	exec(`DROP TRIGGER "Instead"`)
@@ -183,5 +187,50 @@ func checkTriggerDML(t *testing.T, b *programBox) {
 	d.Set[0].Value = "not-an-int"
 	if _, err := trial.triggerDML(ctx, tx, tr, d); !errors.Is(err, difftest.ErrDML) {
 		t.Fatal("input conversion classified as trigger failure")
+	}
+}
+
+func checkTriggerTrial(t *testing.T, b *programBox) {
+	t.Helper()
+	ctx := t.Context()
+	var id int64
+	if err := b.conn.QueryRowContext(ctx, `SELECT OBJECT_ID FROM USER_OBJECTS WHERE OBJECT_NAME='Recur' AND OBJECT_TYPE='TRIGGER'`).Scan(&id); err != nil {
+		t.Fatal("recursive trigger id", code(err))
+	}
+	o := difftest.Table{StableID: "calls", Target: "Calls", Columns: []difftest.Field{{Source: "N", Target: "N", Type: "INT", Column: catalog.Column{Name: "N", Ordinal: 1, Type: "int", MaxBytes: 4, Precision: 10, Nullable: true}}}}
+	tr := &difftest.Trigger{Parent: o, Timing: "after", Level: "statement", Events: []string{"insert"}, Marker: "MARKER39",
+		Chain: []difftest.TriggerBinding{{StableID: "recursive", TableID: o.StableID, PhysicalID: id, Target: "Recur", Table: o.Target, Timing: "after", Events: []string{"insert"}}}}
+	k := &difftest.Contract{StableID: "recursive", Target: "Recur", Trigger: tr, Tables: []difftest.Table{o}}
+	trial := &programTrial{box: b, contract: k}
+	if err := trial.Begin(ctx); err != nil {
+		t.Fatal("trial", code(err))
+	}
+	call := difftest.Call{Rows: [][][]any{{{int64(1)}}}, DML: []difftest.DML{{Op: "insert", Rows: [][]any{{int64(1)}, {int64(1)}}, Affected: 2}}}
+	for range 2 {
+		out, err := trial.Run(ctx, call)
+		if err != nil || out.Setup != nil || len(out.Results) != 1 || out.Results[0].Procedure == nil || out.Results[0].Failure != nil {
+			var diag *sandbox.Diagnostic
+			num := ""
+			if errors.As(err, &diag) {
+				num = diag.Code
+			}
+			t.Fatal("call", code(err), num, errors.Is(err, sandbox.ErrNotCompiled), out.Setup != nil)
+		}
+		e := out.Results[0].Procedure
+		if e.Transaction != difftest.Open || len(e.Before) != 1 || e.Before[0].Count != 1 || !slices.Equal(e.Affected, []int64{2}) || e.After[0].Count != 7 || !slices.Equal(e.Before, e.Durable) {
+			t.Fatal("uncontrolled activation")
+		}
+	}
+	if err := trial.End(ctx); err != nil {
+		t.Fatal("dirty session", code(err))
+	}
+	tr.Chain[0].PhysicalID++
+	if trial.Begin(ctx) == nil {
+		t.Error("wrong physical id")
+	}
+	tr.Chain[0].PhysicalID--
+	k.Trigger = nil
+	if trial.Begin(ctx) == nil {
+		t.Error("unrelated trigger could run during fixture load")
 	}
 }

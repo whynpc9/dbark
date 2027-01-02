@@ -17,8 +17,13 @@ import (
 // procedure starts from an empty, checked twin. The rows are a committed
 // baseline, so a ROLLBACK in the procedure cannot erase the fixture itself.
 func (s *Session) procedure(ctx context.Context, c difftest.Call) (out difftest.Outcome, err error) {
-	if !s.procedureReady || len(c.Rows) != len(s.tables) {
+	if !s.effectsReady || len(c.Rows) != len(s.tables) {
 		return out, ErrProcedure
+	}
+	if s.contract.Trigger != nil {
+		if err := s.triggerBindings(ctx); err != nil {
+			return out, err
+		}
 	}
 	for _, t := range s.tables {
 		if n, err := s.count(ctx, t.name); err != nil || n != 0 {
@@ -42,6 +47,13 @@ func (s *Session) procedure(ctx context.Context, c difftest.Call) (out difftest.
 		return err
 	}
 	for i, t := range s.tables {
+		if s.seedWithoutTriggers(t.StableID) && len(c.Rows[i]) > 0 {
+			if err := s.bulkSeed(ctx, t, c.Rows[i]); err != nil {
+				discard = true
+				return out, setup(err)
+			}
+			continue
+		}
 		if err := s.fill(ctx, t, c.Rows[i]); err != nil {
 			return out, setup(err)
 		}
@@ -56,7 +68,12 @@ func (s *Session) procedure(ctx context.Context, c difftest.Call) (out difftest.
 	call, cancel := context.WithTimeout(ctx, difftest.CallTimeout)
 	defer cancel()
 	r := difftest.Result{Procedure: e}
-	out.Arguments, err = s.invoke(call, c, e)
+	if tr := s.contract.Trigger; tr != nil {
+		out.Arguments = []any{}
+		err = difftest.ExecuteDML(c.DML, e, func(d difftest.DML) (int64, error) { return s.triggerDML(call, tr, d) })
+	} else {
+		out.Arguments, err = s.invoke(call, c, e)
+	}
 	switch {
 	case ctx.Err() == nil && call.Err() != nil:
 		discard = true
@@ -65,7 +82,7 @@ func (s *Session) procedure(ctx context.Context, c difftest.Call) (out difftest.
 	case err == nil:
 	case out.Arguments == nil:
 		return out, setup(err)
-	case errors.Is(err, difftest.ErrObservation), errors.Is(err, source.ErrWarning):
+	case errors.Is(err, difftest.ErrObservation), errors.Is(err, difftest.ErrDML), errors.Is(err, source.ErrWarning):
 		r.Invalid = true
 	default:
 		if r.Failure = procedureFailure(err); r.Failure == nil {
