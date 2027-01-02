@@ -12,6 +12,7 @@ import (
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/prog/deploy"
+	"github.com/whynpc9/dbark/internal/prog/inventory"
 )
 
 // BeginPrograms holds the original controller session across admission,
@@ -47,8 +48,18 @@ func (m *migration) BeginPrograms(ctx context.Context, b load.Binding, p plan.Pl
 		if status != "READY_FOR_CUTOVER" {
 			return nil, deploy.ErrNotReady
 		}
-		if err := m.requireCreation(ctx, "PROCEDURE", deploy.ErrPrivilege); err != nil {
-			return nil, err
+		checked := map[string]bool{}
+		for _, u := range r.Plan.Units {
+			privilege := "PROCEDURE"
+			if u.Kind == inventory.Trigger {
+				privilege = "TRIGGER"
+			}
+			if !checked[privilege] {
+				if err := m.requireCreation(ctx, privilege, deploy.ErrPrivilege); err != nil {
+					return nil, err
+				}
+				checked[privilege] = true
+			}
 		}
 		if err := m.absentPrograms(ctx, r.Plan); err != nil {
 			return nil, err

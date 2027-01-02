@@ -6,7 +6,7 @@ import (
 	"github.com/whynpc9/dbark/internal/prog/disposition"
 )
 
-const ReportVersion = 2
+const ReportVersion = 3
 
 // Checklist is the public part shared by the workspace and independent
 // verification. A successful scan only closes items in this deployment.

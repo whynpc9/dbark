@@ -10,13 +10,14 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/prog/difftest"
 	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/review"
 )
 
 const (
-	PlanVersion = 2
+	PlanVersion = 3
 	AfterFull   = "after_full"
 	Verified    = "migrated_verified"
 	Blocked     = "blocked"
@@ -36,18 +37,19 @@ var (
 
 // Unit carries no executable SQL. Each use must reopen the signed object.
 type Unit struct {
-	Conditions    disposition.Conditions `json:"release_conditions"`
-	StableID      string                 `json:"stable_id"`
-	Kind          string                 `json:"kind"`
-	Name          string                 `json:"target_name"`
-	Needs         []string               `json:"depends_on"`
-	TargetSQLHash string                 `json:"target_sql_hash"`
-	ReviewHash    string                 `json:"review_hash"`
-	ApprovalHash  string                 `json:"approval_hash"`
-	Signer        string                 `json:"signer_sha256"`
-	Approver      string                 `json:"approver"`
-	Method        string                 `json:"approval_method"`
-	ReadbackHash  string                 `json:"readback_hash"`
+	Trigger       *difftest.TriggerEvidence `json:"trigger,omitempty"`
+	Conditions    disposition.Conditions    `json:"release_conditions"`
+	StableID      string                    `json:"stable_id"`
+	Kind          string                    `json:"kind"`
+	Name          string                    `json:"target_name"`
+	Needs         []string                  `json:"depends_on"`
+	TargetSQLHash string                    `json:"target_sql_hash"`
+	ReviewHash    string                    `json:"review_hash"`
+	ApprovalHash  string                    `json:"approval_hash"`
+	Signer        string                    `json:"signer_sha256"`
+	Approver      string                    `json:"approver"`
+	Method        string                    `json:"approval_method"`
+	ReadbackHash  string                    `json:"readback_hash"`
 }
 
 // Object is safe for the public checklist. Never copy agent notes, reasons
@@ -97,6 +99,11 @@ func Build(c Contract, p plan.Plan) (Plan, error) {
 		!review.Digest(c.InventoryHash) || !review.Digest(c.TriageHash) || !review.Digest(c.TargetIdentity) {
 		return Plan{}, artifact.ErrInvalid
 	}
+	if p.DeferredTriggers != nil {
+		if _, err := p.Embedded(p.PlanHash); err != nil {
+			return Plan{}, artifact.ErrInvalid
+		}
+	}
 	entries := map[string]plan.Entry{}
 	names := map[string]bool{}
 	for _, o := range p.Objects {
@@ -115,8 +122,9 @@ func Build(c Contract, p plan.Plan) (Plan, error) {
 		u := &c.Units[i]
 		e, ok := entries[u.StableID]
 		routine := u.Kind == inventory.ScalarFunction && e.Kind == "sql_scalar_function" ||
-			u.Kind == inventory.Procedure && e.Kind == "sql_stored_procedure"
-		if !ok || !routine || e.Decision != plan.Excluded || !u.Conditions.Valid() ||
+			u.Kind == inventory.Procedure && e.Kind == "sql_stored_procedure" ||
+			u.Kind == inventory.Trigger && e.Kind == "sql_trigger"
+		if !ok || !routine || (u.Kind == inventory.Trigger) != (u.Trigger != nil) || e.Decision != plan.Excluded || !u.Conditions.Valid() ||
 			e.Exclusion == nil || !e.Exclusion.Approved || e.Names == nil || u.Name != e.PhysicalName() ||
 			!review.Digest(u.StableID) || !review.Digest(u.TargetSQLHash) || !review.Digest(u.ReviewHash) ||
 			!review.Digest(u.ApprovalHash) || !review.Digest(u.Signer) || !review.Name(u.Approver) || u.Method != review.Interactive && u.Method != review.Signed ||
@@ -138,9 +146,12 @@ func Build(c Contract, p plan.Plan) (Plan, error) {
 	for _, u := range c.Units {
 		for _, id := range u.Needs {
 			dep, ok := units[id]
-			if !ok || u.Conditions.Mode == disposition.Tested && dep.Conditions.Mode != disposition.Tested {
+			if !ok || dep.Kind == inventory.Trigger && u.Kind != inventory.Trigger || u.Conditions.Mode == disposition.Tested && dep.Conditions.Mode != disposition.Tested {
 				return Plan{}, ErrDependency
 			}
+		}
+		if u.Kind == inventory.Trigger && !triggerUnit(u, p, entries, units) {
+			return Plan{}, artifact.ErrInvalid
 		}
 	}
 	c.Objects = slices.Clone(c.Objects)
@@ -177,29 +188,61 @@ func Build(c Contract, p plan.Plan) (Plan, error) {
 func schedule(units []Unit) ([]string, error) {
 	remaining := map[string]int{}
 	calls := map[string][]string{}
-	var ready, order []string
+	var ready, waiting, order []string
+	kinds := map[string]string{}
+	add := func(id string) {
+		if kinds[id] == inventory.Trigger {
+			waiting = append(waiting, id)
+		} else {
+			ready = append(ready, id)
+		}
+	}
+	for _, u := range units {
+		if _, duplicate := kinds[u.StableID]; duplicate || u.StableID == "" {
+			return nil, ErrDependency
+		}
+		kinds[u.StableID] = u.Kind
+	}
 	for _, u := range units {
 		remaining[u.StableID] = len(u.Needs)
 		if len(u.Needs) == 0 {
-			ready = append(ready, u.StableID)
+			add(u.StableID)
 		}
 		for _, id := range u.Needs {
+			if k, ok := kinds[id]; !ok || k == inventory.Trigger && u.Kind != inventory.Trigger {
+				return nil, ErrDependency
+			}
 			calls[id] = append(calls[id], u.StableID)
 		}
 	}
-	for len(ready) > 0 {
-		slices.Sort(ready)
-		order = append(order, ready...)
-		var next []string
-		for _, id := range ready {
+	// Functions precede procedures in the same dependency wave. Queue
+	// triggers separately until every non-trigger wave has completed.
+	for len(ready)+len(waiting) > 0 {
+		if len(ready) == 0 {
+			ready, waiting = waiting, nil
+		}
+		slices.SortFunc(ready, func(a, b string) int {
+			if kinds[a] != kinds[b] {
+				if kinds[a] == inventory.Procedure {
+					return 1
+				}
+				if kinds[b] == inventory.Procedure {
+					return -1
+				}
+			}
+			return cmp.Compare(a, b)
+		})
+		wave := ready
+		ready = nil
+		order = append(order, wave...)
+		for _, id := range wave {
 			for _, caller := range calls[id] {
 				remaining[caller]--
 				if remaining[caller] == 0 {
-					next = append(next, caller)
+					add(caller)
 				}
 			}
 		}
-		ready = next
 	}
 	if len(order) != len(units) {
 		return nil, ErrDependency

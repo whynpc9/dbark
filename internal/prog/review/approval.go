@@ -118,7 +118,7 @@ func (d Decision) message() ([]byte, error) {
 	return json.Marshal(struct {
 		Domain string
 		Decision
-	}{"dbark/prog/approval/v3", d})
+	}{"dbark/prog/approval/v4", d})
 }
 
 func Sign(b Binding, approver, method string, key ed25519.PrivateKey) (Record, error) {
