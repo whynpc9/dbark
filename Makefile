@@ -114,6 +114,11 @@ integration-prog-procedures:
 integration-prog-triggers:
 	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -p=1 -parallel=1 -timeout=25m -v -run '^TestTrigger' ./internal/plan ./internal/prog/twin ./internal/target/dm8 ./cmd/dbark
 
+# One disposable pair. Agent submissions never receive fixture credentials.
+.PHONY: integration-prog-benchmark
+integration-prog-benchmark:
+	DBARK_PROG_BENCH=1 DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -parallel=1 -timeout=15m -v -run '^TestSkillBenchmarkSQLServerDM8$$' ./cmd/dbark
+
 # Five serial fixture pairs for approval replay, DDL recovery and full verification.
 integration-prog-deploy:
 	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -parallel=1 -timeout=20m -v -run 'TestDeployPrograms' ./cmd/dbark

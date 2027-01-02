@@ -1,0 +1,11 @@
+format_version: 3
+object: dbo.tr_batch
+cases:
+  - name: separate
+    fixture:
+      dbo.ImportStats: [{id: 1, batches: 4}, {id: 2, batches: 9}]
+    call:
+      dml:
+        - {op: insert, table: dbo.ManifestItems, rows: [{id: 1, units: 4}], affected: 1}
+        - {op: insert, table: dbo.ManifestItems, rows: [{id: 2, units: 7}], affected: 1}
+    observe: {tables: [dbo.ManifestItems, dbo.ImportStats], error: true}

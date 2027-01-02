@@ -1,0 +1,25 @@
+format_version: 2
+object: dbo.p_adjust_stock
+cases:
+  - name: empty
+    call: {arguments: {rack: 0, delta: 3, affected: 99}}
+    observe: {out_params: [affected], result_sets: [ordered], tables: [dbo.StockBins], rowcount: {out_param: affected}, error: true}
+  - name: batch
+    fixture:
+      dbo.StockBins:
+        - {id: 4, rack_id: 2, locked: 1, qty: 8}
+        - {id: 2, rack_id: 2, locked: 0, qty: 12}
+        - {id: 3, rack_id: 6, locked: 0, qty: 6}
+        - {id: 1, rack_id: 2, locked: 0, qty: 3}
+    call: {arguments: {rack: 2, delta: -1, affected: null}}
+    observe: {out_params: [affected], result_sets: [ordered], tables: [dbo.StockBins], rowcount: {out_param: affected}, error: true}
+  - name: all-locked
+    fixture:
+      dbo.StockBins: [{id: 1, rack_id: 8, locked: 1, qty: 5}]
+    call: {arguments: {rack: 8, delta: 0, affected: 7}}
+    observe: {out_params: [affected], result_sets: [ordered], tables: [dbo.StockBins], rowcount: {out_param: affected}, error: true}
+  - name: unchanged
+    fixture:
+      dbo.StockBins: [{id: 1, rack_id: 3, locked: 0, qty: 9}]
+    call: {arguments: {rack: 3, delta: 0, affected: null}}
+    observe: {out_params: [affected], result_sets: [ordered], tables: [dbo.StockBins], rowcount: {out_param: affected}, error: true}

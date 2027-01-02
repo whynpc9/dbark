@@ -1,0 +1,35 @@
+format_version: 1
+object: dbo.fn_restock
+cases:
+  - name: not-reported
+    call: {arguments: {remaining: null}}
+    observe: {return: true, error: true}
+    covers: [if.then.46a63257ed5fde1c]
+  - name: back-order
+    call: {arguments: {remaining: -1}}
+    observe: {return: true, error: true}
+    covers: [if.else.b1986a41f2bb2121, if.then.f1d011b01bb37206]
+  - name: empty
+    call: {arguments: {remaining: 0}}
+    observe: {return: true, error: true}
+    covers: [if.else.b1986a41f2bb2121, if.then.f1d011b01bb37206]
+  - name: one
+    call: {arguments: {remaining: 1}}
+    observe: {return: true, error: true}
+    covers: [if.else.b1986a41f2bb2121, if.else.240c3e09548728bd, if.then.f78e05480d0540eb]
+  - name: just-below
+    call: {arguments: {remaining: 11}}
+    observe: {return: true, error: true}
+    covers: [if.else.b1986a41f2bb2121, if.else.240c3e09548728bd, if.then.f78e05480d0540eb]
+  - name: at-threshold
+    call: {arguments: {remaining: 12}}
+    observe: {return: true, error: true}
+    covers: [if.else.b1986a41f2bb2121, if.else.240c3e09548728bd, if.else.818cb73a9b32c84a]
+  - name: above
+    call: {arguments: {remaining: 13}}
+    observe: {return: true, error: true}
+    covers: [if.else.b1986a41f2bb2121, if.else.240c3e09548728bd, if.else.818cb73a9b32c84a]
+  - name: maximum
+    call: {arguments: {remaining: 2147483647}}
+    observe: {return: true, error: true}
+    covers: [if.else.b1986a41f2bb2121, if.else.240c3e09548728bd, if.else.818cb73a9b32c84a]

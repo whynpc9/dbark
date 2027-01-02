@@ -1,0 +1,33 @@
+format_version: 1
+object: dbo.fn_carton_fee
+cases:
+  - name: default-size
+    call: {arguments: {pieces: 23}}
+    observe: {return: true, error: true}
+  - name: exact
+    call: {arguments: {pieces: 24, capacity: 12}}
+    observe: {return: true, error: true}
+  - name: partial
+    call: {arguments: {pieces: 17, capacity: 10}}
+    observe: {return: true, error: true}
+  - name: return
+    call: {arguments: {pieces: -17, capacity: 10}}
+    observe: {return: true, error: true}
+  - name: negative-size
+    call: {arguments: {pieces: 7, capacity: -8}}
+    observe: {return: true, error: true}
+  - name: no-pieces
+    call: {arguments: {pieces: 0, capacity: 12}}
+    observe: {return: true, error: true}
+  - name: no-capacity
+    call: {arguments: {pieces: 10, capacity: null}}
+    observe: {return: true, error: true}
+  - name: unknown
+    call: {arguments: {pieces: null}}
+    observe: {return: true, error: true}
+  - name: zero
+    call: {arguments: {pieces: 1, capacity: 0}}
+    observe: {return: true, error: true}
+  - name: wide
+    call: {arguments: {pieces: -2147483648, capacity: -1}}
+    observe: {return: true, error: true}

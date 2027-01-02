@@ -1,0 +1,33 @@
+{
+  "not-reported": {
+    "kind": "null"
+  },
+  "back-order": {
+    "kind": "value",
+    "value": "2"
+  },
+  "empty": {
+    "kind": "value",
+    "value": "2"
+  },
+  "one": {
+    "kind": "value",
+    "value": "1"
+  },
+  "just-below": {
+    "kind": "value",
+    "value": "1"
+  },
+  "at-threshold": {
+    "kind": "value",
+    "value": "0"
+  },
+  "above": {
+    "kind": "value",
+    "value": "0"
+  },
+  "maximum": {
+    "kind": "value",
+    "value": "0"
+  }
+}

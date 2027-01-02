@@ -1,0 +1,18 @@
+format_version: 3
+object: dbo.tr_reprice
+cases:
+  - name: mixed
+    fixture:
+      dbo.PriceList: [{sku: 5, cents: 94}, {sku: 6, cents: null}, {sku: 7, cents: 95}]
+    call: {dml: [{op: update, table: dbo.PriceList, set: {cents: 95}, all: true, affected: 3}]}
+    observe: {tables: [dbo.PriceList, dbo.PriceChanges], error: true}
+  - name: removed
+    fixture:
+      dbo.PriceList: [{sku: 1, cents: 45}, {sku: 2, cents: null}]
+    call: {dml: [{op: update, table: dbo.PriceList, set: {cents: null}, all: true, affected: 2}]}
+    observe: {tables: [dbo.PriceList, dbo.PriceChanges], error: true}
+  - name: absent
+    fixture:
+      dbo.PriceList: [{sku: 8, cents: 1}]
+    call: {dml: [{op: update, table: dbo.PriceList, set: {cents: 5}, where: {sku: 3}, affected: 0}]}
+    observe: {tables: [dbo.PriceList, dbo.PriceChanges], error: true}

@@ -1,0 +1,29 @@
+{
+  "unknown-customer": {
+    "kind": "null"
+  },
+  "none": {
+    "kind": "value",
+    "value": "0"
+  },
+  "mix": {
+    "kind": "value",
+    "value": "192"
+  },
+  "all-null": {
+    "kind": "value",
+    "value": "0"
+  },
+  "unknown-day": {
+    "kind": "value",
+    "value": "0"
+  },
+  "offset": {
+    "kind": "value",
+    "value": "0"
+  },
+  "large": {
+    "kind": "value",
+    "value": "4500000000"
+  }
+}
