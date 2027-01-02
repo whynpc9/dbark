@@ -78,3 +78,13 @@ func (c Contract) SandboxTable(o Entry, namespace string) (string, error) {
 	}
 	return c.CreateTable(o)
 }
+
+// DM8ProgramKey applies the name rules again to programs. An approved
+// exclusion in the table plan suppresses its collision and spelling errors,
+// so the reserved mapping alone is not permission to create that name.
+func DM8ProgramKey(name string) (string, error) {
+	if !identifier(name) || !validSpelling(name) || forbiddenObject(name) {
+		return "", artifact.ErrInvalid
+	}
+	return fold(name), nil
+}

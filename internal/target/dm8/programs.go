@@ -269,9 +269,13 @@ func diagnostic(err error) *sandbox.Diagnostic {
 }
 
 func (b *programBox) Readback(ctx context.Context, o sandbox.Physical, sent string) (sandbox.Readback, error) {
+	return readFunction(ctx, b.conn, o, artifact.SHA256([]byte(afterFunction(sent))))
+}
+
+func readFunction(ctx context.Context, conn *sql.Conn, o sandbox.Physical, sourceHash string) (sandbox.Readback, error) {
 	r := sandbox.Readback{Arguments: []sandbox.Argument{}, Dependencies: []sandbox.Dependency{}}
 	var status string
-	err := b.conn.QueryRowContext(ctx, "SELECT STATUS FROM USER_OBJECTS WHERE OBJECT_ID=? AND OBJECT_NAME=? AND OBJECT_TYPE='FUNCTION'", o.ID, o.Name).Scan(&status)
+	err := conn.QueryRowContext(ctx, "SELECT STATUS FROM USER_OBJECTS WHERE OBJECT_ID=? AND OBJECT_NAME=? AND OBJECT_TYPE='FUNCTION'", o.ID, o.Name).Scan(&status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, nil
 	}
@@ -279,7 +283,7 @@ func (b *programBox) Readback(ctx context.Context, o sandbox.Physical, sent stri
 		return r, err
 	}
 	r.Exists, r.Valid = true, status == "VALID"
-	rows, err := b.conn.QueryContext(ctx, `SELECT COALESCE(ARGUMENT_NAME,' '),POSITION,DATA_TYPE,IN_OUT,COALESCE(DATA_LENGTH,0),COALESCE(DATA_SCALE,0)
+	rows, err := conn.QueryContext(ctx, `SELECT COALESCE(ARGUMENT_NAME,' '),POSITION,DATA_TYPE,IN_OUT,COALESCE(DATA_LENGTH,0),COALESCE(DATA_SCALE,0)
 		FROM USER_ARGUMENTS WHERE OBJECT_NAME=? ORDER BY POSITION`, o.Name)
 	if err != nil {
 		return r, err
@@ -302,7 +306,7 @@ func (b *programBox) Readback(ctx context.Context, o sandbox.Physical, sent stri
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return r, err
 	}
-	deps, err := b.conn.QueryContext(ctx, "SELECT COALESCE(REFERENCED_OWNER,' '),REFERENCED_NAME FROM USER_DEPENDENCIES WHERE NAME=? AND TYPE='FUNCTION'", o.Name)
+	deps, err := conn.QueryContext(ctx, "SELECT COALESCE(REFERENCED_OWNER,' '),REFERENCED_NAME FROM USER_DEPENDENCIES WHERE NAME=? AND TYPE='FUNCTION'", o.Name)
 	if err != nil {
 		return r, err
 	}
@@ -322,10 +326,10 @@ func (b *programBox) Readback(ctx context.Context, o sandbox.Physical, sent stri
 		return r, err
 	}
 	var stored string
-	if err := b.conn.QueryRowContext(ctx, "SELECT TEXT FROM USER_SOURCE WHERE NAME=?", o.Name).Scan(&stored); err != nil {
+	if err := conn.QueryRowContext(ctx, "SELECT TEXT FROM USER_SOURCE WHERE NAME=?", o.Name).Scan(&stored); err != nil {
 		return r, err
 	}
-	r.SourceStored = afterFunction(stored) != "" && afterFunction(stored) == afterFunction(sent)
+	r.SourceStored = afterFunction(stored) != "" && artifact.SHA256([]byte(afterFunction(stored))) == sourceHash
 	return r, nil
 }
 
@@ -353,6 +357,14 @@ var functionHeader = regexp.MustCompile(`(?is)^\s*CREATE(?:\s+OR\s+REPLACE)?\s+F
 // afterFunction is the text from the name on. The server stores CREATE OR
 // REPLACE whatever was sent, and trims the end.
 func afterFunction(s string) string {
+	m := functionHeader.FindStringSubmatch(withoutComments(s))
+	if m == nil {
+		return ""
+	}
+	return strings.TrimRight(m[1], " \t\r\n")
+}
+
+func withoutComments(s string) string {
 	for {
 		s = strings.TrimLeft(s, " \t\r\n")
 		if strings.HasPrefix(s, "--") {
@@ -363,9 +375,5 @@ func afterFunction(s string) string {
 			break
 		}
 	}
-	m := functionHeader.FindStringSubmatch(s)
-	if m == nil {
-		return ""
-	}
-	return strings.TrimRight(m[1], " \t\r\n")
+	return s
 }

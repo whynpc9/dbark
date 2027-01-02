@@ -34,6 +34,9 @@ func TestFilesBesideTheEvidence(t *testing.T) {
 		if err := w.Record(g.Name, true, in, g.Name); err != nil {
 			t.Fatal(err)
 		}
+		if g.State == Tested {
+			break // The test report precedes any operator decision.
+		}
 	}
 	if w.State != Tested {
 		t.Fatal(w.State, w.Reason)

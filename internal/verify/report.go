@@ -9,10 +9,12 @@ import (
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/multiset"
 	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/prog/deploy"
 	"github.com/whynpc9/dbark/internal/value"
 )
 
-const FormatVersion = 8
+const FormatVersion = 9
+const viewVersion = 8
 const valueVersion = 7
 const fingerprintVersion = 6
 const generatorVersion = 5
@@ -168,12 +170,13 @@ type Report struct {
 	Excluded         []string               `json:"excluded_objects"`
 	Unverified       []string               `json:"unverified"`
 	Pending          []string               `json:"application_cutover_pending"`
+	Programmability  *deploy.Checklist      `json:"programmability,omitempty"`
 }
 
 // A v1 report predates both fields. Omit only their zero values so strict
 // artifact decoding preserves v1 while a v2 no-loss report still writes [].
 func (r Report) compatibleWith(p plan.Plan) bool {
-	if r.FormatVersion < FormatVersion && len(r.Views.Objects) > 0 || r.FormatVersion < 4 && r.StructureChanges != nil || r.FormatVersion < generatorVersion && r.Generators != nil || r.FormatVersion < fingerprintVersion && r.Fingerprints != "" {
+	if r.FormatVersion < FormatVersion && r.Programmability != nil || r.FormatVersion < viewVersion && len(r.Views.Objects) > 0 || r.FormatVersion < 4 && r.StructureChanges != nil || r.FormatVersion < generatorVersion && r.Generators != nil || r.FormatVersion < fingerprintVersion && r.Fingerprints != "" {
 		return false
 	}
 	switch r.FormatVersion {
@@ -185,8 +188,8 @@ func (r Report) compatibleWith(p plan.Plan) bool {
 		return p.FormatVersion < plan.StructureVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil
 	case 4:
 		return p.FormatVersion < plan.GeneratorVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil && r.StructureChanges != nil
-	case generatorVersion, fingerprintVersion, valueVersion, FormatVersion:
-		if r.FormatVersion < FormatVersion && p.FormatVersion >= plan.ViewVersion {
+	case generatorVersion, fingerprintVersion, valueVersion, viewVersion, FormatVersion:
+		if r.FormatVersion < viewVersion && p.FormatVersion >= plan.ViewVersion {
 			return false
 		}
 		if r.FormatVersion == generatorVersion && p.FormatVersion >= plan.PackageVersion || r.FormatVersion >= fingerprintVersion && r.Fingerprints != fingerprintScheme {

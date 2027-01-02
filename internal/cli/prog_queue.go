@@ -126,6 +126,10 @@ func (v *survey) look(item triage.Item) (queue.Entry, error) {
 	}
 	defer s.Close()
 	e.State, e.Reason, e.Holder = s.space.State, s.space.Reason, s.space.Holder()
+	if e.State.Reached(workspace.Approved) && s.decision(&e) != nil {
+		e.Invalid, e.State, e.Reason = true, workspace.Drafting, "invalid_approval_or_receipt"
+		return e, nil
+	}
 	if !workspace.NeedsInitReason(e.Reason) {
 		e.Blockers = append(s.context.Blockers, kindBlocker(s.dialect, item.Kind)...)
 	}

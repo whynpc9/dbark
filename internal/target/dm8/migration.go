@@ -17,6 +17,7 @@ import (
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/profile"
+	"github.com/whynpc9/dbark/internal/prog/deploy"
 	"github.com/whynpc9/dbark/internal/structure"
 )
 
@@ -26,6 +27,8 @@ type migration struct {
 	owner       load.Identity
 	legacySteps bool
 	binding     load.Binding
+	programs    *deploy.Proof
+	installing  bool
 }
 
 // OpenDestination accepts only the verified gateway route. The destructive

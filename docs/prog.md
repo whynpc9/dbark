@@ -2,17 +2,18 @@
 
 对应 [#35](https://github.com/whynpc9/dbark/issues/35)、[#36](https://github.com/whynpc9/dbark/issues/36) 、[#41](https://github.com/whynpc9/dbark/issues/41) 和 [#42](https://github.com/whynpc9/dbark/issues/42)，总体设计见 [#32](https://github.com/whynpc9/dbark/issues/32)。`dbark prog` 不翻译 SQL。它盘点源端程序、给编码代理准备资料，再检查代理写出的目标 SQL 能否在隔离沙箱里编译成预期的对象，以及它的结果是否与源端相同。
 
-当前版本只打通一条路径：**SQL Server 标量函数 → DM8，从盘点到结果测试**。`compiled` 只说明对象有效且签名一致。`tested` 说明测试用例的结果逐一相同，它的可信度取决于用例。审批和部署由 [#37](https://github.com/whynpc9/dbark/issues/37) 实现，完成前不能据此上线。
+当前版本只打通一条路径：**SQL Server 标量函数 → DM8，从盘点到部署后复核**。`compiled` 只说明对象有效且签名一致。`tested` 说明测试用例的结果逐一相同，它的可信度取决于用例。通过后由人审阅和批准，部署到数据迁移运行的最终命名空间。切换前仍须逐项核对清单。见 [#37](https://github.com/whynpc9/dbark/issues/37) 的[审批、部署与中断恢复指南](prog-deploy.md)。
 
 | 环节 | 当前范围 |
 | --- | --- |
 | `inspect`、`triage` | SQL Server 的存储过程、标量函数、两种表值函数、DML 和 DDL 触发器、同义词、CLR、扩展过程、SQL Agent 作业。后四类只登记 |
 | `workspace init`、`context` | 源定义可读且未被阻断的对象 |
 | `lint`、`compile`、`test` | 仅 DM8 标量函数。其他类型退出 3，原因为 `object_kind_not_supported` |
+| `review`、`approve`、`bundle`、`deploy`、`report` | 只部署经完整测试并获批的标量函数，清单覆盖全部盘点对象 |
 
 ## 操作步骤
 
-前提：已有可读取的 [SQL Server → DM8 迁移计划](sqlserver-dm8-pilot.md)，并使用[含程序能力的 DM8 档案](../evidence/programmability/README.md)。计划中的程序对象本来就不可执行，所以计划整体为阻断状态也可以使用。程序引用的每张表必须在计划中为可自动迁移，名称和列类型都取自这份计划。
+前提：已有可读取的 [SQL Server → DM8 迁移计划](sqlserver-dm8-pilot.md)，并使用[含程序能力的 DM8 档案](../evidence/programmability/README.md)。计划中的程序对象本来就不可执行，所以起草时可以使用整体受阻的计划。打包和部署必须使用可执行的全量计划，另行部署的函数须在数据计划中逐项批准排除。程序引用的每张表必须在计划中为可自动迁移，名称和列类型都取自这份计划。
 
 ```yaml
 programs:
@@ -23,7 +24,7 @@ programs:
 
 - `sandbox` 是专用的空账号，只用于编译和测试。除 `CREATE SESSION` 和建表、视图、过程、触发器的权限外不授予任何权限。
 - `witness` 是受保护业务数据的代表：一个业务账号和它的一张表。沙箱账号必须访问不到它。
-- `twin` 是源端测试库，只有 `prog test` 需要。要求见[源端测试库](#源端测试库)。
+- `twin` 是源端测试库，双侧测试、源端诊断和批准时的复测都需要。要求见[源端测试库](#源端测试库)。
 - 三个命名空间必须互不相同。每个凭据用 `dsn_env` 或 `dsn_file` 二选一，DM8 只接受经验证的 `dm+tls` 网关。
 
 | 步骤 | 命令 | 执行者和所需凭据 |
@@ -40,7 +41,12 @@ programs:
 | 9 | `dbark prog compile 对象 --config migration.yaml` | 代理，仅沙箱账号 |
 | 10 | `dbark prog test 对象 --config migration.yaml` | 代理，仅沙箱和测试库账号 |
 | 11 | `dbark prog waive 对象 (--branch 分支 \| --nondeterministic 用例) --reason 原因` | 操作员，必须在终端中输入完整对象名 |
-| 12 | `dbark prog sandbox cleanup --config migration.yaml` | 操作员或代理，仅沙箱账号 |
+| 12 | `dbark prog review 对象` | 完成测试后交还领取，审批人在受控环境审阅 |
+| 13 | `dbark prog approve 对象 --approver 姓名` | 审批人，沙箱和测试库账号，交互确认另需迁移密钥。也可使用[受限签名文件](prog-deploy.md#批准一个对象) |
+| 14 | `dbark prog bundle [--trusted-signer 公钥指纹]` | 操作员，独立验证批准记录 |
+| 15 | `dbark prog deploy --run-dir run --expected-prog-plan-hash 摘要 [--trusted-signer 公钥指纹]` | 部署人，原数据运行所需凭据，按需提供封存包 |
+| 16 | `dbark prog report --json` | 操作员，核对切换清单及 `verify.json` |
+| 17 | `dbark prog sandbox cleanup --config migration.yaml` | 操作员或代理，仅沙箱账号。确认无须再部署或恢复后执行 |
 
 步骤 7 至 10 由多个代理并行时，先用 `prog next` 领取对象，见[多代理并行](#多代理并行)。
 
@@ -78,13 +84,14 @@ programs:
 prog/
   prog.json                     运行编号和以下文件的哈希
   prog-inventory.json  prog-triage.json  prog-exclusions.json
+  prog-plan.json  prog-report.json
   plan/  profile/               已批准计划和目标档案的副本
   sandbox/registration.json     沙箱身份和隔离检查结果
   sandbox/objects/<id>.json     本次运行在沙箱中创建的对象，每个对象一份
   locks/*.lock                  空文件，只用于进程间加锁。请勿删除
   twin/registration.json        源端测试库与生产库的身份
   <stable_id>/
-    source.sql  outline.json  context.json  results/*.json  samples/rows.enc  waivers.json  meta.json  由 dbark 维护
+    source.sql  outline.json  context.json  results/*.json  results/review.md  samples/rows.enc  waivers.json  meta.json  由 dbark 维护
     target.sql  disposition.json  tests/  notes.md  provenance.json                                    由代理编写
 ```
 
@@ -100,7 +107,7 @@ prog/
 
 哈希能发现改动，不能证明是谁改的。同一系统账号可以连同清单一起伪造。因此命令每次都从清单、计划和档案重新推导 `outline.json` 与 `context.json`，`compile` 总是重新执行 `lint`。后续审批与部署也必须重新计算，不能只读 `meta.json`。
 
-`source.sql` 含源端正文，可能带有敏感字面量，应始终按敏感文件保管。`workspace init` 会在生成工作区时扫描源定义中的疑似口令、连接串、私钥头、认证令牌和密钥赋值，并在 `context.json` 的 `secret_scan` 与 `meta.json` 的 `privacy.secret_scan`（供后续审阅包消费）中标出文件、行、列、区域、类别和规则编号，同时在 stderr 发出提醒。扫描结果与所有普通输出、错误和摘要均不包含命中原文、源定义字面量或夹具业务值。DM8 的错误原文可能引用 SQL，只写入 `results/compile.json`。`results/test.json` 和 `results/diagnosis_*.json` 含用例的结果值和错误原文，同样须按敏感文件保管。
+`source.sql` 含源端正文，可能带有敏感字面量，应始终按敏感文件保管。`workspace init` 会在生成工作区时扫描源定义中的疑似口令、连接串、私钥头、认证令牌和密钥赋值，并在 `context.json` 的 `secret_scan` 与 `meta.json` 的 `privacy.secret_scan`（用于审阅包）中标出文件、行、列、区域、类别和规则编号，同时在 stderr 发出提醒。扫描结果与所有普通输出、错误和摘要均不包含命中原文、源定义字面量或夹具业务值。DM8 的错误原文可能引用 SQL，只写入 `results/compile.json`。`results/test.json` 和 `results/diagnosis_*.json` 含用例的结果值和错误原文，同样须按敏感文件保管。
 
 **扫描局限**：密钥扫描只是启发式辅助手段，`clean` 不保证源代码中没有口令、密钥或其他敏感信息，也不替代人工复核。
 
@@ -119,11 +126,11 @@ prog/
 - `test` 不会读取或解密 `samples/rows.enc`。用例应使用合成数据。若把真实样本写进了 `tests/`，请在取消样本批准前先清理，因为恢复为 `synthetic_only` 后报告会重新写入结果值；
 - 源定义或绑定计划变化后，既有样本批准立即失效且禁止读取，重新执行 `workspace init` 会自动清除旧批准并删除 `samples/rows.enc`，工作区恢复为 `synthetic_only`。
 
-`disposition.json` 已纳入哈希，但当前版本没有命令能解释它。文件存在时 `lint` 报 `disposition_not_supported`，不会忽略。
+`disposition.json` 允许 `translate` 和 `reimplement`，差异清单必须为空。文件缺省时按翻译处理。其他内容由 `lint` 报 `disposition_not_supported`。见[处置和来源格式](prog-deploy.md#分对象审阅)。
 
 ## 状态
 
-`pending → drafting → lint_ok → compiled → tested`，另有 `blocked` 和 `excluded`。`approved`、`deployed`、`verified_after_deploy` 和 `needs_human` 已保留名称，当前版本不会产生。
+`pending → drafting → lint_ok → compiled → tested → approved → deployed → verified_after_deploy`，另有 `blocked` 和 `excluded`。工作队列到 `tested` 即完成代理的任务。批准及后续步骤只由操作员执行。
 
 状态由证据推导，不能直接设置。每个阶段记录它依赖的全部输入摘要，任一输入变化就退回，并在 `reason` 中写明是哪一项：
 
@@ -132,6 +139,8 @@ prog/
 | `lint` | 源定义、结构、上下文、`target.sql`、`disposition.json`、档案编号、规则版本 |
 | `compile` | 以上全部，加沙箱登记、沙箱中的对象、它所依赖的沙箱对象 |
 | `test` | 以上全部，加 `tests/` 的全部文件、测试规则版本、测试库登记、`waivers.json` |
+| `approve` | 以上全部，加双侧测试结果摘要、审批规则、差异目录版本。单侧诊断与代理自报不参与 |
+| `deploy`、`verify` | 以上全部，加签名批准记录。部署还须核对程序计划、数据运行和目标账本 |
 
 重新编译被调用的函数后，调用者退回 `lint_ok`，须再次编译。源对象变化后工作区标记 `source_changed`，重新执行 `inspect`、`triage` 和 `workspace init` 才能继续，代理写的文件保留不动。`notes.md` 和 `provenance.json` 不影响状态。
 
@@ -173,7 +182,7 @@ dbark prog release 对象 --claim TOKEN                # 完成或放弃
 dbark prog status --json
 ```
 
-输出包括各状态的对象数 `states`，按可处理情况归类的 `queue`，全部领取记录 `claims`，对象明细 `items` 和下一步 `next`。明细默认最多 100 个，用 `--limit` 调整，也可以只列出指定对象。`items_omitted` 是未列出的数量。输出不含 SQL 正文和 `TOKEN`。
+输出包括各状态的对象数 `states`，按可处理情况归类的 `queue`，全部领取记录 `claims`，对象明细 `items` 和下一步 `next`。对象明细中的 `final_status`、`approved_differences` 和 `pending` 分别列出最终处置、批准差异和未决事项。明细默认最多 100 个，用 `--limit` 调整，也可以只列出指定对象。`items_omitted` 是未列出的数量。输出不含 SQL 正文和 `TOKEN`。
 
 确认原持有者已经停止后，用 `claims` 中的 `release_command` 解除领取，再用 `next` 重新领取：
 
@@ -190,15 +199,15 @@ dbark prog next 对象
 
 | 范围 | 独占 | 共用 |
 | --- | --- | --- |
-| 根目录文件 | `inspect` 写入时、`triage`、`exclude` 确认后、`workspace init`、`sandbox init`、`twin init` | 其他命令 |
-| 沙箱 | `compile`、`test`、`sandbox init`、`sandbox cleanup` | `next` 复核空队列时 |
-| 单个工作区 | `context`、`lint`、`compile`、`test`、`waive`、`workspace sample`、`release`、领取时 | |
+| 根目录文件 | `inspect` 写入时、`triage`、`exclude` 确认后、`workspace init`、`sandbox init`、`twin init`、`bundle`、`deploy`、`report` | 其他命令 |
+| 沙箱 | `compile`、`test`、`approve` 复测、`sandbox init`、`sandbox cleanup` | `next` 复核空队列时 |
+| 单个工作区 | `context`、`lint`、`compile`、`test`、`waive`、`review`、`approve`、`workspace sample`、`release`、领取时 | |
 
 - 锁被占用时，命令在 stderr 提示并等待，超过 `--wait` 后以 4 退出，状态为 `busy`，没有做任何改动。同一沙箱的编译和测试依次进行，代理较多时请加大 `--wait`。
-- `waive` 等待人输入时不持有任何锁。确认后它重新读取对象，期间有变化就以 7 退出，不记录。
+- `waive` 和 `approve` 等待人输入时不持有任何锁。确认后它重新读取对象，期间有变化就以 7 退出，不记录。
 - `status` 和 `next` 只读取其他工作区，不等待其中正在运行的命令。
 - `next` 首轮找到可领取的对象时无需等待沙箱。若无对象可领，它会尝试取得沙箱读锁并重新检查所有对象。编译、测试或清理正在占用沙箱时，命令直接返回 `queue_waiting`。
-- `sandbox cleanup` 会删除所有代理的沙箱对象。请在没有人领取时运行。
+- `sandbox cleanup` 会删除所有代理的沙箱对象。请在没有人领取、已保留切换清单且无须再部署或恢复时运行。移除沙箱登记会使依赖它的工作区证据失效。后续独立复核使用数据运行目录的受保护凭证。
 - 文件系统不支持文件锁，或锁不起作用时，命令以 3 退出，状态为 `locks_not_supported`，不会在无锁状态下继续。程序只能发现本机上失效的锁。共享目录能否在多台主机之间互斥取决于文件系统，没有实测，请优先使用本地磁盘。不要让 Windows 和 WSL 中的程序同时操作同一目录。
 - 一个沙箱只能登记给一个 `prog` 目录。锁不跨目录生效，两个目录共用沙箱时会因互不认识的对象而拒绝编译。
 
@@ -330,10 +339,10 @@ dbark prog test 对象 --config migration.yaml --side source
 | --- | --- |
 | 2 | 参数有误、对象名没有唯一匹配、排除或批准未经确认 |
 | 3 | 清单不完整、对象被阻断或类型未支持、缺少前置步骤、依赖未编译、沙箱中有其他对象、测试库未登记或定义与盘点时不同、对象已被他人领取 |
-| 4 | 锁被占用，或剩余对象都在等待其他代理。稍后重试即可 |
-| 5 | 沙箱变更结果不明，再次运行即可核对 |
-| 6 | `lint`、`compile` 或 `test` 未通过 |
-| 7 | 文件被改动、哈希或身份不符、隔离被突破、测试库就是生产库或在测试中发生变化 |
+| 4 | 锁被占用、剩余对象都在等待其他代理，或部署后未找到预期对象。检查权限和环境后重试 |
+| 5 | 沙箱变更或部署结果不明。先确认旧进程已经结束，再用原命令核对 |
+| 6 | `lint`、`compile`、`test`、批准时复测或部署后的独立校验未通过 |
+| 7 | 文件被改动、哈希或身份不符、同名对象归属冲突、隔离被突破、测试库就是生产库或在测试中发生变化 |
 
 ## 限制
 
@@ -341,7 +350,7 @@ dbark prog test 对象 --config migration.yaml --side source
 - `compile` 只比较参数默认值的有无。取值由省略该参数的用例检查。
 - 测试只覆盖标量函数的返回值和错误。输出参数、结果集和表数据变化由 [#38](https://github.com/whynpc9/dbark/issues/38) 实现。
 - 单侧诊断不比较结果，不能代替完整测试。
-- 被调用的函数只要求 `compiled`，不要求 `tested`。
+- 沙箱编译和测试调用者时，被调用的函数只要求 `compiled`。打包部署要求全部程序依赖都在包内并且已经批准。
 - DM8 只在能确定用例不会执行某处时钟调用时排除它。支持对未改写的显式参数做 `IS NULL`、`IS NOT NULL` 以及与非负整数常量的相等或不等判断，包括分支提前返回。省略的参数、其他条件和被调用函数里的时钟均按可能执行处理，部分正确译文也可能被拦截。可以改用明确的输入时间，或将需要时钟的路径放在简单的条件内。
 - DM8 的 `CHAR` 列仍按字符补齐，但程序中的 `CHAR` 变量按字节补齐。
 - 上下文超过 256 KiB 时拒绝生成，`target.sql` 上限为 1 MiB。
@@ -350,11 +359,14 @@ dbark prog test 对象 --config migration.yaml --side source
 
 ## 版本与兼容
 
-`dbark version --verbose` 列出各格式版本。工作区（`prog_workspace`）和上下文（`prog_context`）为 3，清单、分诊、排除、真实样本载荷（`prog_samples`）、检查报告、编译报告、沙箱登记、测试用例、测试报告、单侧诊断报告（`prog_diagnosis`）、批准记录、测试库登记和状态输出（`prog_status`）均为 1；检查规则为 `prog_lint_dm8_v2`，分诊规则为 `prog_triage_v1`，密钥扫描规则为 `prog_secret_scan_v1`，测试规则为 `prog_difftest_v2`。读取时拒绝其他版本和未知字段。
+`dbark version --verbose` 列出各格式版本。工作区 `prog_workspace` 为 4，上下文 `prog_context` 为 3，状态输出 `prog_status` 为 2。清单、分诊、排除、真实样本载荷、检查报告、编译报告、沙箱登记、测试用例、双侧测试报告、单侧诊断、豁免和测试库登记均为 1。分诊、扫描和测试规则为 `prog_triage_v1`、`prog_secret_scan_v1` 和 `prog_difftest_v2`。
 
-- **工作区格式兼容**：工作区版本 2 在 `meta.json` 中增加 `holder`（不参与 `manifest_hash`）；版本 3 增加 `privacy`（敏感标记、夹具模式、密钥扫描报告、真实样本批准记录）与受控目录 `samples/`。版本 1 和版本 2 的旧工作区仍可直接读取（包含只读 `peek`、`status`、`next`），读取时直接从 `source.sql` 现场推导 `secret_scan`，不凭空报告干净；下一条提交命令自动将其保存为版本 3 并保留既有 `holder` 与证据。旧版本程序读到版本 3 时退出 7。
+- 工作区版本 2 增加领取记录 `holder`，版本 3 增加 `privacy` 与受控的 `samples/`。版本 4 增加审阅、批准、打包、部署和复核文件。可读取版本 1 至 3，旧版无扫描记录时从源文件重新扫描。下一条写入命令升级清单并保留领取和有效证据。旧版程序拒绝版本 4。
+- 处置声明开始参与判断，DM8 检查规则升为 `prog_lint_dm8_v3`。请重新运行检查、编译和双侧测试。状态输出版本 2 在队列中增加程序最终状态和未决项。
+- `prog_review`、`prog_approval`、`prog_provenance`、`prog_disposition`、`prog_difference_catalog`、`prog_plan`、`prog_deployment` 和 `prog_report` 均从版本 1 开始。未知字段、未知版本或未获批准的差异均不予采信。
+- 数据运行的 `verify` 升为 9，增加可选 `programmability`。已有数据计划和运行格式不变。继续按原兼容条件读取版本 8 及更早的复核报告，它们不能包含程序复核结论。旧版程序不能读取版本 9 或继续处理新增程序的运行。
 - **上下文**：版本 2 新增 `secret_scan` 与 `fixtures`。版本 3 把字符参数由 `VARCHAR(n CHAR)` 改为 `VARCHAR(3n)`，因为 DM8 程序中按字节计长，原来的类型会拒绝中文。已有工作区会在下一条命令中改写 `context.json`，状态退回并注明 `context_changed`，译文中的参数类型须相应修改。
-- 测试规则 `prog_difftest_v2` 逐用例检查目标端的时间依赖，并把间接调用的例程和访问的表纳入测试证据。使用 v1 测试规则得到的 `tested` 会退回 `compiled`，需要重新运行 `prog test`。
+- 测试规则 `prog_difftest_v2` 逐用例检查目标端的时间依赖，并把间接调用的例程和访问的表纳入测试证据。仅测试规则变化时，原有的 `tested` 退回 `compiled`。如果检查规则也有变化，须从 `lint` 重新开始。已批准对象的任一审批输入变化都会使批准失效，状态退回 `drafting`。
 
 规则版本是各阶段的输入，规则变化会让已有状态退回。修改判断逻辑时必须同时更新规则版本。
 
@@ -369,10 +381,13 @@ make integration-prog
 make integration-prog-queue
 make integration-prog-privacy
 make integration-prog-test
+make integration-prog-deploy
 ```
 
-测试以[脚本化的代理](../internal/testkit/agent.go)驱动真实程序，代理只持有沙箱凭据。覆盖两个有依赖关系的正确函数、被检查拦下和创建后无效的错误函数、篡改、授权放宽、实例与档案不符、外来对象、清理、密钥扫描不泄漏内容、交互式批准加密真实样本与敏感工作区权限检查、DM8 越界语料的静态拒绝与沙箱权限拒绝验证，以及两个代理进程并发编译与崩溃接手。领取竞争用 32 个并发进程在 Linux 本地磁盘上测试，不需要数据库。
+测试以[脚本化的代理](../internal/testkit/agent.go)驱动真实程序，代理仅有沙箱和所需的测试库凭据。覆盖两个有依赖关系的正确函数、被检查拦下和创建后无效的错误函数、篡改、授权放宽、实例与档案不符、外来对象、清理、密钥扫描不泄漏内容、交互式批准加密真实样本与敏感工作区权限检查、DM8 越界语料的静态拒绝与沙箱权限拒绝验证，以及两个代理进程并发编译与崩溃接手。领取竞争用 32 个并发进程在 Linux 本地磁盘上测试，不需要数据库。
 
 Windows 和 macOS 的文件锁只经过交叉编译，没有运行。CLR 对象、服务端文件/网络包及 KingbaseES、OceanBase 目标没有实测。
 
 `integration-prog-test` 的[语料](../cmd/dbark/prog_corpus_test.go)含 6 个函数和 29 个能编译的错误译文，涵盖空值判断写反、边界差一、删除分支、整数除法、空串与 `NULL` 混淆，以及默认值、超时、按字节截断等。每个错误译文要么出现 `differ`，要么在删去相关用例后由覆盖报告指出缺口，没有一个成为 `tested`。之后两个代理进程同时领取这 6 个函数，在同一个沙箱和测试库中走完全部环节。另一项测试让 23 种源端类型的边界值分别作为返回值、参数和表列往返两端，并检查单侧诊断、敏感工作区的报告、生产库误用、重新恢复的测试库、非确定性、人工批准、残留行、外来对象和授权放宽。源端测试库是同一服务器上由备份恢复的另一个数据库，跨服务器没有实测。
+
+部署实测覆盖交互批准、受限文件签名、登记与逐步 DDL 强杀、丢失创建回包、同名冲突、开放授权、目标数据变化及封存包复核。见[DM8 部署证据](../evidence/programmability/dm8/deploy.md)。

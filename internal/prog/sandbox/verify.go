@@ -3,6 +3,8 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/prog/progctx"
@@ -67,4 +69,23 @@ func (g *Registry) Verify(ctx context.Context, t Target, j Job) error {
 		}
 	}
 	return nil
+}
+
+// SameReadback compares the exact catalog evidence. Dependency order is an
+// implementation detail of the server, unlike argument position.
+func SameReadback(a, b Readback) bool {
+	left, err := ReadbackHash(a)
+	right, other := ReadbackHash(b)
+	return err == nil && other == nil && left == right
+}
+
+func ReadbackHash(r Readback) (string, error) {
+	r.Dependencies = slices.Clone(r.Dependencies)
+	slices.SortFunc(r.Dependencies, func(a, b Dependency) int {
+		if a.Namespace != b.Namespace {
+			return strings.Compare(a.Namespace, b.Namespace)
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return artifact.Hash(r)
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/whynpc9/dbark/internal/multiset"
 	"github.com/whynpc9/dbark/internal/operation"
 	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/prog/deploy"
 	"github.com/whynpc9/dbark/internal/source"
 	"github.com/whynpc9/dbark/internal/target"
 	"github.com/whynpc9/dbark/internal/value"
@@ -35,6 +36,7 @@ type Target interface {
 
 type Options struct {
 	DiagnosticValues bool
+	Deployment       *deploy.Request
 }
 
 func Execute(ctx context.Context, dir string, run load.Run, c config.Config, src *capture.Reader, m capture.Manifest, dst Target, opts Options) (Report, error) {
@@ -74,10 +76,14 @@ func Execute(ctx context.Context, dir string, run load.Run, c config.Config, src
 			return Report{}, artifact.ErrInvalid
 		}
 	}
-	if err := dst.BeginVerification(ctx, binding); err != nil {
+	proof, err := begin(ctx, dir, c.Security.EncryptionKeyEnv, run, binding, src.Plan, m, dst, opts.Deployment)
+	if err != nil {
 		return Report{}, err
 	}
 	report := newReport(run, src.Plan, m)
+	if proof != nil {
+		report.Programmability = proof.Plan.Checklist(false)
+	}
 	// Re-verification must revoke any previous approval before reading.
 	// A crash can leave VERIFYING, which always requires a new full scan.
 	if err := run.VerificationState(dir, "VERIFYING"); err != nil {
@@ -85,6 +91,15 @@ func Execute(ctx context.Context, dir string, run load.Run, c config.Config, src
 	}
 	if err := report.publish(dir, c.Security.EncryptionKeyEnv); err != nil {
 		return Report{}, err
+	}
+	if opts.Deployment != nil {
+		if err := opts.Deployment.Started(); err != nil {
+			return report, err
+		}
+		if err := dst.(programTarget).InstallPrograms(ctx, binding, src.Plan, m, opts.Deployment, func() error { return src.CheckSource(ctx) }); err != nil {
+			report.Unverified = append(report.Unverified, "program_deployment_incomplete")
+			return report, errors.Join(err, report.publish(dir, c.Security.EncryptionKeyEnv))
+		}
 	}
 	key, err := artifact.Secret(c.Security.EncryptionKeyEnv, "report", run.RunID)
 	if err != nil {
@@ -119,12 +134,26 @@ func Execute(ctx context.Context, dir string, run load.Run, c config.Config, src
 	if err := src.CheckSource(ctx); err != nil {
 		return report, err
 	}
+	if opts.Deployment != nil {
+		if err := opts.Deployment.Check(); err != nil {
+			return report, err
+		}
+	}
+	if proof != nil {
+		current, err := deploy.Read(dir, c.Security.EncryptionKeyEnv, binding, src.Plan)
+		if err != nil || !reflect.DeepEqual(current, proof) {
+			return report, artifact.ErrInvalid
+		}
+	}
 	if err := dst.FinishVerification(ctx, status); err != nil {
 		return report, err
 	}
 	report.Status = status
 	report.ReadyForCutover = status == "READY_FOR_CUTOVER"
 	report.ScopeComplete = report.ReadyForCutover
+	if proof != nil {
+		report.Programmability = proof.Plan.Checklist(report.ReadyForCutover)
+	}
 	report.Conclusion = "failed"
 	if status == "SAMPLED" {
 		report.Conclusion = "sampled"

@@ -9,15 +9,18 @@ import (
 	"io"
 	"maps"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/prog/deploy"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/lint"
 	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/progctx"
+	"github.com/whynpc9/dbark/internal/prog/review"
 	"github.com/whynpc9/dbark/internal/prog/samples"
 	"github.com/whynpc9/dbark/internal/prog/sandbox"
 	"github.com/whynpc9/dbark/internal/prog/twin"
@@ -37,6 +40,11 @@ var progCommands = map[string]struct {
 	"context":          {"OBJECT", progContext},
 	"lint":             {"OBJECT", progLint},
 	"compile":          {"OBJECT --config FILE", progCompile},
+	"approve":          {"OBJECT --approver NAME [--config FILE] [--signing-key FILE --expected-review-hash SHA256]", progApprove},
+	"review":           {"OBJECT", progReview},
+	"bundle":           {"[--config FILE] [--trusted-signer SHA256 ...]", progBundle},
+	"deploy":           {"--run-dir DIR --expected-prog-plan-hash SHA256 [--trusted-signer SHA256 ...] [--config FILE] [--package DIR | --plan FILE --capture FILE --freeze-evidence FILE]", progDeploy},
+	"report":           {"", progReport},
 	"test":             {"OBJECT --config FILE [--side source|target|both]", progTest},
 	"waive":            {"OBJECT (--branch ID | --nondeterministic CASE) --reason TEXT", progWaive},
 	"twin init":        {"--config FILE", progTwinInit},
@@ -47,7 +55,7 @@ var progCommands = map[string]struct {
 	"status":           {"[OBJECT ...] [--limit N]", progStatus},
 }
 
-const progUsage = "usage: dbark prog inspect | triage | exclude | workspace init | workspace sample | context | lint | compile | test | waive | twin init | sandbox init | sandbox cleanup | next | release | status [--dir DIR] [--wait DURATION] [--json]"
+const progUsage = "usage: dbark prog inspect | triage | exclude | workspace init | workspace sample | context | lint | compile | test | review | approve | bundle | deploy | report | waive | twin init | sandbox init | sandbox cleanup | next | release | status [--dir DIR] [--wait DURATION] [--json]"
 
 // progCall is one invocation: its streams, common flags and object names.
 type progCall struct {
@@ -85,7 +93,7 @@ func prog(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		defer c.unlock()
 		return cmd.run(c)
 	}
-	if name == "exclude" || name == "waive" || name == "workspace sample" {
+	if name == "exclude" || name == "waive" || name == "workspace sample" || name == "approve" {
 		// It waits for a person. An interrupt must end it at once.
 		return run(context.Background(), args, stdout, stderr)
 	}
@@ -110,7 +118,12 @@ func (c *progCall) parse(min, max int) bool {
 }
 
 func (c *progCall) misuse() int {
-	fmt.Fprintf(c.stderr, "usage: dbark prog %s %s [--claim TOKEN] [--wait DURATION] [--dir DIR] [--json]\n", c.name, c.usage)
+	claim := " [--claim TOKEN]"
+	switch c.name {
+	case "approve", "bundle", "deploy", "report":
+		claim = ""
+	}
+	fmt.Fprintf(c.stderr, "usage: dbark prog %s %s%s [--wait DURATION] [--dir DIR] [--json]\n", c.name, c.usage, claim)
 	return Usage
 }
 
@@ -138,6 +151,8 @@ func (c *progCall) fail(err error, fallback int) int {
 		err  error
 		code int
 	}{
+		{deploy.ErrEmpty, Blocked}, {deploy.ErrDependency, Blocked}, {deploy.ErrNotReady, Blocked}, {deploy.ErrPrivilege, Blocked},
+		{deploy.ErrConflict, Unsafe}, {deploy.ErrAbsent, Recoverable}, {deploy.ErrIncomplete, Blocked},
 		{workspace.ErrAmbiguous, Usage}, {workspace.ErrNotInspected, Blocked}, {workspace.ErrNotTriaged, Blocked}, {workspace.ErrNotBound, Blocked},
 		{workspace.ErrTooLarge, fallback},
 		{workspace.ErrNoWorkspace, Blocked}, {workspace.ErrStale, Blocked}, {workspace.ErrSensitivePermissions, Unsafe}, {progctx.ErrTooLarge, Blocked}, {inventory.ErrUnsupportedSource, Blocked},
@@ -313,6 +328,17 @@ func (s *subject) digest(overlay workspace.Inputs) error {
 	add := s.registry.Inputs(s.context)
 	add[workspace.InTestDependencies] = s.registry.TestDependencies(s.space.Object, s.root.Inventory)
 	maps.Copy(add, overlay)
+	add[workspace.InCatalog] = strconv.Itoa(review.CatalogVersion)
+	add[workspace.InApprovalRules] = strconv.Itoa(review.Version)
+	// The result hash belongs to the approval gate. Agents can still
+	// diagnose an unapproved test report before it is ready for review.
+	if s.space.Evidence["approve"].Passed {
+		var r difftest.Report
+		if err := s.space.Result("test", &r); err != nil || !r.ValidHash() {
+			return artifact.ErrInvalid
+		}
+		add[workspace.InResult] = r.ResultHash
+	}
 	add[workspace.InProfile], add[workspace.InLintRules], add[workspace.InTestRules] = s.root.ProfileID, s.dialect.Rules, difftest.Rules
 	if s.twin != nil {
 		add[workspace.InTwin] = s.twin.Hash

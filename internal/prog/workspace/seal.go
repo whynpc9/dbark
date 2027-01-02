@@ -25,9 +25,9 @@ import (
 
 // FormatVersion covers both manifests, the file layout and the states.
 // Version 2 added the holder. Version 3 added privacy metadata and the
-// controlled samples directory. Versions 1 and 2 are still read, and the
-// next command that commits the directory stores it as version 3.
-const FormatVersion = 3
+// controlled samples directory. Version 4 adds approvals and deployment.
+// Older manifests upgrade on the next write.
+const FormatVersion = 4
 
 const tempPrefix = ".dbark-"
 
@@ -238,7 +238,7 @@ func (s *sealed) noStrangers(owned func(string) bool) error {
 }
 
 // reservedNames must keep their spelling in every directory.
-var reservedNames = []string{RootFile, MetaFile, InventoryFile, TriageFile, ExclusionFile, PlanFile, DDLFile, ProfileFile, "plan", "profile", "sandbox", "twin",
+var reservedNames = []string{RootFile, BundleFile, ReportFile, MetaFile, InventoryFile, TriageFile, ExclusionFile, PlanFile, DDLFile, ProfileFile, "plan", "profile", "sandbox", "twin",
 	SourceFile, OutlineFile, ContextFile, WaiverFile, TargetFile, DispositionFile, NotesFile, ProvenanceFile, "tests", "results", "samples"}
 
 // ownedDirs hold nothing but files written by dbark.
