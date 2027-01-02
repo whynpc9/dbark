@@ -89,8 +89,8 @@ func (m Manifest) Split(files Files) (Submissions, error) {
 			if len(snapshot) == 0 {
 				break
 			}
-			if len(snapshot) != len(t.Draft(snapshot)) || len(snapshot["target.sql"]) == 0 ||
-				t.Function != "" && len(snapshot["trigger_function/target.sql"]) == 0 {
+			if len(snapshot) != len(m.Draft(t, snapshot)) || len(snapshot["target.sql"]) == 0 ||
+				m.NeedsTargetFunction(t) && len(snapshot["trigger_function/target.sql"]) == 0 {
 				return nil, artifact.ErrInvalid
 			}
 			out[t.ID] = append(out[t.ID], snapshot)

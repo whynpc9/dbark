@@ -8,6 +8,8 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
+	"github.com/whynpc9/dbark/internal/prog/disposition"
+	"github.com/whynpc9/dbark/internal/prog/workspace"
 )
 
 // Gate is safe for publication. Do not pass through filenames, case names,
@@ -30,15 +32,38 @@ type Finding struct {
 	Column int    `json:"column"`
 }
 
-var code = regexp.MustCompile("^[a-z][a-z0-9_]{0,79}$")
+var code = regexp.MustCompile("^([a-z][a-z0-9_]{0,79}|server_error_-[0-9]{1,10})$")
 
 func (g Gate) Tested() bool {
-	return g.Stage == "test" && g.Exit == 0 && g.Cases > 0 && g.Different == 0 && g.Incomparable == 0
+	return g.Stage == "test" && g.Exit == 0 && g.Cases > 0 && g.Different == 0 && g.Incomparable == 0 &&
+		len(g.Reasons) == 0 && digest.MatchString(g.SuiteHash) && digest.MatchString(g.ResultHash)
+}
+
+// Input comes from the trusted catalog and the exact snapshot installed
+// for this replay. The suite digest follows workspace.Tests.
+type Input struct {
+	StableID, Kind, SourceHash string
+	Draft                      Files
+}
+
+func (f Files) SuiteHash() string {
+	var names []string
+	for name, b := range f {
+		if testFile.MatchString(name) {
+			names = append(names, name+":"+artifact.SHA256(b))
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	slices.Sort(names)
+	h, _ := artifact.Hash(names)
+	return h
 }
 
 // Inspect uses the real CLI exit status and rechecks its freshly written
 // report. Inputs from the participant never supply a verdict or evidence.
-func Inspect(step, stableID string, sql []byte, exit int, stdout string, raw []byte) (Gate, *difftest.Report, error) {
+func (in Input) Inspect(step string, exit int, stdout string, raw []byte) (Gate, *difftest.Report, error) {
 	var line struct {
 		Status, State string
 		StableID      string `json:"stable_id"`
@@ -49,14 +74,16 @@ func Inspect(step, stableID string, sql []byte, exit int, stdout string, raw []b
 		Basis         string `json:"coverage_basis"`
 		Coverage      string
 		Cases         []struct{ Verdict, Reason string }
+		Conditions    *disposition.Conditions `json:"release_conditions,omitempty"`
+		Pending       []string                `json:"pending_testing_strategies,omitempty"`
 	}
 	want := map[string]string{"lint": "lint_ok", "compile": "compiled", "test": "tested"}[step]
-	if exit == 6 {
+	if exit == 6 && want != "" {
 		want = step + "_failed"
 	}
 	invalid := func() (Gate, *difftest.Report, error) { return Gate{}, nil, artifact.ErrInvalid }
 	if exit != 0 && exit != 6 || json.Unmarshal([]byte(stdout), &line) != nil ||
-		line.StableID != stableID || want == "" || line.Status != want {
+		line.StableID != in.StableID || want == "" || line.Status != want {
 		return invalid()
 	}
 	g := Gate{Stage: step, Exit: exit, Findings: line.Findings}
@@ -67,8 +94,13 @@ func Inspect(step, stableID string, sql []byte, exit int, stdout string, raw []b
 	if step == "test" {
 		r := new(difftest.Report)
 		if artifact.Decode(raw, r) != nil || !r.ValidHash() || r.FormatVersion != difftest.ReportVersion ||
-			r.StableID != stableID || r.SourceSide != difftest.SourceTwin || r.SourceSide != line.Side ||
-			r.TargetSHA256 != artifact.SHA256(sql) || r.Status != line.Status || r.Withheld ||
+			r.StableID != in.StableID || r.SourceSide != difftest.SourceTwin || r.SourceSide != line.Side ||
+			r.CatalogVersion != disposition.CatalogVersion || r.Rules != difftest.Rules || r.ReadonlyApproval != "" ||
+			r.SourceSHA256 != in.SourceHash || r.SourceSHA256 != r.Coverage.SourceSHA256 || r.SuiteHash != in.Draft.SuiteHash() ||
+			r.TargetSHA256 != artifact.SHA256(in.Draft["target.sql"]) || r.Status != line.Status || r.Withheld ||
+			r.Inputs[workspace.InTarget] != r.TargetSHA256 || r.Inputs[workspace.InSource] != r.SourceSHA256 ||
+			r.Inputs[workspace.InTests] != r.SuiteHash || r.Inputs[workspace.InWaivers] != "" || r.Inputs[workspace.InConsents] != "" ||
+			!digest.MatchString(r.Twin) || !digest.MatchString(r.Sandbox) || r.Twin != r.Inputs[workspace.InTwin] || r.Sandbox != r.Inputs[workspace.InSandbox] ||
 			r.SuiteHash != line.Suite || r.ResultHash != line.Result || !digest.MatchString(r.ResultHash) ||
 			r.Coverage.Basis != difftest.Declared || r.Coverage.Basis != line.Basis || r.Coverage.Status != line.Coverage ||
 			len(r.Cases) != len(line.Cases) || (line.State == "tested") != (exit == 0) {
@@ -77,7 +109,10 @@ func Inspect(step, stableID string, sql []byte, exit int, stdout string, raw []b
 		g.Cases, g.SuiteHash, g.ResultHash = len(r.Cases), r.SuiteHash, r.ResultHash
 		g.Reasons = append(g.Reasons, r.Reasons...)
 		for i, c := range r.Cases {
-			if string(c.Verdict) != line.Cases[i].Verdict || c.Reason != line.Cases[i].Reason || len(c.Masked) > 0 {
+			// A rejected case can carry a measured difference. An approval
+			// or a masked observation has no place on this benchmark route.
+			if string(c.Verdict) != line.Cases[i].Verdict || c.Reason != line.Cases[i].Reason || len(c.Masked) > 0 ||
+				c.Difference != nil && (c.Verdict != difftest.Differ || c.Difference.Approval != "") {
 				return invalid()
 			}
 			switch c.Verdict {
@@ -93,7 +128,11 @@ func Inspect(step, stableID string, sql []byte, exit int, stdout string, raw []b
 				g.Reasons = append(g.Reasons, c.Reason)
 			}
 		}
-		if exit == 0 && (!g.Tested() || !digest.MatchString(g.SuiteHash) || line.Coverage != "complete" || len(r.Coverage.Uncovered) > 0) {
+		cond := line.Conditions
+		if exit == 0 && (!g.Tested() || !r.Verifiable() || line.Coverage != "complete" ||
+			len(r.PendingStrategies) > 0 || len(line.Pending) > 0 ||
+			cond == nil && (in.Kind != "function" || len(in.Draft["disposition.json"]) != 0) ||
+			cond != nil && (!cond.Valid() || cond.Mode != disposition.Tested || len(cond.Decisions) != 0)) {
 			return invalid()
 		}
 		report = r

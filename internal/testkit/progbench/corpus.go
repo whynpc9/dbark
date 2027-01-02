@@ -4,6 +4,7 @@ package progbench
 
 import (
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"regexp"
@@ -37,6 +38,7 @@ type Task struct {
 var (
 	id        = regexp.MustCompile("^[a-z][a-z0-9-]{0,62}$")
 	digest    = regexp.MustCompile("^[0-9a-f]{64}$")
+	route     = regexp.MustCompile("^(tsql|plpgsql)-to-(dm8|kingbase|obmysql)$")
 	qualified = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*\.[A-Za-z_][A-Za-z_0-9]*$`)
 	testFile  = regexp.MustCompile(`^tests/[A-Za-z0-9][A-Za-z0-9_-]{0,99}\.yaml$`)
 )
@@ -44,19 +46,23 @@ var (
 func ParseManifest(raw []byte) (Manifest, error) {
 	var m Manifest
 	if artifact.Decode(raw, &m) != nil || m.FormatVersion != FormatVersion || m.Version < 1 ||
-		!id.MatchString(m.Route) || !digest.MatchString(m.ProfileID) || len(m.Tasks) == 0 {
+		!route.MatchString(m.Route) || !digest.MatchString(m.ProfileID) || len(m.Tasks) == 0 {
 		return Manifest{}, artifact.ErrInvalid
 	}
+	pg := strings.HasPrefix(m.Route, "plpgsql-")
 	ids, objects := map[string]bool{}, map[string]bool{}
 	for _, t := range m.Tasks {
 		key := t.Object + "@" + t.Table
-		if !id.MatchString(t.ID) || ids[t.ID] || objects[key] || !qualified.MatchString(t.Object) ||
+		name, signature, signed := strings.Cut(t.Object, "(")
+		if signed && (!pg || t.Kind == "trigger" || !strings.HasSuffix(signature, ")") || strings.ContainsAny(signature, "\r\n\x00")) {
+			return Manifest{}, artifact.ErrInvalid
+		}
+		if !id.MatchString(t.ID) || ids[t.ID] || objects[key] || !qualified.MatchString(name) ||
 			!slices.Contains([]string{"function", "procedure", "trigger"}, t.Kind) ||
 			!slices.Contains([]string{"easy", "medium", "hard"}, t.Difficulty) {
 			return Manifest{}, artifact.ErrInvalid
 		}
 		if t.Kind == "trigger" {
-			pg := strings.HasPrefix(m.Route, "plpgsql-")
 			// A trigger function takes no declared arguments. The parentheses
 			// distinguish the signature from the display-only qualified name.
 			if !qualified.MatchString(t.Table) || pg != (t.Function != "") ||
@@ -94,6 +100,62 @@ func (t Task) Match(b Binding, tableID, functionID string) bool {
 		return functionID == ""
 	}
 	return digest.MatchString(functionID) && functionID != b.StableID && functionID != tableID
+}
+
+// Entry.Name is schema + "." + Object.Name, including the catalog identity
+// arguments for PostgreSQL routines. QualifiedName is for display only.
+type Entry struct {
+	Name, Kind string
+	Binding
+}
+
+// Resolve joins a trigger to its host and, on PostgreSQL, its independently
+// inventoried function. A bare routine name can match only one signature.
+func (t Task) Resolve(entries []Entry) (Binding, error) {
+	var b Binding
+	var tableID, functionID string
+	ids := map[string]bool{}
+	for _, e := range entries {
+		if ids[e.StableID] || !digest.MatchString(e.StableID) {
+			return Binding{}, artifact.ErrInvalid
+		}
+		ids[e.StableID] = true
+		switch {
+		case e.Kind == "table" && e.Name == t.Table:
+			if tableID != "" {
+				return Binding{}, artifact.ErrInvalid
+			}
+			tableID = e.StableID
+		case e.Kind == "trigger_function" && e.Name == t.Function:
+			if functionID != "" {
+				return Binding{}, artifact.ErrInvalid
+			}
+			functionID = e.StableID
+		}
+	}
+	for _, e := range entries {
+		if e.Kind != t.Kind || t.Kind == "trigger" && e.TableID != tableID {
+			continue
+		}
+		name, _, _ := strings.Cut(e.Name, "(")
+		if e.Name != t.Object && name != t.Object {
+			continue
+		}
+		if b.StableID != "" {
+			return Binding{}, artifact.ErrInvalid
+		}
+		b = e.Binding
+	}
+	if !t.Match(b, tableID, functionID) {
+		return Binding{}, artifact.ErrInvalid
+	}
+	return b, nil
+}
+
+// A trigger's source structure and target structure are independent.
+// KingbaseES in PG mode always needs the second target object.
+func (m Manifest) NeedsTargetFunction(t Task) bool {
+	return t.Kind == "trigger" && strings.HasSuffix(m.Route, "-to-kingbase")
 }
 
 // Files are snapshots. The digest covers relative paths as well as bytes.
@@ -159,8 +221,13 @@ func Load(dir string) (Corpus, error) {
 	for _, task := range m.Tasks {
 		f := files.Below(task.ID)
 		required := []string{"source.sql", "task.md", "reference/target.sql"}
-		if task.Function != "" {
-			required = append(required, "trigger_function/source.sql", "reference/trigger_function/target.sql")
+		for name, needed := range map[string]bool{
+			"trigger_function/source.sql":           task.Function != "",
+			"reference/trigger_function/target.sql": m.NeedsTargetFunction(task),
+		} {
+			if (len(f[name]) > 0) != needed {
+				return Corpus{}, artifact.ErrInvalid
+			}
 		}
 		for _, name := range required {
 			if len(f[name]) == 0 {
@@ -175,12 +242,19 @@ func Load(dir string) (Corpus, error) {
 				return Corpus{}, artifact.ErrInvalid
 			}
 		}
-		for name := range f.Below("mutants") {
-			if !strings.HasSuffix(name, ".sql") || !id.MatchString(strings.TrimSuffix(name, ".sql")) {
-				return Corpus{}, artifact.ErrInvalid
+		for _, prefix := range []string{"mutants", "trigger_function/mutants"} {
+			for name := range f.Below(prefix) {
+				if !strings.HasSuffix(name, ".sql") || !id.MatchString(strings.TrimSuffix(name, ".sql")) ||
+					prefix != "mutants" && !m.NeedsTargetFunction(task) {
+					return Corpus{}, artifact.ErrInvalid
+				}
 			}
 		}
 		for name, data := range f {
+			if strings.HasPrefix(name, "trigger_function/") && name != "trigger_function/source.sql" && !strings.HasPrefix(name, "trigger_function/mutants/") ||
+				strings.HasPrefix(name, "reference/trigger_function/") && name != "reference/trigger_function/target.sql" {
+				return Corpus{}, artifact.ErrInvalid
+			}
 			if secretscan.Scan(string(data), secretscan.Options{File: name}).ReviewRequired {
 				return Corpus{}, artifact.ErrInvalid
 			}
@@ -191,17 +265,36 @@ func Load(dir string) (Corpus, error) {
 
 // Draft returns only files writable by a participant. In particular a
 // reference directory can also contain an independent expected.json.
-func (t Task) Draft(in Files) Files {
+func (m Manifest) Draft(t Task, in Files) Files {
 	out := Files{}
 	for name, b := range in {
 		switch name {
 		case "target.sql", "notes.md", "provenance.json", "disposition.json":
 			out[name] = b
 		default:
-			if testFile.MatchString(name) || t.Function != "" && name == "trigger_function/target.sql" {
+			if testFile.MatchString(name) || m.NeedsTargetFunction(t) && name == "trigger_function/target.sql" {
 				out[name] = b
 			}
 		}
 	}
 	return out
+}
+
+// Mutations changes just one target in the reference draft. The trigger
+// owns the suite, even when only its target function changes.
+func (c Corpus) Mutations(t Task) map[string]Files {
+	f := c.Files.Below(t.ID)
+	ref := c.Draft(t, f.Below("reference"))
+	result := map[string]Files{}
+	for _, prefix := range []string{"", "trigger_function/"} {
+		if prefix != "" && !c.NeedsTargetFunction(t) {
+			continue
+		}
+		for name, sql := range f.Below(prefix + "mutants") {
+			wrong := maps.Clone(ref)
+			wrong[prefix+"target.sql"] = sql
+			result[prefix+name] = wrong
+		}
+	}
+	return result
 }

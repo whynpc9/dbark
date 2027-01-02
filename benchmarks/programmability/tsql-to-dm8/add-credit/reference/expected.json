@@ -1,0 +1,6 @@
+{
+  "accumulate": {"out": ["43"]},
+  "debit": {"out": ["-3"]},
+  "new-account": {"out": ["14"]},
+  "missing-delta": {"out": ["null"]}
+}

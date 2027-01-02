@@ -1,0 +1,12 @@
+{
+  "empty": {"columns": ["ITEM_ID", "DUE_CENTS"], "tables": {"Instalments": []}},
+  "due-today": {
+    "columns": ["ITEM_ID", "DUE_CENTS"],
+    "rows": [["4","40"], ["1","20"], ["2","null"]],
+    "tables": {"Instalments": [
+      ["1","4","12","0","20"], ["2","4","12","0","null"], ["4","4","11","0","40"],
+      ["5","4","13","0","50"], ["6","4","11","1","60"], ["7","9","11","0","70"]
+    ]}
+  },
+  "unknown-cutoff": {"columns": ["ITEM_ID", "DUE_CENTS"], "tables": {"Instalments": [["9","1","1","0","7"]]}}
+}
