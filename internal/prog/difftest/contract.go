@@ -1,0 +1,68 @@
+// Package difftest runs the same declared cases against the source twin and
+// the target sandbox, compares what both sides did and reports which branches
+// the cases claim to cover. It opens no connection itself.
+package difftest
+
+import (
+	"github.com/whynpc9/dbark/internal/catalog"
+	"github.com/whynpc9/dbark/internal/outline"
+	"github.com/whynpc9/dbark/internal/value"
+)
+
+const (
+	// CaseVersion is the format_version of tests/*.yaml.
+	CaseVersion = 1
+	// ReportVersion covers results/test.json and the meaning of its hashes.
+	ReportVersion = 1
+	// Rules changes whenever the same observations could get another verdict:
+	// comparison, error categories, nondeterminism and coverage.
+	Rules = "prog_difftest_v1"
+	// SourceTwin is the only source side of this version.
+	SourceTwin = "source_twin"
+)
+
+// Field is a parameter, a return value or a table column on both sides.
+type Field struct {
+	Source string         // as the source wrote it, without the @ of T-SQL
+	Target string         // exact target name
+	Type   string         // planned target type
+	Column catalog.Column // source declaration, which fixes the comparison type
+	// HasDefault applies to parameters, the rest to columns.
+	HasDefault bool
+	Identity   bool
+	Computed   bool // both servers derive it, so a fixture cannot set it
+	RowVersion bool // the source server always assigns its own value
+}
+
+func (f Field) domain() (value.Type, error) {
+	t, err := value.Describe(f.Column)
+	t.Nullable = true // a parameter or a result may always be NULL
+	return t, err
+}
+
+type Table struct {
+	StableID     string
+	Schema, Name string // source
+	Target       string
+	Columns      []Field
+}
+
+// Contract is what the plan and the inventory say about one function. Every
+// case is checked against it before any server sees a value.
+type Contract struct {
+	StableID   string
+	Schema     string
+	Name       string
+	Target     string
+	Parameters []Field
+	Returns    Field
+	Tables     []Table
+	Outline    *outline.Outline
+	// SourceClocks tells for each called routine, as schema.name in lower
+	// case, whether it reads a clock. TargetClock covers the target text and
+	// all that it calls.
+	SourceClocks map[string]bool
+	TargetClock  bool
+	// The report binds to the exact target text and to both registrations.
+	TargetSHA256, Twin, Sandbox string
+}
