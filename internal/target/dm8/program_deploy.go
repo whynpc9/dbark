@@ -150,13 +150,15 @@ func (m *migration) programAccess(ctx context.Context) error {
 		return errors.Join(deploy.ErrNotReady, err)
 	}
 	var owner, schema string
-	var grants int
+	var exposure int
 	err := m.control.QueryRowContext(ctx, `SELECT USER,SYS_CONTEXT('USERENV','CURRENT_SCHEMA'),
-		(SELECT COUNT(*) FROM USER_TAB_PRIVS WHERE OWNER=USER) FROM DUAL`).Scan(&owner, &schema, &grants)
+		(SELECT COUNT(*) FROM USER_TAB_PRIVS WHERE OWNER=USER) +
+		(SELECT COUNT(*) FROM ALL_TRIGGERS WHERE TABLE_OWNER=USER AND (OWNER IS NULL OR OWNER<>USER))
+		FROM DUAL`).Scan(&owner, &schema, &exposure)
 	if err != nil {
 		return err
 	}
-	if owner != m.id.Namespace || schema != owner || grants != 0 {
+	if owner != m.id.Namespace || schema != owner || exposure != 0 {
 		return deploy.ErrNotReady
 	}
 	return nil

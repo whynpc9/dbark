@@ -186,6 +186,17 @@ func (m *migration) programInventory(ctx context.Context) (map[string]int64, err
 	if m.programs == nil {
 		return nil, nil
 	}
+	// A trigger on one of our tables could belong to another owner and
+	// therefore be absent from USER_OBJECTS. Recheck even on verification
+	// or cleanup without the program workspace.
+	var foreign int
+	if err := m.control.QueryRowContext(ctx, `SELECT COUNT(*) FROM ALL_TRIGGERS
+		WHERE TABLE_OWNER=USER AND (OWNER IS NULL OR OWNER<>USER)`).Scan(&foreign); err != nil {
+		return nil, errors.Join(load.ErrUnknown, err)
+	}
+	if foreign != 0 {
+		return nil, deploy.ErrConflict
+	}
 	out := map[string]int64{}
 	pending := false
 	for _, u := range m.programs.Plan.Ordered() {
