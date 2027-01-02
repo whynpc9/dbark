@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -134,15 +133,21 @@ func (v *survey) again(id string) error {
 // command writes out what to run next.
 func (c *progCall) command(args ...string) string {
 	if c.dir != "prog" {
-		dir := c.dir
-		if strings.ContainsFunc(dir, func(r rune) bool {
-			return r == ' ' || r == '"' || r == '\'' || r == '$' || r == '&' || r == ';' || r == '`'
-		}) {
-			dir = strconv.Quote(dir)
-		}
-		args = append(args, "--dir", dir)
+		args = append(args, "--dir", shellWord(c.dir, filepath.Separator))
 	}
 	return "dbark prog " + strings.Join(args, " ")
+}
+
+// shellWord quotes a path for a POSIX shell, where nothing is special between
+// single quotes. An agent may paste the command, so a directory name must
+// never be expanded or executed.
+func shellWord(s string, separator rune) string {
+	if s != "" && !strings.ContainsFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_-./:", r) || r == separator)
+	}) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // step is the command that continues an object, with its required flags.
