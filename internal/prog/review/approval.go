@@ -15,7 +15,8 @@ import (
 )
 
 const (
-	Version = 1
+	// Version 2 binds source side and read-only authorization in EvidenceHash.
+	Version = 2
 	// CatalogVersion 1 admits no behavioral differences.
 	CatalogVersion = 1
 	Interactive    = "tty"
@@ -91,7 +92,7 @@ func (d Decision) message() ([]byte, error) {
 	return json.Marshal(struct {
 		Domain string
 		Decision
-	}{"dbark/prog/approval/v1", d})
+	}{"dbark/prog/approval/v2", d})
 }
 
 func Sign(b Binding, approver, method string, key ed25519.PrivateKey) (Record, error) {

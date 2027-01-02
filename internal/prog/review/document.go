@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	DocumentVersion   = 1
+	DocumentVersion   = 2
 	ProvenanceVersion = 1
 )
 
@@ -114,6 +114,9 @@ func (d *Document) Summarize() error {
 		d.Risks = append(d.Risks, "not_tested")
 	}
 	if d.Test != nil {
+		if d.Test.SourceSide == difftest.ProductionReadonly {
+			d.Risks = append(d.Risks, "production_readonly")
+		}
 		if d.Test.Coverage.Status == "unknown" {
 			d.Risks = append(d.Risks, "coverage_unknown")
 		}

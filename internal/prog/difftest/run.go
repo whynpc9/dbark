@@ -2,6 +2,7 @@ package difftest
 
 import (
 	"context"
+	"strings"
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/outline"
@@ -233,6 +234,44 @@ func (r *Report) seal() error {
 // ValidHash checks the semantic result hash before another gate uses it.
 // Re-executing the suite gives the approver independent observations.
 func (r Report) ValidHash() bool {
+	if !r.validObservations() {
+		return false
+	}
 	want := r.ResultHash
 	return r.seal() == nil && r.ResultHash == want
+}
+
+// Messages and masked values do not enter the result hash. A protected
+// report must still reject injected plaintext in those fields.
+func (r Report) validObservations() bool {
+	digest := func(h string) bool { return len(h) == 64 && strings.Trim(h, "0123456789abcdef") == "" }
+	switch r.SourceSide {
+	case ProductionReadonly:
+		if !r.Withheld || r.Twin != "" || !digest(r.ReadonlyApproval) {
+			return false
+		}
+	case SourceTwin:
+		if r.ReadonlyApproval != "" {
+			return false
+		}
+	default:
+		return false
+	}
+	for _, k := range r.Cases {
+		for _, list := range [][]Observed{k.Source, k.Target} {
+			for _, o := range list {
+				if r.Withheld && (o.Value != "" || o.Message != "") {
+					return false
+				}
+				if r.SourceSide == ProductionReadonly && o.Kind == "value" {
+					if !digest(o.ValueMAC) {
+						return false
+					}
+				} else if o.ValueMAC != "" {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }

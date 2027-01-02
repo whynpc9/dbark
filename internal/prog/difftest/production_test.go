@@ -49,6 +49,9 @@ func TestProductionProvenanceAndProtectedValues(t *testing.T) {
 	for _, private := range []bool{false, true} {
 		c.Private = private
 		a := run(returns("1234.56"), approval)
+		if !a.ValidHash() {
+			t.Fatal("valid protected report refused")
+		}
 		if a.Cases[0].Source[0].ValueMAC == "" || a.Cases[0].Source[0].ValueMAC == a.Cases[0].Target[0].ValueMAC ||
 			a.ResultHash == run(returns("6543.21"), approval).ResultHash ||
 			a.ResultHash == run(returns("1234.56"), artifact.SHA256([]byte("new"))).ResultHash {
@@ -58,6 +61,18 @@ func TestProductionProvenanceAndProtectedValues(t *testing.T) {
 		b.SourceSide = SourceTwin
 		if b.seal() != nil || a.ResultHash == b.ResultHash {
 			t.Fatal("unbound side")
+		}
+		if b.ValidHash() {
+			t.Fatal("inconsistent route was accepted after resealing")
+		}
+		a.Cases[0].Source[0].Message = "driver detail"
+		if a.ValidHash() {
+			t.Fatal("unexpected message accepted")
+		}
+		a.Cases[0].Source[0].Message = ""
+		a.Cases[0].Source[0].ValueMAC = ""
+		if a.seal() != nil || a.ValidHash() {
+			t.Fatal("missing observation digest accepted")
 		}
 		run(fails(DivideZero, "driver detail"), approval)
 	}

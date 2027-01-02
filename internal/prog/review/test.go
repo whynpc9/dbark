@@ -6,18 +6,19 @@ import "github.com/whynpc9/dbark/internal/prog/difftest"
 // report digest still binds the observed results. Never copy the observed
 // values, driver messages or fixture rows into either review document.
 type TestSummary struct {
-	FormatVersion int               `json:"format_version"`
-	Status        string            `json:"status"`
-	Rules         string            `json:"rules"`
-	SourceSide    string            `json:"source_side"`
-	Withheld      bool              `json:"values_withheld"`
-	SuiteHash     string            `json:"test_suite_hash"`
-	ResultHash    string            `json:"test_result_hash"`
-	Counts        map[string]int    `json:"counts"`
-	Reasons       []string          `json:"reasons"`
-	Cases         []TestCase        `json:"cases"`
-	Coverage      difftest.Coverage `json:"coverage"`
-	Findings      []string          `json:"finding_codes"`
+	FormatVersion    int               `json:"format_version"`
+	Status           string            `json:"status"`
+	Rules            string            `json:"rules"`
+	SourceSide       string            `json:"source_side"`
+	ReadonlyApproval string            `json:"readonly_approval_hash,omitempty"`
+	Withheld         bool              `json:"values_withheld"`
+	SuiteHash        string            `json:"test_suite_hash"`
+	ResultHash       string            `json:"test_result_hash"`
+	Counts           map[string]int    `json:"counts"`
+	Reasons          []string          `json:"reasons"`
+	Cases            []TestCase        `json:"cases"`
+	Coverage         difftest.Coverage `json:"coverage"`
+	Findings         []string          `json:"finding_codes"`
 }
 
 type TestCase struct {
@@ -31,7 +32,7 @@ type TestCase struct {
 func (t TestSummary) Passed() bool { return t.Status == "tested" }
 
 func SummarizeTest(r difftest.Report) *TestSummary {
-	t := &TestSummary{FormatVersion: r.FormatVersion, Status: r.Status, Rules: r.Rules, SourceSide: r.SourceSide, Withheld: r.Withheld,
+	t := &TestSummary{FormatVersion: r.FormatVersion, Status: r.Status, Rules: r.Rules, SourceSide: r.SourceSide, ReadonlyApproval: r.ReadonlyApproval, Withheld: r.Withheld,
 		SuiteHash: r.SuiteHash, ResultHash: r.ResultHash, Counts: map[string]int{}, Reasons: r.Reasons, Cases: []TestCase{}, Coverage: r.Coverage, Findings: []string{}}
 	// The semantic digest binds the verdicts and the branch-to-case map.
 	// Do not trust a second, independently editable copy of either.

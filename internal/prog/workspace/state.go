@@ -135,9 +135,13 @@ func Matches(name string, recorded, current Inputs) bool {
 	return s.changed(Evidence{Inputs: s.bind(recorded)}, current) == ""
 }
 
+// StageInputs omits unrelated fields from an earlier stage's review.
+// In particular, lint and compile have no source execution side.
+func StageInputs(name string, current Inputs) Inputs { return stage(name).bind(current) }
+
 // ApprovalInputs is the complete ordered gate projection. Inputs added to
 // the earlier stages are also bound by the signature.
-func ApprovalInputs(current Inputs) Inputs { return stage("approve").bind(current) }
+func ApprovalInputs(current Inputs) Inputs { return StageInputs("approve", current) }
 
 // changed names the first input that differs, or is empty.
 func (s Stage) changed(e Evidence, current Inputs) string {

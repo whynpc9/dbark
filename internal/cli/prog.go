@@ -41,7 +41,7 @@ var progCommands = map[string]struct {
 	"context":          {"OBJECT", progContext},
 	"lint":             {"OBJECT", progLint},
 	"compile":          {"OBJECT --config FILE", progCompile},
-	"approve":          {"OBJECT --approver NAME [--config FILE] [--signing-key FILE --expected-review-hash SHA256]", progApprove},
+	"approve":          {"OBJECT --approver NAME [--config FILE] [--production-readonly] [--signing-key FILE --expected-review-hash SHA256]", progApprove},
 	"review":           {"OBJECT", progReview},
 	"bundle":           {"[--config FILE] [--trusted-signer SHA256 ...]", progBundle},
 	"deploy":           {"--run-dir DIR --expected-prog-plan-hash SHA256 [--trusted-signer SHA256 ...] [--config FILE] [--package DIR | --plan FILE --capture FILE --freeze-evidence FILE]", progDeploy},
@@ -335,7 +335,9 @@ func (s *subject) digest(overlay workspace.Inputs) error {
 	add[workspace.InApprovalRules] = strconv.Itoa(review.Version)
 	// The result hash belongs to the approval gate. Agents can still
 	// diagnose an unapproved test report before it is ready for review.
-	if s.space.Evidence["approve"].Passed {
+	// Pre-v5 decisions have no source binding. Let Refresh revoke those
+	// gates instead of parsing a report of an incompatible version.
+	if s.space.Evidence["approve"].Passed && s.space.Evidence["test"].Inputs[workspace.InSourceSide] != "" {
 		var r difftest.Report
 		if err := s.space.Result("test", &r); err != nil || !r.ValidHash() {
 			return artifact.ErrInvalid

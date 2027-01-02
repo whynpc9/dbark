@@ -19,6 +19,8 @@ import (
 const readonlySource = `SET QUOTED_IDENTIFIER ON
 SET ANSI_NULLS ON
 GO
+ALTER DATABASE SCOPED CONFIGURATION SET TSQL_SCALAR_UDF_INLINING = OFF
+GO
 CREATE TABLE dbo.canary40(id int PRIMARY KEY)
 INSERT dbo.canary40 VALUES(51)
 GO
@@ -237,12 +239,11 @@ func TestReadonlySQLServerDM8(t *testing.T) {
 	restore = appendTo(t, filepath.Join(r.path, "target.sql"), "-- translation changed\n")
 	test(r.operator, 7, "both")
 	restore()
-	if next := r.approve(t, 0, answer); next == approval || r.tested(t, next) == hash {
-		t.Fatal("replacement approval did not change result hash")
-	}
+	r.replayChecks(t, approval, hash)
 	r.db.SQL(t, "ALTER DATABASE prog35 SET READ_WRITE")
 	test(r.operator, 7, "source")
-	r.db.SQL(t, "USE prog35\nGO\nSET QUOTED_IDENTIFIER ON\nSET ANSI_NULLS ON\nGO\nALTER FUNCTION dbo.pure40(@x int) RETURNS int AS BEGIN RETURN @x+2 END\nGO\nUSE master\nGO\nALTER DATABASE prog35 SET READ_ONLY")
+	r.twinChecks(t)
+	r.db.SQL(t, "ALTER DATABASE prog35 SET READ_WRITE\nGO\nUSE prog35\nGO\nSET QUOTED_IDENTIFIER ON\nSET ANSI_NULLS ON\nGO\nALTER FUNCTION dbo.pure40(@x int) RETURNS int AS BEGIN RETURN @x+2 END\nGO\nUSE master\nGO\nALTER DATABASE prog35 SET READ_ONLY")
 	test(r.operator, 7, "both")
 	if r.db.SQL(t, "SELECT COUNT(*) FROM prog35.dbo.canary40 WHERE id=51") != "1" || r.db.SQL(t, "SELECT COUNT(*) FROM prog35.dbo.canary40") != "1" {
 		t.Fatal("source canary changed")

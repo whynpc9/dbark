@@ -51,3 +51,27 @@ func TestReviewOnlyCarriesTestDecisions(t *testing.T) {
 		}
 	}
 }
+
+func TestReadonlyDecisionVisibleInBothReviews(t *testing.T) {
+	hash := strings.Repeat("a", 64)
+	const marker = "private-authentication-code"
+	d := Document{Test: SummarizeTest(difftest.Report{
+		SourceSide: difftest.ProductionReadonly, ReadonlyApproval: hash, Withheld: true,
+		Cases: []difftest.CaseResult{{Name: "c", Source: []difftest.Observed{{Kind: "value", ValueMAC: marker}}}},
+	})}
+	if err := d.Summarize(); err != nil {
+		t.Fatal(err)
+	}
+	js, md, err := d.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []string{string(js), string(md)} {
+		if !strings.Contains(b, difftest.ProductionReadonly) || !strings.Contains(b, hash) || strings.Contains(b, marker) {
+			t.Fatal("incorrect disclosure in review")
+		}
+	}
+	if !strings.Contains(string(md), "生产源只读测试授权摘要") {
+		t.Fatal("Markdown omits the approval section")
+	}
+}

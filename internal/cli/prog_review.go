@@ -137,6 +137,7 @@ func (s *subject) reports(d *review.Document) error {
 			r.Rules != s.dialect.Rules || !workspace.Matches("lint", r.Inputs, s.inputs) {
 			return artifact.ErrInvalid
 		}
+		r.Inputs = workspace.StageInputs("lint", r.Inputs)
 		d.Lint = &r
 	}
 	if current("compile") {
@@ -149,13 +150,13 @@ func (s *subject) reports(d *review.Document) error {
 		for i := range r.Diagnostics {
 			r.Diagnostics[i].Message = "" // Server text may quote a literal.
 		}
+		r.Inputs = workspace.StageInputs("compile", r.Inputs)
 		d.Compile = &r
 	}
 	if current("test") {
 		var r difftest.Report
 		if s.space.Result("test", &r) != nil || !r.ValidHash() || r.FormatVersion != difftest.ReportVersion || r.StableID != id ||
-			r.Rules != difftest.Rules || r.SourceSide != difftest.SourceTwin || r.Withheld != d.Safety.Sensitive ||
-			r.Twin != s.inputs[workspace.InTwin] || r.Sandbox != s.inputs[workspace.InSandbox] ||
+			r.Rules != difftest.Rules || !s.matchesSource(r, d.Safety.Sensitive) || r.Sandbox != s.inputs[workspace.InSandbox] ||
 			r.SourceSHA256 != s.inputs[workspace.InSource] || r.TargetSHA256 != s.inputs[workspace.InTarget] || r.SuiteHash != s.inputs[workspace.InTests] ||
 			!workspace.Matches("test", r.Inputs, s.inputs) {
 			return artifact.ErrInvalid
@@ -164,6 +165,21 @@ func (s *subject) reports(d *review.Document) error {
 		d.Test = review.SummarizeTest(r)
 	}
 	return nil
+}
+
+// The chosen side must match both the current registration or local signed
+// decision and the observed result. Replays authenticate the signer again.
+func (s *subject) matchesSource(r difftest.Report, sensitive bool) bool {
+	if r.SourceSide != s.inputs[workspace.InSourceSide] || r.ReadonlyApproval != s.inputs[workspace.InReadonlyApproval] || r.Twin != s.inputs[workspace.InTwin] {
+		return false
+	}
+	switch r.SourceSide {
+	case difftest.SourceTwin:
+		return s.twin != nil && s.twin.Hash == r.Twin && r.ReadonlyApproval == "" && r.Withheld == sensitive
+	case difftest.ProductionReadonly:
+		return r.Twin == "" && r.Withheld && review.Digest(r.ReadonlyApproval)
+	}
+	return false
 }
 
 func (s *subject) binding(d review.Document) (review.Binding, error) {
@@ -218,7 +234,7 @@ func (s *subject) reviewed() (review.Document, error) {
 // statement against the fresh context, even on the offline bundle path.
 func (s *subject) tested(d review.Document) error {
 	if !s.space.State.Reached(workspace.Tested) || s.space.Verdict.Verdict != triage.Eligible ||
-		s.context.Target.Kind != inventory.ScalarFunction || !s.root.Inventory.Complete || s.registry == nil || s.twin == nil ||
+		s.context.Target.Kind != inventory.ScalarFunction || !s.root.Inventory.Complete || s.registry == nil ||
 		s.registry.Migration != d.Namespace || s.registry.ProfileID != s.root.ProfileID ||
 		d.Lint == nil || d.Lint.Status != "lint_ok" || len(d.Lint.Findings) > 0 ||
 		d.Compile == nil || !d.Compile.Passed() || len(d.Compile.Findings) > 0 || d.Compile.Warned ||
