@@ -46,6 +46,10 @@ func (d Document) markdown() []byte {
 	block(&b, "代理说明（自报，不参与判定）", d.Audit.Notes)
 	jsonBlock("代理来源（self_reported）", d.Audit)
 	jsonBlock("敏感工作区、疑似凭据位置与扫描局限", d.Safety)
+	b.WriteString("\n凭据扫描仅能提示部分风险。没有命中也需要人工检查。\n")
+	if d.Safety.Sensitive {
+		b.WriteString("\n**敏感工作区**。请按已批准的样本使用范围限制查阅和转发。\n")
+	}
 	block(&b, "测试数据模式与样本批准情况", d.Safety.FixtureMode+" / "+d.Safety.SampleApproval)
 	jsonBlock("风险与未决项", d.Risks)
 	b.WriteString("\n覆盖为用例声明值（declared）。通过只证明已批准用例的结果相符。接受缺口的分支仍列为未覆盖。\n")

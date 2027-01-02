@@ -30,8 +30,17 @@ func TestCLI(t *testing.T) {
 		if r.Code != 0 || r.Stderr != "" || json.Unmarshal([]byte(r.Stdout), &v) != nil ||
 			v.Version == "" || v.Adapters == nil || v.Build.Go == "" || v.Build.OS != runtime.GOOS ||
 			v.Build.Arch != runtime.GOARCH || v.Protocols["cli"] != 1 || v.Protocols["config"] != 1 ||
-			v.Protocols["inventory"] != 5 || v.Protocols["plan"] != 10 || v.Protocols["postgresql_inventory"] != 7 || v.Protocols["postgresql_plan"] != 12 || v.Protocols["postgresql_canonical"] != 3 || v.Protocols["canonical"] != 2 || v.Protocols["capture"] != 6 || v.Protocols["package"] != 1 || v.Protocols["verify"] != 9 || v.Protocols["prog_plan"] != 1 || v.Protocols["prog_deployment"] != 1 || v.Protocols["prog_approval"] != 1 || v.Protocols["recovery"] != 3 || v.Ready == nil || *v.Ready {
+			v.Protocols["inventory"] != 5 || v.Protocols["plan"] != 10 || v.Protocols["postgresql_inventory"] != 7 || v.Protocols["postgresql_plan"] != 12 || v.Protocols["postgresql_canonical"] != 3 || v.Protocols["canonical"] != 2 || v.Protocols["capture"] != 6 || v.Protocols["package"] != 1 || v.Protocols["verify"] != 9 || v.Protocols["recovery"] != 3 || v.Ready == nil || *v.Ready {
 			t.Fatalf("invalid version response: %+v", r)
+		}
+		for name, version := range map[string]int{
+			"prog_workspace": 4, "prog_context": 3, "prog_status": 2, "prog_diagnosis": 1, "prog_samples": 1,
+			"prog_review": 1, "prog_approval": 1, "prog_provenance": 1, "prog_disposition": 1, "prog_difference_catalog": 1,
+			"prog_plan": 1, "prog_deployment": 1, "prog_report": 1,
+		} {
+			if got := v.Protocols[name]; got != version {
+				t.Errorf("%s version %d, want %d", name, got, version)
+			}
 		}
 	})
 	t.Run("recovery requires the target build", func(t *testing.T) {

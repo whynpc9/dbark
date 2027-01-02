@@ -14,6 +14,7 @@ import (
 	"github.com/whynpc9/dbark/internal/prog/deploy"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
 	"github.com/whynpc9/dbark/internal/prog/review"
+	"github.com/whynpc9/dbark/internal/prog/samples"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
 )
 
@@ -35,6 +36,21 @@ func (f *programFixture) draft(t *testing.T, object, sql, cases string) {
 	attempt := agent.Translate(t, object, sql)[0]
 	if attempt.Lint.Code != 0 || attempt.Compile == nil || attempt.Compile.Code != 0 {
 		t.Fatal("draft did not compile")
+	}
+	if object == netName {
+		out := agent.Gate(t, f.config("test", object, "--side", "source")...)
+		var one sideResult
+		if out.Code != 0 || json.Unmarshal([]byte(out.Stdout), &one) != nil || !one.Diagnostic || one.State != "compiled" {
+			t.Fatal("one side promoted the draft")
+		}
+		if out := agent.Gate(t, "review", object); out.Code != 0 {
+			t.Fatal("review of a diagnosis")
+		}
+		raw, err := artifact.ReadPrivate(agent.Workspace(t, object), workspace.ReviewFile, 32<<20)
+		var d review.Document
+		if err != nil || artifact.Decode(raw, &d) != nil || d.Test != nil || d.Binding.TestResultHash != "" || !slices.Contains(d.Risks, "not_tested") {
+			t.Fatal("one side entered the review as a completed test")
+		}
 	}
 	out = agent.Gate(t, f.config("test", object)...)
 	if out.Code != 0 {
@@ -69,8 +85,22 @@ func (f *programFixture) review(t *testing.T, object string) review.Document {
 		}
 	}
 	for _, document := range []string{string(raw), string(md)} {
-		if strings.Contains(document, "call: {arguments:") || strings.Contains(document, "amount: 80") || strings.Contains(document, `"kind": "value"`) {
-			t.Fatal("review contained a fixture or observed value")
+		for _, marker := range []string{"call: {arguments:", "amount: 80", `"kind": "value"`, "fixture-secret", samples.File, "sample-approval-description", "ciphertext_sha256"} {
+			if strings.Contains(document, marker) {
+				t.Fatal("review contained private data")
+			}
+		}
+		if d.Safety.SecretScan.Limitation == "" || !strings.Contains(document, d.Safety.SecretScan.Limitation) ||
+			!strings.Contains(document, d.Safety.FixtureMode) || !strings.Contains(document, d.Safety.SampleApproval) {
+			t.Fatal("missing scanner limitation or fixture policy")
+		}
+		if d.Safety.Sensitive && (!strings.Contains(document, "real_samples_sensitive_workspace") ||
+			!strings.Contains(document, d.Safety.SampleApprovalHash)) {
+			t.Fatal("missing sensitive workspace approval summary")
+		}
+		if d.Safety.SecretScan.ReviewRequired && (!strings.Contains(document, "suspected_secrets_flagged") ||
+			!strings.Contains(document, "疑似凭据")) {
+			t.Fatal("missing suspected-secret warning")
 		}
 	}
 	return d
@@ -132,6 +162,10 @@ func (f *programFixture) prepareApprovals(t *testing.T) {
 	}
 	f.terminal(t, 0, "name to approve: ", d.Name+"\n"+d.ReviewHash, "approve", netName, "--approver", "operator")
 	f.approval(t, netName, d, review.Interactive)
+	if r := f.diagnose(t, 0, f.only("target"), "target", netName); r.State != "approved" {
+		t.Fatal("single-side diagnosis revoked an approval")
+	}
+	f.approval(t, netName, d, review.Interactive)
 	f.a.Write(t, netName, "provenance.json", `{"approve":true}`)
 	f.a.Write(t, netName, "notes.md", "changed self-reported-marker")
 	again := f.review(t, netName)
@@ -171,10 +205,18 @@ func (f *programFixture) prepareApprovals(t *testing.T) {
 call: {arguments: {id: 7}}`},
 	}
 	f.draft(t, totalName, goodTotal, suiteText(totalName, nil, totalCases))
+	f.makeSensitive(t, totalName)
+	f.compile(t, totalName, goodTotal)
+	f.test(t, 0, totalName)
 	if v := f.run(t, 0, "bundle"); v["units"] != float64(1) {
 		t.Fatal("bundled unapproved caller")
 	}
 	d = f.review(t, totalName)
+	if !d.Test.Withheld || !d.Safety.Sensitive || d.Safety.FixtureMode != samples.ModeRealApproved ||
+		d.Safety.SampleApproval != "approved" || !review.Digest(d.Safety.SampleApprovalHash) ||
+		d.Safety.SampleApprovalHash != d.Context.Fixtures.ApprovalHash || !slices.Contains(d.Risks, "sensitive_workspace") {
+		t.Fatal("sensitive review lost the existing sample approval")
+	}
 	args := []string{"approve", totalName, "--approver", "signer", "--expected-review-hash", d.ReviewHash, "--signing-key"}
 	wrong := slices.Clone(args)
 	wrong[5] = strings.Repeat("0", 64)
@@ -196,6 +238,8 @@ call: {arguments: {id: 7}}`},
 	f.a.Write(t, totalName, "provenance.json", "malformed self-reported-marker")
 	f.run(t, 0, append(args, f.key)...)
 	f.approval(t, totalName, d, review.Signed)
+	f.diagnose(t, 0, f.only("source"), "source", totalName)
+	f.approval(t, totalName, d, review.Signed)
 	f.run(t, 7, "bundle")
 	f.run(t, 7, "bundle", "--trusted-signer", strings.Repeat("0", 64))
 	f.bundle(t)
@@ -207,6 +251,22 @@ call: {arguments: {id: 7}}`},
 	}
 	if v := f.run(t, 3, "next"); v["status"] != "queue_blocked" {
 		t.Fatal("approval offered as an agent gate")
+	}
+}
+
+// Existing draft files must be private before an operator can authorize
+// samples. No business data or key is supplied to the scripted agent.
+func (f *programFixture) makeSensitive(t *testing.T, object string) {
+	t.Helper()
+	dir := f.a.Workspace(t, object)
+	for _, file := range []string{"target.sql", "notes.md", "disposition.json", "provenance.json", "tests/cases.yaml"} {
+		if err := os.Chmod(filepath.Join(dir, file), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.terminal(t, 0, "confirm real sample rows: ", "[dbo].[fn_total]", "workspace", "sample", object, "--config", "migration.yaml", "--reason", "sample-approval-description", "--limit", "1")
+	if info, err := os.Stat(filepath.Join(dir, samples.File)); err != nil || info.Size() == 0 {
+		t.Fatal("no encrypted sample in the sensitive fixture")
 	}
 }
 

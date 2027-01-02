@@ -103,10 +103,13 @@ func (f *programFixture) approveNet(t *testing.T) {
 // A correctly signed plan was checked before the run was admitted. A
 // subsequent edit at the actual DDL boundary must still be refused.
 func TestDeployProgramsChangedAfterIntent(t *testing.T) {
-	f := programSetup(t)
+	f := programSetupSource(t, strings.Replace(progSource, "/* NEVER_LOG_35 */", "/* password=fixture-secret */", 1))
 	f.dm.Admin(t, grantPrograms)
 	f.draft(t, netName, goodNet, suiteText(netName, f.branches(t, netName), corpus[0].cases))
 	d := f.review(t, netName)
+	if !d.Safety.SecretScan.ReviewRequired || len(d.Safety.SecretScan.Findings) == 0 || !strings.Contains(d.Source, "疑似凭据") {
+		t.Fatal("suspected credentials missing from the review")
+	}
 	// Approval must visit the registered sandbox again, even though the
 	// sealed, previously successful test result still looks current.
 	f.dm.Admin(t, `CREATE TABLE "DBARK_SANDBOX"."FOREIGN"(A INT);`)

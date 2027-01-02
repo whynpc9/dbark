@@ -36,6 +36,11 @@ type programFixture struct {
 
 func programSetup(t *testing.T) *programFixture {
 	t.Helper()
+	return programSetupSource(t, progSource)
+}
+
+func programSetupSource(t *testing.T, definitions string) *programFixture {
+	t.Helper()
 	if os.Getenv("DBARK_INTEGRATION") != "1" || os.Getenv("DBARK_DM8_INTEGRATION") != "1" {
 		t.Skip("run make integration-prog-deploy")
 	}
@@ -48,7 +53,7 @@ func programSetup(t *testing.T) *programFixture {
 	t.Cleanup(proxy.Close)
 	dsn, ca, route := dm.GatewayWithProxy(t, proxy)
 	box, witness := dm.ProgramURLs(dsn)
-	source, _, _ := strings.Cut(progSource, "CREATE PROCEDURE dbo.p_remote")
+	source, _, _ := strings.Cut(definitions, "CREATE PROCEDURE dbo.p_remote")
 	source += `CREATE PROCEDURE dbo.p_move AS SELECT id FROM dbo.Orders
 GO
 CREATE PROCEDURE dbo.p_unused AS SELECT id FROM dbo.Orders
@@ -198,6 +203,11 @@ func (f *programFixture) bundle(t *testing.T) {
 	v := f.run(t, 0, "bundle", "--trusted-signer", f.signer)
 	raw := []byte(readFile(t, f.data.file("prog/prog-plan.json")))
 	f.data.safe(t, string(raw))
+	for _, marker := range []string{"samples/rows.enc", "sample-approval-description", "ciphertext_sha256", "private_key", "secret_scan", "test_result_hash", "test_file_sha256", "call: {arguments:"} {
+		if strings.Contains(string(raw), marker) {
+			t.Fatal("private review material in deployment plan")
+		}
+	}
 	var p deploy.Plan
 	if artifact.Decode(raw, &p) != nil || p.Hash != v["prog_plan_hash"] || p.PlanHash != f.hash || p.Check(raw, p.Hash) != nil || len(p.Units) != 2 || p.Ordered()[0].Name != "fn_net" || p.Ordered()[1].Name != "fn_total" {
 		t.Fatal("incomplete or incorrectly ordered plan")

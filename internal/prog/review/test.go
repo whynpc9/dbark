@@ -10,6 +10,7 @@ type TestSummary struct {
 	Status        string            `json:"status"`
 	Rules         string            `json:"rules"`
 	SourceSide    string            `json:"source_side"`
+	Withheld      bool              `json:"values_withheld"`
 	SuiteHash     string            `json:"test_suite_hash"`
 	ResultHash    string            `json:"test_result_hash"`
 	Counts        map[string]int    `json:"counts"`
@@ -30,7 +31,7 @@ type TestCase struct {
 func (t TestSummary) Passed() bool { return t.Status == "tested" }
 
 func SummarizeTest(r difftest.Report) *TestSummary {
-	t := &TestSummary{FormatVersion: r.FormatVersion, Status: r.Status, Rules: r.Rules, SourceSide: r.SourceSide,
+	t := &TestSummary{FormatVersion: r.FormatVersion, Status: r.Status, Rules: r.Rules, SourceSide: r.SourceSide, Withheld: r.Withheld,
 		SuiteHash: r.SuiteHash, ResultHash: r.ResultHash, Counts: r.Counts, Reasons: r.Reasons, Cases: []TestCase{}, Coverage: r.Coverage, Findings: []string{}}
 	for _, k := range r.Cases {
 		t.Cases = append(t.Cases, TestCase{k.Name, k.CaseSHA256, k.Verdict, k.Covers, k.Masked})

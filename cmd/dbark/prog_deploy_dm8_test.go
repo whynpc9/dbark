@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -129,6 +130,12 @@ func (f *programFixture) interruptEachStep(t *testing.T) {
 	f.dm.AssertSQL(t, `(SELECT JOB_STATE FROM DBARK_PROBE.MIGRATION_JOBS)='READY_FOR_CUTOVER'
 		AND NOT EXISTS(SELECT 1 FROM DBARK_PROBE.DDL_STEPS WHERE STEP_STATE='PENDING')`)
 	f.pauseAt(t, "after_prog_pending", nil, -1)
+	// The kill can precede publication of the local VERIFYING cache.
+	// Online status must take its decision from the target job.
+	var status load.Status
+	if json.Unmarshal([]byte(f.data.cli(t, 0, "status", "--run-dir", "run")), &status) != nil || status.ReadyForCutover || status.Status != "VERIFYING" {
+		t.Fatal("the old local verification overruled the live ledger")
+	}
 	f.data.cli(t, 3, "verify", "--run-dir", "run")
 	f.dm.AssertSQL(t, `(SELECT JOB_STATE FROM DBARK_PROBE.MIGRATION_JOBS)='VERIFYING'
 		AND (SELECT COUNT(*) FROM DBARK_PROBE.DDL_STEPS WHERE STEP_STATE='PENDING')=2`)
@@ -197,6 +204,11 @@ func (f *programFixture) assertNotReady(t *testing.T) {
 
 func (f *programFixture) assertPublished(t *testing.T) {
 	t.Helper()
+	var status load.Status
+	if json.Unmarshal([]byte(f.data.cli(t, 0, "status", "--run-dir", "run")), &status) != nil ||
+		!status.ReadyForCutover || status.Status != "READY_FOR_CUTOVER" || len(status.Differences) > 0 {
+		t.Fatal("the deployment was not reflected in live run progress")
+	}
 	f.dm.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE.DDL_STEPS S JOIN DBARK_PROBE.MIGRATION_JOBS J ON S.RUN_ID=J.OWNER_RUN_ID
 		JOIN DBA_OBJECTS O ON O.OWNER='DBARK_PROBE' AND O.OBJECT_ID=S.PHYSICAL_ID
 		JOIN DBARK_BUSINESS.PROGRAM_IDS P ON P.INITIAL_ID=O.OBJECT_ID AND P.NAME=O.OBJECT_NAME

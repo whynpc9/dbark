@@ -136,6 +136,12 @@ func (c *progCall) confirmReview(prompt *os.File, d review.Document) bool {
 	}
 	fmt.Fprintf(prompt, "Approve %q for %q.%q, strategy %s, %d cases, declared coverage only.\n",
 		d.Name, d.Namespace, d.Context.Target.Name, d.Disposition.Strategy, len(d.Test.Cases))
+	if d.Safety.Sensitive {
+		fmt.Fprintln(prompt, "Sensitive workspace. Check the separate approval for real samples.")
+	}
+	if d.Safety.SecretScan.ReviewRequired || d.Safety.TargetScan.ReviewRequired {
+		fmt.Fprintln(prompt, "Possible credentials were flagged. Inspect the original files in the private workspace before approving.")
+	}
 	for _, id := range d.Uncovered {
 		if !ask(fmt.Sprintf("No case covers %q. Type this branch id to accept: ", id), id) {
 			return false

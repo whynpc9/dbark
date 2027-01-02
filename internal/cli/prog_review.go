@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"slices"
 	"unicode/utf16"
@@ -13,6 +14,7 @@ import (
 	"github.com/whynpc9/dbark/internal/prog/lint"
 	"github.com/whynpc9/dbark/internal/prog/review"
 	"github.com/whynpc9/dbark/internal/prog/sandbox"
+	"github.com/whynpc9/dbark/internal/prog/secretscan"
 	"github.com/whynpc9/dbark/internal/prog/triage"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
 )
@@ -71,6 +73,9 @@ func (s *subject) reviewDocument(audit bool) (review.Document, error) {
 	if audit {
 		notes, notesErr := s.space.Agent(workspace.NotesFile)
 		raw, provenanceErr := s.space.Agent(workspace.ProvenanceFile)
+		if errors.Is(notesErr, workspace.ErrSensitivePermissions) || errors.Is(provenanceErr, workspace.ErrSensitivePermissions) {
+			return d, workspace.ErrSensitivePermissions
+		}
 		d.Audit = review.SelfReport(notes, raw)
 		if notesErr != nil {
 			d.Audit.Notes, d.Audit.NotesHash = "代理说明不可读或超出限制。", ""
@@ -108,8 +113,14 @@ func (s *subject) reviewDocument(audit bool) (review.Document, error) {
 // Keep review privacy separate from the contents of fixtures. Only
 // summaries and locations belong here, never samples or scanner matches.
 func (s *subject) reviewSafety() review.Safety {
-	return review.Safety{FixtureMode: "synthetic", ScanStatus: "not_run", SampleApproval: "none", Findings: []lint.Finding{},
-		Notices: []string{"未运行凭据扫描。请人工检查源码、用例和诊断信息，勿将审阅包交给未获授权的人员。"}}
+	p := s.space.ReviewPrivacy()
+	safety := review.Safety{FixtureMode: p.FixtureMode, Sensitive: p.Sensitive, SecretScan: p.SecretScan,
+		TargetScan:     secretscan.Scan(string(s.target), secretscan.Options{File: workspace.TargetFile}),
+		SampleApproval: "none", Notices: p.Notices}
+	if p.SampleApproval != nil {
+		safety.SampleApproval, safety.SampleApprovalHash = "approved", p.SampleApproval.ApprovalHash
+	}
+	return safety
 }
 
 // Only display reports for the current inputs. Stale successes must never
@@ -143,7 +154,8 @@ func (s *subject) reports(d *review.Document) error {
 	if current("test") {
 		var r difftest.Report
 		if s.space.Result("test", &r) != nil || !r.ValidHash() || r.FormatVersion != difftest.ReportVersion || r.StableID != id ||
-			r.Rules != difftest.Rules || r.SourceSide != difftest.SourceTwin || r.Twin != s.inputs[workspace.InTwin] || r.Sandbox != s.inputs[workspace.InSandbox] ||
+			r.Rules != difftest.Rules || r.SourceSide != difftest.SourceTwin || r.Withheld != d.Safety.Sensitive ||
+			r.Twin != s.inputs[workspace.InTwin] || r.Sandbox != s.inputs[workspace.InSandbox] ||
 			r.SourceSHA256 != s.inputs[workspace.InSource] || r.TargetSHA256 != s.inputs[workspace.InTarget] || r.SuiteHash != s.inputs[workspace.InTests] ||
 			!workspace.Matches("test", r.Inputs, s.inputs) {
 			return artifact.ErrInvalid

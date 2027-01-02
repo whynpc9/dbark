@@ -10,6 +10,7 @@ import (
 	"github.com/whynpc9/dbark/internal/prog/lint"
 	"github.com/whynpc9/dbark/internal/prog/progctx"
 	"github.com/whynpc9/dbark/internal/prog/sandbox"
+	"github.com/whynpc9/dbark/internal/prog/secretscan"
 )
 
 const (
@@ -53,15 +54,16 @@ func SelfReport(notes, raw []byte) Audit {
 	return a
 }
 
-// Safety carries locations only, never matched text. The source scanner can
-// populate this alongside the context without changing the decision format.
+// Safety carries locations only. Do not serialize the real sample approval,
+// which also contains free text and information about the encrypted file.
 type Safety struct {
-	Sensitive      bool           `json:"sensitive"`
-	FixtureMode    string         `json:"fixture_mode"`
-	ScanStatus     string         `json:"secret_scan_status"`
-	SampleApproval string         `json:"sample_approval"`
-	Notices        []string       `json:"notices"`
-	Findings       []lint.Finding `json:"secret_findings"`
+	Sensitive          bool              `json:"sensitive"`
+	FixtureMode        string            `json:"fixture_mode"`
+	SecretScan         secretscan.Report `json:"secret_scan"`
+	TargetScan         secretscan.Report `json:"target_scan"`
+	SampleApproval     string            `json:"sample_approval"`
+	SampleApprovalHash string            `json:"sample_approval_hash,omitempty"`
+	Notices            []string          `json:"notices"`
 }
 
 type Document struct {
@@ -99,13 +101,13 @@ func (d *Document) Summarize() error {
 	if a := d.Context.Target.Returns; a != nil {
 		d.Risks = append(d.Risks, a.Behavior...)
 	}
-	if d.Safety.ScanStatus == "not_run" {
+	if d.Safety.SecretScan.Rules == "" {
 		d.Risks = append(d.Risks, "secret_scan_not_run")
 	}
 	if d.Safety.Sensitive {
 		d.Risks = append(d.Risks, "sensitive_workspace")
 	}
-	if len(d.Safety.Findings) > 0 {
+	if d.Safety.SecretScan.ReviewRequired || d.Safety.TargetScan.ReviewRequired {
 		d.Risks = append(d.Risks, "possible_secrets")
 	}
 	if d.Test == nil || !d.Test.Passed() {
@@ -139,6 +141,22 @@ func (d *Document) Summarize() error {
 func (d Document) Encode() ([]byte, []byte, error) {
 	if !utf8.ValidString(d.Source) || !utf8.ValidString(d.Target) {
 		return nil, nil, artifact.ErrInvalid
+	}
+	// Findings have no reliable end offset. Withhold the complete affected
+	// text, including multi-line credentials. The original file digest is
+	// unchanged and the reviewer can inspect it in the private workspace.
+	if d.Safety.SecretScan.ReviewRequired {
+		d.Source = "发现疑似凭据。请在受控工作区检查 source.sql 原文及所列位置。"
+	}
+	if d.Safety.TargetScan.ReviewRequired {
+		d.Target = "发现疑似凭据。请在受控工作区检查 target.sql 原文及所列位置。"
+	}
+	if secretscan.Scan(d.Audit.Notes, secretscan.Options{}).ReviewRequired {
+		d.Audit.Notes = "发现疑似凭据。请在受控工作区检查 notes.md 原文。"
+	}
+	d.Context.Fixtures.EncryptedFile = ""
+	if d.Safety.Sensitive {
+		d.Context.Fixtures.Notice = "敏感工作区。样本另行批准并由工作区保管。"
 	}
 	data, err := json.MarshalIndent(d, "", "  ")
 	if err != nil {
