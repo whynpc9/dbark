@@ -303,6 +303,29 @@ func (b *builder) constant(i, j int) bool {
 	return any
 }
 
+// literals reports that every argument from i is a literal and at least one is
+// a string. Which argument holds the SQL depends on the routine and overload,
+// so a single value known only at run time makes the whole call nonconstant.
+func (b *builder) literals(i, j int) bool {
+	any := false
+	for ; i < j && !b.is(i, ";") && !(any && !b.pg() && tsqlStarts[b.key(i)]); i++ {
+		switch b.kind(i) {
+		case sqlsyntax.TokenString, sqlsyntax.TokenNational, sqlsyntax.TokenDollar, sqlsyntax.TokenEscape:
+			any = true
+		case sqlsyntax.TokenNumber:
+		case sqlsyntax.TokenVariable:
+			if !b.is(i+1, "=") { // a parameter name is not a value
+				return false
+			}
+		default:
+			if !b.is(i, "+", "||", "(", ")", ",", "=", "NULL", "TRUE", "FALSE") {
+				return false
+			}
+		}
+	}
+	return any
+}
+
 // name reads a dotted name. T-SQL allows empty middle parts.
 func (b *builder) name(i, j int) (parts []string, next int) {
 	parts = []string{}
@@ -440,7 +463,7 @@ func (b *builder) invoke(i, open, j int, parts []string, e env, kind string) int
 	c := Call{Kind: kind, Name: parts}
 	switch {
 	case !b.pg() && len(parts) == 1 && remoteQueries[key]:
-		b.dynamic(Dynamic{Kind: "remote_query", Name: parts, Constant: b.constant(open+1, b.match[open])}, i, next, e)
+		b.dynamic(Dynamic{Kind: "remote_query", Name: parts, Constant: b.literals(open+1, b.match[open])}, i, next, e)
 		return next
 	case !b.pg() && len(parts) > 1 && slices.Contains([]string{"value", "query", "nodes", "exist", "modify"}, last):
 		// XML methods are lower case only and take precedence over a schema.
@@ -459,7 +482,7 @@ func (b *builder) invoke(i, open, j int, parts []string, e env, kind string) int
 		c.Resolution = Unqualified
 	}
 	if b.pg() && dynamicFunctions[key] {
-		b.dynamic(Dynamic{Kind: "sql_argument_function", Name: parts, Constant: b.constant(open+1, b.match[open])}, i, next, e)
+		b.dynamic(Dynamic{Kind: "sql_argument_function", Name: parts, Constant: b.literals(open+1, b.match[open])}, i, next, e)
 	}
 	if len(parts) > 1 || key != "CAST" && key != "TREAT" {
 		b.call(c, i, next, e)
@@ -546,7 +569,14 @@ func (b *builder) source(i, j int, e env, q *query) int {
 				q.aliases = map[string]Access{}
 			}
 			sub.aliases = q.aliases
-			k = b.source(k, b.match[i], e.inner(), sub)
+			// The nested source opens the next parenthesis before level
+			// can count this one.
+			in := e.inner()
+			if in.depth++; in.depth > maxDepth {
+				b.problem("depth_limit", i, b.match[i])
+				return b.group(i, j)
+			}
+			k = b.source(k, b.match[i], in, sub)
 		}
 		b.level(k, b.match[i], e.inner(), sub)
 		i = b.group(i, j)
@@ -880,11 +910,16 @@ func (b *builder) exec(i, j int, e env) int {
 	}
 	b.call(c, i, next, e)
 	if last := parts[len(parts)-1]; dynamicProcedures[strings.ToUpper(last)] {
-		arg := next
-		if b.kind(arg) == sqlsyntax.TokenVariable && b.is(arg+1, "=") {
-			arg += 2
+		constant := b.literals(next, j)
+		if strings.EqualFold(last, "sp_executesql") {
+			// The statement comes first unless the arguments are named.
+			arg := next
+			if b.is(arg+1, "=") && (strings.EqualFold(b.toks[arg].Text, "@stmt") || strings.EqualFold(b.toks[arg].Text, "@statement")) {
+				arg += 2
+			}
+			constant = constant || b.constant(arg, j)
 		}
-		b.dynamic(Dynamic{Kind: "system_procedure", Name: parts, Constant: b.constant(arg, j)}, i, next, e)
+		b.dynamic(Dynamic{Kind: "system_procedure", Name: parts, Constant: constant}, i, next, e)
 	}
 	return next
 }

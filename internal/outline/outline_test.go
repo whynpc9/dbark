@@ -378,6 +378,7 @@ func TestLimits(t *testing.T) {
 		"parentheses": {"CREATE PROC p AS SELECT " + strings.Repeat("(", 5000) + "dbo.f(1)" + strings.Repeat(")", 5000), "depth_limit"},
 		"cases":       {"CREATE PROC p AS SELECT " + strings.Repeat("CASE WHEN 1=1 THEN ", 5000) + "1" + strings.Repeat(" END", 5000), "depth_limit"},
 		"bytes":       {"CREATE PROC p AS SELECT 1" + strings.Repeat(" ", sqlsyntax.MaxBytes), "byte_limit"},
+		"joins":       {"CREATE PROC p AS SELECT 1 FROM " + strings.Repeat("(", 30000) + "t" + strings.Repeat(" CROSS JOIN u)", 30000), "depth_limit"},
 		"open cases":  {"CREATE PROC p AS SELECT " + strings.Repeat("CASE ", 1<<17), "unclosed_case"},
 		"stray":       {"CREATE PROC p AS SELECT 1 " + strings.Repeat(") ", 1<<18), "unbalanced_parenthesis"},
 		"encoding":    {"CREATE PROC p AS SELECT '\xff'", "encoding"},
@@ -391,6 +392,10 @@ func TestLimits(t *testing.T) {
 				t.Fatalf("want %s, got %+v", tt.reason, o.Problems)
 			}
 		})
+	}
+	joins := strings.Repeat("(", 20) + "t" + strings.Repeat(" CROSS JOIN u)", 20)
+	if o := build(t, sqlsyntax.SQLServer, "CREATE PROC p AS SELECT 1 FROM "+joins); o.Status != outline.Complete || len(o.Accesses) != 21 {
+		t.Fatal("ordinary nested joins", o.Status, len(o.Accesses))
 	}
 	// Long but flat definitions are fine.
 	o := build(t, sqlsyntax.SQLServer, "CREATE PROC p AS "+strings.Repeat("IF @a = 1 SELECT 1 ELSE IF @a = 2 EXEC(@s)\n", 20000))
@@ -593,4 +598,33 @@ func ExampleBuild() {
 	// if then false
 	// if else true
 	// complete delete [dbo t] true
+}
+
+// The SQL text is not always the first argument. A value known only at run
+// time must never be reported as constant.
+func TestConstantText(t *testing.T) {
+	pg := func(s string) string {
+		return "CREATE FUNCTION f(q text) RETURNS void LANGUAGE plpgsql AS $$BEGIN " + s + " END$$"
+	}
+	for _, tt := range []struct {
+		dialect  sqlsyntax.Dialect
+		sql      string
+		constant bool
+	}{
+		{sqlsyntax.PostgreSQL, pg("PERFORM dblink_exec('dbname=test', q);"), false},
+		{sqlsyntax.PostgreSQL, pg("PERFORM dblink_exec('dbname=test', 'DELETE FROM t');"), true},
+		{sqlsyntax.PostgreSQL, pg("PERFORM crosstab('SELECT 1', q);"), false},
+		{sqlsyntax.PostgreSQL, pg("PERFORM query_to_xml(q, true, false, '');"), false},
+		{sqlsyntax.PostgreSQL, pg("PERFORM query_to_xml('SELECT 1', true, false, '');"), true},
+		{sqlsyntax.SQLServer, "CREATE PROC p @q nvarchar(9) AS EXEC msdb.dbo.sp_send_dbmail @recipients='a', @query=@q", false},
+		{sqlsyntax.SQLServer, "CREATE PROC p @q nvarchar(9) AS EXEC sp_executesql @params=N'@a int', @stmt=@q", false},
+		{sqlsyntax.SQLServer, "CREATE PROC p @q nvarchar(9) AS EXEC sp_executesql @q, N'@a int', 1", false},
+		{sqlsyntax.SQLServer, "CREATE PROC p @x int AS EXEC sp_executesql N'SELECT @a', N'@a int', @x", true},
+		{sqlsyntax.SQLServer, "CREATE PROC p @x int AS EXEC sp_executesql @stmt=N'SELECT @a', @params=N'@a int', @a=@x", true},
+	} {
+		o := build(t, tt.dialect, tt.sql)
+		if len(o.Dynamic) != 1 || o.Dynamic[0].Constant != tt.constant {
+			t.Errorf("%s: %+v", tt.sql, o.Dynamic)
+		}
+	}
 }
