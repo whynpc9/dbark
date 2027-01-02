@@ -116,6 +116,8 @@ func TestCLI(t *testing.T) {
 			{"cleanup", "--run-dir", marker, "--dry-run", "--yes", "--expected-cleanup-hash", marker},
 			{"cleanup", "--run-dir", marker, "--package", marker, "--plan", marker},
 			{"migrate"}, {"migrate", "--work-dir", marker, "--dsn", marker},
+			// Approvals can only be entered at a real terminal.
+			{"tui"}, {"tui", "--work-dir", marker}, {"tui", "--expected-plan-hash", marker}, {"tui", "--yes"},
 			{"resume"}, {"resume", "--run-dir", marker, "--yes"}, {"resume", "--run-dir", marker, "--freeze-evidence="},
 			{"status"}, {"status", "--run-dir", marker, "--format", "xml"}, {"status", "--run-dir", marker, "--capture", marker},
 			{"check-config"}, {"check-config", "--config", bad},

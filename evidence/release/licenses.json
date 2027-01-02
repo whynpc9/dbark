@@ -1,4 +1,20 @@
 {
+  "charm.land/bubbletea/v2": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v2.4.1",
+    "zip_sha256": "cf08675b649da778b723fd61ccdd869ca3c795340b2c0285d3f0683155ce9eca"
+  },
+  "charm.land/lipgloss/v2": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v2.1.1",
+    "zip_sha256": "8c5c37f87ebc16ed10885ca1f21091a6694ae5e00fa9f479a28675df31077b89"
+  },
   "filippo.io/edwards25519": {
     "license": "BSD-3-Clause",
     "notices": [
@@ -12,6 +28,78 @@
     "notices": [],
     "version": "v1.8.23",
     "zip_sha256": "2e394c2500561c1525bff6b0d7bfb23666cab08db831a82535d9589bd069c526"
+  },
+  "github.com/bits-and-blooms/bitset": {
+    "license": "BSD-3-Clause",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v1.24.6",
+    "zip_sha256": "755718ffe81e5e54a3f15e46ca3573e0d52fdfbcdcbe40ecc7021834d80f57df"
+  },
+  "github.com/charmbracelet/colorprofile": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v0.4.3",
+    "zip_sha256": "656472ff48f01a098418a31667f3253cf34e04d4e1cb6c1a0a80f76ad370b689"
+  },
+  "github.com/charmbracelet/ultraviolet": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v0.0.0-20261204153200-39a299002c94",
+    "zip_sha256": "f23b104df7ee3a7e267fb50edd2326b12ada4ed055c962d1aa803c018cbd9234"
+  },
+  "github.com/charmbracelet/x/ansi": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v0.12.0",
+    "zip_sha256": "e4ef8ef5eaf1c89a9077696625e57ab9504b42d40e9e4d803e862f64545a17bf"
+  },
+  "github.com/charmbracelet/x/term": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v0.2.2",
+    "zip_sha256": "0452a430f7e6882393f81ba19a70a63709960acb9743e1199a7b04d908e6b506"
+  },
+  "github.com/charmbracelet/x/termios": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v0.1.1",
+    "zip_sha256": "3dd9823ed5db08d398c276e216e4150560d3a6894814c4404251b4210b22abed"
+  },
+  "github.com/charmbracelet/x/windows": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v0.2.2",
+    "zip_sha256": "fb3f82357ad9a8a25a42dfa1880434149dd6fcc43e0b32a03664f72082ce5c2f"
+  },
+  "github.com/clipperhouse/displaywidth": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v0.11.0",
+    "zip_sha256": "27830c91cdfb2a648748db21f7a2734dcb50d21c620edde51d488ba4e7967e3d"
+  },
+  "github.com/clipperhouse/uax29/v2": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v2.7.0",
+    "zip_sha256": "67b1278f1ffb4e4d783a390e48fe7396864650138e785d4b4bfca5914333f761"
   },
   "github.com/go-sql-driver/mysql": {
     "license": "MPL-2.0",
@@ -86,6 +174,22 @@
     "version": "v2.2.4",
     "zip_sha256": "89c0b07384d633a78873e2549b47ffa7713ee7e4a7e7632b3fc8ae9b4b39d80a"
   },
+  "github.com/lucasb-eyer/go-colorful": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v1.4.1",
+    "zip_sha256": "399a71ecf3e3aaa0af96a779f1c106688b095dbfd0a85455a7c706d3d7ff9ebd"
+  },
+  "github.com/mattn/go-runewidth": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v0.0.30",
+    "zip_sha256": "97c50f943241d593c40c447773cce738edf0b9db36d68aeadc32773a2103af1e"
+  },
   "github.com/microsoft/go-mssqldb": {
     "license": "BSD-3-Clause",
     "notices": [
@@ -94,6 +198,22 @@
     "version": "v1.12.0",
     "zip_sha256": "26985297e82b779034c333c55fd76deb4a80addc9d3432f9cfc32bc166536468"
   },
+  "github.com/muesli/cancelreader": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v0.2.2",
+    "zip_sha256": "f0654e7f8f8a49b02ff10a75ccaa0eb08a65aaacbc45f5ba93305276e2ac7f61"
+  },
+  "github.com/rivo/uniseg": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE.txt"
+    ],
+    "version": "v0.4.7",
+    "zip_sha256": "b995e4aa0cc1e5779cc61138ac925cb8c1e963e40c80e4b93ee8553812ebb792"
+  },
   "github.com/shopspring/decimal": {
     "license": "MIT",
     "notices": [
@@ -101,6 +221,14 @@
     ],
     "version": "v1.4.0",
     "zip_sha256": "751d4cd3460984afc72973d2a0df56ed9b10499c5cd0508d7f2207245d9e3315"
+  },
+  "github.com/xo/terminfo": {
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "version": "v1.0.0",
+    "zip_sha256": "64619407a02afce2f1fb1ba6889c134c73f1be573678d7db75045487e7833a8d"
   },
   "go.yaml.in/yaml/v3": {
     "license": "MIT AND Apache-2.0",
