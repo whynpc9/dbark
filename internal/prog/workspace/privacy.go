@@ -74,23 +74,29 @@ func (w *Workspace) SetSecretScan(scan secretscan.Report) {
 // SamplePending reports whether the previous writer crashed mid-transition
 // while creating, replacing or removing samples/rows.enc.
 func (w *Workspace) SamplePending() bool {
-	if w.seal == nil || !w.seal.recovered {
+	if w.seal == nil {
 		return false
 	}
 	_, ok := w.seal.Pending[samples.File]
 	return ok
 }
 
-// SamplesStale reports whether an existing real-sample approval no longer
-// matches the currently bound plan or was interrupted mid-commit.
+// SamplesStale reports whether the approval no longer covers the current
+// inventory and plan, or its replacement or removal was interrupted.
 func (w *Workspace) SamplesStale() bool {
 	if w.Privacy == nil || w.Privacy.SampleApproval == nil {
 		return false
 	}
-	if w.SamplePending() {
+	if w.SamplePending() || w.Privacy.SampleApproval.PlanHash != w.planHash {
 		return true
 	}
-	return w.planHash != "" && w.Privacy.SampleApproval.PlanHash != w.planHash
+	// Root.Init opens the previous workspace without attaching an object
+	// and checks the new digest itself. Ordinary readers have the object.
+	if w.Object.StableID != "" {
+		digest, err := w.Object.Digest()
+		return err != nil || digest != w.ObjectDigest
+	}
+	return false
 }
 
 // ActiveSampleApproval returns a copy of the workspace's real-sample approval
@@ -102,9 +108,6 @@ func (w *Workspace) ActiveSampleApproval() *samples.Approval {
 		return nil
 	}
 	ap := *w.Privacy.SampleApproval
-	if w.planHash != "" && ap.PlanHash != w.planHash {
-		return nil
-	}
 	if w.seal == nil || w.seal.Files[samples.File] != ap.CiphertextSHA256 {
 		return nil
 	}
@@ -132,7 +135,7 @@ func (w *Workspace) ReviewPrivacy() ReviewPrivacy {
 		Sensitive:      p.Sensitive,
 		FixtureMode:    p.FixtureMode,
 		SecretScan:     p.SecretScan,
-		SampleApproval: p.SampleApproval,
+		SampleApproval: w.ActiveSampleApproval(),
 		Notices:        notices,
 	}
 }
@@ -147,25 +150,17 @@ func (w *Workspace) validatePrivacy() error {
 		sc.ReviewRequired != (len(sc.Findings) > 0) {
 		return artifact.ErrInvalid
 	}
-	pendingSum, samplePending := "", false
-	if w.seal.recovered {
-		pendingSum, samplePending = w.seal.Pending[samples.File]
-	}
+	// openOnce already checked each pending file against its previous and
+	// announced digests. A second interruption during cleanup can leave
+	// either one on disk. Neither is authorized for use until commit.
+	samplePending := w.SamplePending()
 	haveSum := w.seal.Files[samples.File]
 	switch w.Privacy.FixtureMode {
 	case samples.ModeSynthetic:
 		if w.Privacy.Sensitive || w.Privacy.SampleApproval != nil {
 			return artifact.ErrInvalid
 		}
-		if !samplePending {
-			if haveSum != "" {
-				return artifact.ErrInvalid
-			}
-			return nil
-		}
-		// An interrupted ApproveRealSamples announced samples/rows.enc before
-		// final meta publication; accept either absent or the announced digest.
-		if pendingSum == "" || (haveSum != "" && haveSum != pendingSum) {
+		if !samplePending && haveSum != "" {
 			return artifact.ErrInvalid
 		}
 		return nil
@@ -175,16 +170,8 @@ func (w *Workspace) validatePrivacy() error {
 			ap.StableID != w.StableID || ap.ObjectDigest != w.ObjectDigest {
 			return artifact.ErrInvalid
 		}
-		if !samplePending {
-			if haveSum != ap.CiphertextSHA256 {
-				return artifact.ErrInvalid
-			}
-		} else {
-			// Accept interrupted removal (pendingSum == "") or interrupted
-			// re-approval (pendingSum != "") without bricking the workspace.
-			if haveSum != ap.CiphertextSHA256 && haveSum != pendingSum {
-				return artifact.ErrInvalid
-			}
+		if !samplePending && haveSum != ap.CiphertextSHA256 {
+			return artifact.ErrInvalid
 		}
 		return w.CheckSensitivePermissions()
 	default:
@@ -200,8 +187,10 @@ func (w *Workspace) CheckSensitivePermissions() error {
 	if err := checkRestrictedDir(w.root, "."); err != nil {
 		return err
 	}
-	if err := checkRestrictedDir(w.root, "tests"); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	for _, dir := range []string{"tests", path.Dir(samples.File)} {
+		if err := checkRestrictedDir(w.root, dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	for _, name := range []string{TargetFile, DispositionFile, NotesFile, ProvenanceFile} {
 		if err := checkRestrictedFile(w.root, name); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -291,7 +280,7 @@ func checkRestrictedTree(root *os.Root, dir string) error {
 // ever chmodded.
 func (w *Workspace) ApproveRealSamples(ciphertext []byte, ap samples.Approval, d Draft) error {
 	if ap.Verify() != nil || ap.StableID != w.StableID || ap.ObjectDigest != w.ObjectDigest ||
-		(w.planHash != "" && ap.PlanHash != w.planHash) ||
+		ap.PlanHash != w.planHash ||
 		artifact.SHA256(ciphertext) != ap.CiphertextSHA256 {
 		return artifact.ErrInvalid
 	}

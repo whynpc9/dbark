@@ -165,6 +165,12 @@ func TestSensitiveWorkspaceApprovalAndPermissionsNoChmod(t *testing.T) {
 		if err := os.Chmod(filepath.Join(dir, samples.File), 0600); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.Chmod(filepath.Join(dir, "samples"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Workspace(o); !errors.Is(err, ErrSensitivePermissions) {
+			t.Fatalf("loose samples directory not rejected: %v", err)
+		}
 	}
 }
 
@@ -255,6 +261,14 @@ func TestRepeatInitPlanRebindAndSourceChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	o2, _ := again.Find("dbo.f")
+	stale, err := again.Workspace(o2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stale.ReadSamples(keyEnv); !errors.Is(err, artifact.ErrInvalid) {
+		t.Errorf("old approval survived a new inventory before init: %v", err)
+	}
+	stale.Close()
 	if created, err := again.Init(o2, draft("2")); err != nil || created {
 		t.Fatal(created, err)
 	}
@@ -369,6 +383,11 @@ func TestSampleCommitCrashRecovery(t *testing.T) {
 			if _, err := wRec.ReadSamples(keyEnv); !errors.Is(err, artifact.ErrInvalid) {
 				t.Fatalf("deleteCipher=%v: ReadSamples must fail during removal", deleteCipher)
 			}
+			// A regular command refreshes state before it reports ErrStale.
+			// That must not commit the interrupted manifest as a finished one.
+			if err := wRec.Refresh(Inputs{}); err != nil || !errors.Is(wRec.Workable(), ErrStale) {
+				t.Fatalf("refresh during removal: %v, state %s", err, wRec.State)
+			}
 			wRec.Close()
 
 			// Running Init finishes the removal and leaves a clean v3 synthetic workspace.
@@ -452,6 +471,27 @@ func TestLegacyV1AndV2UpgradeDerivesSecretScanFromSource(t *testing.T) {
 			}
 			if version == 2 && (w.Holder() == nil || *w.Holder() != *holder) {
 				t.Fatalf("legacy v2 holder lost: %+v", w.Holder())
+			}
+			// Fail the second file replacement, after the context changed but
+			// before the new metadata (including privacy) could be committed.
+			blocker := filepath.Join(dir, "results", "lint.json")
+			if err := os.Mkdir(blocker, 0700); err != nil {
+				t.Fatal(err)
+			}
+			filesToChange := map[string][]byte{ContextFile: []byte("new context"), ResultFile("lint"): []byte("{}")}
+			if err := w.seal.commit(filesToChange, w.Meta); err == nil {
+				t.Fatal("expected interrupted upgrade")
+			}
+			w.Close()
+			if err := os.Remove(blocker); err != nil {
+				t.Fatal(err)
+			}
+			w, err = r.Workspace(o)
+			if err != nil {
+				t.Fatalf("interrupted v%d upgrade prevented recovery: %v", version, err)
+			}
+			if !w.Privacy.SecretScan.ReviewRequired {
+				t.Fatal("lost scan findings after interrupted upgrade")
 			}
 			// Claim on v1 upgrades to v2 cleanly without breaking meta; Refresh upgrades to v3.
 			if version == 1 {

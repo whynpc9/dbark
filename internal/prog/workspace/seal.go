@@ -247,7 +247,6 @@ var ownedDirs = []string{"results", "plan", "profile", "samples"}
 // commit replaces, creates or removes (nil) owned files and then the manifest.
 func (s *sealed) commit(files map[string][]byte, data any) error {
 	next := s.manifest
-	next.FormatVersion = FormatVersion
 	next.Files, next.Pending = maps.Clone(s.Files), map[string]string{}
 	if next.Files == nil {
 		next.Files = map[string]string{}
@@ -288,7 +287,9 @@ func (s *sealed) commit(files map[string][]byte, data any) error {
 			next.Files[file] = next.Pending[file]
 		}
 	}
-	next.Pending, next.Data = nil, text
+	// Pending still describes the previous metadata. Upgrade its format
+	// only when publishing the new metadata, so a crash remains readable.
+	next.FormatVersion, next.Pending, next.Data = FormatVersion, nil, text
 	return s.publish(&next)
 }
 

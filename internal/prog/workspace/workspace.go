@@ -142,28 +142,27 @@ func (r *Root) open(id string) (*Workspace, error) {
 	if err == nil && (w.StableID != id || w.RunID != r.RunID || w.seal.Files[SourceFile] == "" || w.seal.Files[OutlineFile] == "" || w.seal.Files[ContextFile] == "") {
 		err = artifact.ErrInvalid
 	}
-	if err == nil {
-		if w.seal.FormatVersion < 3 {
-			// Legacy v1/v2 manifests carry no privacy block and no samples file.
-			// Always derive secret_scan from source.sql instead of assuming clean.
-			if w.Meta.Privacy != nil || w.seal.Files[samples.File] != "" {
-				err = artifact.ErrInvalid
-			} else if src, readErr := w.Read(SourceFile); readErr != nil {
-				err = artifact.ErrInvalid
-			} else {
-				quotedOff := false
-				if o, ok := r.Inventory.Find(id); ok && o.Session != nil {
-					quotedOff = !o.Session.QuotedIdentifier
-				}
-				scan := secretscan.Scan(string(src), secretscan.Options{
-					Dialect:             r.Inventory.Source.Kind,
-					QuotedIdentifierOff: quotedOff,
-				})
-				w.Meta.Privacy = defaultPrivacyPtr(scan)
-			}
+	if err == nil && w.seal.FormatVersion < 3 {
+		// Legacy v1/v2 manifests carry no privacy block and no samples file.
+		// Always derive secret_scan from source.sql instead of assuming clean.
+		if w.Meta.Privacy != nil {
+			err = artifact.ErrInvalid
+		} else if src, readErr := w.Read(SourceFile); readErr != nil {
+			err = artifact.ErrInvalid
 		} else {
-			err = w.validatePrivacy()
+			quotedOff := false
+			if o, ok := r.Inventory.Find(id); ok && o.Session != nil {
+				quotedOff = !o.Session.QuotedIdentifier
+			}
+			scan := secretscan.Scan(string(src), secretscan.Options{
+				Dialect:             r.Inventory.Source.Kind,
+				QuotedIdentifierOff: quotedOff,
+			})
+			w.Meta.Privacy = defaultPrivacyPtr(scan)
 		}
+	}
+	if err == nil {
+		err = w.validatePrivacy()
 	}
 	if err != nil {
 		root.Close()
@@ -273,7 +272,12 @@ func (w *Workspace) Refresh(in Inputs) error {
 	if err := w.Assess(in); err != nil {
 		return err
 	}
-	return w.seal.commit(w.cleanupOrphanSample(nil), w.Meta)
+	// A command checks Workable after Refresh. Preserve the recovery record
+	// until init can remove the old approval and ciphertext together.
+	if w.SamplePending() {
+		return nil
+	}
+	return w.seal.commit(nil, w.Meta)
 }
 
 // Workable refuses objects that no stage may process.
@@ -297,6 +301,9 @@ func (e *VerdictError) Error() string {
 // Record stores the outcome of a stage together with its report. Evidence of
 // later stages is dropped unless this only repeats the recorded outcome.
 func (w *Workspace) Record(name string, passed bool, in Inputs, report any) error {
+	if w.SamplesStale() {
+		return ErrStale
+	}
 	text, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return err
@@ -330,6 +337,9 @@ func (d Draft) Overlay() Inputs {
 // Derive replaces the owned inputs with freshly computed ones. Unchanged
 // files are not written.
 func (w *Workspace) Derive(d Draft) error {
+	if w.SamplesStale() {
+		return ErrStale
+	}
 	if w.Privacy == nil {
 		w.Privacy = defaultPrivacyPtr(d.SecretScan)
 	} else {
