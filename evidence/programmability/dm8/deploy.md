@@ -18,6 +18,8 @@
 
 ```sh
 make integration-prog-deploy
+# 另测由旧版工具签发首次全量校验结果的运行
+DBARK_VERIFY_V8_ROOT=/path/to/previous-build make integration-prog-deploy
 ```
 
 目标调用带 `dm8` 的实际 CLI，故障用例额外编入 `dbarkfaults`。所有源端、孪生库、沙箱、见证账号、迁移账号和授权只存在于 `internal/testkit` 启动的一次性本地夹具中。程序通过 CLI 交互，测试脚本只在这个夹具中模拟审批人输入和临时签名。脚本化代理只有孪生库和沙箱两侧的测试凭据。以下结果只披露测试名称、状态、摘要和数量，不保存审批种子、测试数据、驱动错误正文或含源码的工作区。
@@ -37,6 +39,8 @@ make integration-prog-deploy
 | `after_prog_publish_<id>` | 2 | 步骤变为 `EXPECTED`，原生 SQL 确认账本登记首次编号，再次执行未创建新实体 |
 
 八处中断均由操作系统终止实际进程。运行后移走整个程序工作区，再做数据运行独立 `verify` 和 `cleanup --dry-run --include-verify-details`，均成功。恢复工作区后再次部署同一计划，两个函数的实体编号仍未变化。队列中两个对象为 `done`，两个为 `excluded`。`verify.json` 的 `programmability` 列出两个 `migrated_verified` 及其余三种处置，程序报告与部署计划一致。
+
+首次数据全量校验分别用当前版本和前一版的 `bin/dbark` 执行。旧版工具使用相同的配置、数据计划和封存格式，生成版本 8 的报告与受保护的校验详情，二者均无程序结论。新版部署在以上两种起点都通过首次准入和八处中断恢复，重新独立复核后才签发带程序清单的版本 9 报告。复测旧版时，把 `DBARK_VERIFY_V8_ROOT` 指向可信的旧版构建目录，须包含启用 `dm8` 的 `bin/dbark`。
 
 - 只装载数据、没有创建权限、开放写入，或向其他账号授予表更新、读取或函数执行权限时，部署退出 3。
 - 非交互批准、`--yes`、不完整签名参数和错误的人工回答退出 2。无操作员密钥的终端、未信任的签名人、文件权限不符、审阅后修改文件和预期摘要不符均不能签发或采信批准。

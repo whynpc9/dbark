@@ -19,6 +19,7 @@ import (
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/prog/deploy"
+	"github.com/whynpc9/dbark/internal/testkit"
 	"github.com/whynpc9/dbark/internal/verify"
 )
 
@@ -38,9 +39,20 @@ func TestDeployProgramsSQLServerDM8(t *testing.T) {
 	f.loadData(t)
 	args := f.deployment()
 	f.operator(t, 3, args...) // DATA_LOADED is not enough.
-	if r := f.data.verify(t, 0); r.Programmability != nil {
-		t.Fatal("unearned program verification")
+	// Optionally have the previous writer issue both the public report
+	// and its authenticated details. Never synthesize an older report.
+	initial, version := *f.data, verify.FormatVersion
+	if prev := os.Getenv("DBARK_VERIFY_V8_ROOT"); prev != "" {
+		root, err := filepath.Abs(prev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		initial.bin, version = testkit.Binary(filepath.Join(root, "bin/dbark")), 8
 	}
+	if r := initial.verify(t, 0); r.FormatVersion != version || r.Programmability != nil {
+		t.Fatal("unexpected data-only verification report")
+	}
+	t.Logf("initial data-only verification v%d", version)
 	t.Log("full data run, plan and signature preflight, grants and closed write window")
 	f.checkAdmission(t)
 	t.Log("kill at each transaction and DDL boundary, independently check physical identity")
@@ -223,7 +235,7 @@ func (f *programFixture) assertPublished(t *testing.T) {
 
 func (f *programFixture) assertReport(t *testing.T, r verify.Report) {
 	t.Helper()
-	if !r.ReadyForCutover || !r.ScopeComplete || r.Level != "full" || r.Coverage.Matched != 1 || r.Programmability == nil ||
+	if r.FormatVersion != verify.FormatVersion || !r.ReadyForCutover || !r.ScopeComplete || r.Level != "full" || r.Coverage.Matched != 1 || r.Programmability == nil ||
 		r.Programmability.PlanHash != f.plan.Hash || r.Programmability.Scope != deploy.VerificationScope {
 		t.Fatal("missing program or independent data evidence")
 	}
