@@ -1,0 +1,245 @@
+{
+ "branch_id_version": 1,
+ "branches": {
+  "postgresql/fn_cursors.sql": [
+   "loop.body.e76a45deae36c1ac",
+   "loop.zero.e490165067e0b3ef",
+   "exit.taken.0d268e2f6b71021a",
+   "exit.not_taken.6678e082f87ba25b"
+  ],
+  "postgresql/fn_discount.sql": [
+   "if.then.f2072c8b6a3e538f",
+   "if.else.d6161726178587a3",
+   "if.then.9b1ba56edfc48c3f",
+   "if.elsif.edc9246a1b812706",
+   "if.else.3c73aab91396efb8",
+   "case.when.61e95baa09ae6c1e",
+   "case.when.9327d935266dbc44",
+   "case.else.eb6079d40994fc73"
+  ],
+  "postgresql/fn_handlers.sql": [
+   "exception.body.c6eccf5c7ab75bd4",
+   "exception.handler.7f11b9f1926c914c",
+   "exception.unhandled.8b6ccfa56ed01e4b",
+   "exception.body.1c0757bacffe3e32",
+   "exception.handler.59541c46d75fa1b9",
+   "exception.unhandled.6e406a242607159e",
+   "if.then.35707ef8eaabb589",
+   "if.else.65aec98ee73bc1f4",
+   "if.then.7689e0cb243c2038",
+   "if.else.d2cf2c91bb5fd7cd"
+  ],
+  "postgresql/fn_keywords.sql": [
+   "if.then.91e6524845c94e5c",
+   "if.elsif.107fff13ccb59b21",
+   "if.else.8939aa8aa8646d50",
+   "case_expr.when.002d4f51091d74dc",
+   "case_expr.else.3b056d3d3b334309",
+   "case_expr.when.4dc559e80f6e5d29",
+   "case_expr.else.b62f60169b9401cb",
+   "if.then.465632333aa3cb46",
+   "if.else.61aee65715b774fb"
+  ],
+  "postgresql/fn_loops.sql": [
+   "loop.body.6a44a9e48676c148",
+   "loop.zero.088dfcfcd94b30ae",
+   "continue.taken.a51ea375abb22c5f",
+   "continue.not_taken.1f8c4e84e132577f",
+   "loop.body.0b5e5db039561473",
+   "loop.zero.0ff1a78e1c18c29a",
+   "loop.body.123b3e0a26332f43",
+   "loop.zero.ae58483fa6ed4839",
+   "exit.taken.d9dd9db2d69d38b2",
+   "exit.not_taken.e8886edf432fad07",
+   "if.then.aecd13b2a0ecd054",
+   "if.else.ca46fc5bdd3a2bf8",
+   "loop.body.6cddc134ada5fffe",
+   "loop.zero.c8f0114327019325",
+   "exit.taken.eca577f1e49c5cf5",
+   "exit.not_taken.5c1619a22081a81a",
+   "if.then.215225a56512a0ab",
+   "if.else.0dbdcc5200cb732d",
+   "loop.body.b812a09b3407ce23",
+   "loop.zero.6942f5f66bdbc8a9"
+  ],
+  "postgresql/fn_order_label.sql": [
+   "case_expr.when.cde5b565626967e7",
+   "case_expr.when.c5e521fa59e7674a",
+   "case_expr.else.262b9f756a3ee9a9"
+  ],
+  "postgresql/fn_search_orders.sql": [
+   "if.then.e1068ddff27c39f2",
+   "if.else.d666ba0de151ebfc",
+   "loop.body.0ce080231b63e138",
+   "loop.zero.ab237e1056d6739a"
+  ],
+  "postgresql/p_place_order.sql": [
+   "exception.body.e818206f4a84b7ef",
+   "exception.handler.759db52830b0ae45",
+   "exception.handler.b353aa24d4fc5913",
+   "exception.body.76198604488b6f5b",
+   "exception.handler.632dd4ee169c2629",
+   "exception.handler.132e6abbf3e670f5",
+   "exception.unhandled.01b681d97b079790",
+   "if.then.158a2b7c7b16b0da",
+   "if.else.57b9e6b8e4f1fff0"
+  ],
+  "postgresql/p_sync_stock.sql": [
+   "merge.when.f9606199fee45bd9",
+   "merge.when.cdb2f6d94d401608",
+   "merge.when.0d8ed25933d665c5",
+   "merge.none.e38512406ce036c2",
+   "on_conflict.insert.1cb6631ff4ae61e3",
+   "on_conflict.conflict.bc44d21f926ba0d6",
+   "case_expr.when.ad68dbc5c7ade8cc",
+   "case_expr.else.cf3ccf1fcb855cf4",
+   "on_conflict.insert.c824f3307e5aee98",
+   "on_conflict.conflict.deab56523a94a459"
+  ],
+  "postgresql/trg_ddl.sql": [
+   "loop.body.5d9464a00cce7dee",
+   "loop.zero.b9652d1b9b279ba0"
+  ],
+  "postgresql/trg_orders_audit.sql": [
+   "if.then.03287dab9b246c3d",
+   "if.elsif.481d95666f676549",
+   "if.else.f9594df1201d5b83",
+   "if.then.611f70b5a19369a5",
+   "if.else.1547e37b2c9b2084"
+  ],
+  "sqlserver/fn_calendar.sql": [
+   "loop.body.98f18b83f5b2287a",
+   "loop.zero.a61d5ac061f77ad3",
+   "iif.then.186f79f9ffe78ced",
+   "iif.else.e0420c0229fada04"
+  ],
+  "sqlserver/fn_customer_orders.sql": [
+   "case_expr.when.478d2fd7baf135b3",
+   "case_expr.else.f9a47e23850fae80"
+  ],
+  "sqlserver/fn_discount.sql": [
+   "if.then.cd0ece112217acbe",
+   "if.else.16f6529e0bdb0e4f",
+   "if.then.d338accfaaf72ec9",
+   "if.elsif.6c3ebf420f066f0c",
+   "if.else.b9d49e768652cede",
+   "case_expr.when.5330729ac8ce6472",
+   "case_expr.when.9eef880fca083b00",
+   "case_expr.else.2c4a77a43490314b"
+  ],
+  "sqlserver/fn_ratio.sql": [
+   "iif.then.bd757447c639df09",
+   "iif.else.f31f5a954ed889b7",
+   "case_expr.when.9ed2366b477aa49d",
+   "case_expr.else.d0c08344fdcd1377"
+  ],
+  "sqlserver/p_close_period.sql": [
+   "loop.body.f02b23843925c515",
+   "loop.zero.ee9a8376247c4223",
+   "if.then.5c46b13a73b18641",
+   "if.else.98d8702133c79b78",
+   "if.then.9f03725d72533f61",
+   "if.else.30d559208e97a9c8",
+   "case_expr.when.b1057ceb378ebf6e",
+   "case_expr.when.6a4f0ee43df51e82",
+   "case_expr.else.ca15281c1d43ef9e"
+  ],
+  "sqlserver/p_dispatch.sql": [
+   "if.then.35018a059ba16615",
+   "if.else.1d73f29aeb5b6c6a"
+  ],
+  "sqlserver/p_keywords.sql": [
+   "if.then.0ed9cbc68a38fe20",
+   "if.elsif.0342b98fd287781f",
+   "if.else.a2569ce9ff8056b8",
+   "case_expr.when.4714ccc522971e85",
+   "case_expr.else.1789912b12e5f742",
+   "case_expr.when.61dac4da890a1dba",
+   "case_expr.else.0042a3df6ecbe9d0",
+   "if.then.53787dfa766f622f",
+   "if.else.f839eeefd5884682",
+   "loop.body.e8bcc1ae4b43fdca",
+   "loop.zero.3a24319dce560a16",
+   "if.then.5a45e2687147715a",
+   "if.else.df1a9b98923ba67f",
+   "if.then.7c117bf15083d598",
+   "if.else.5736ee31d34359a0"
+  ],
+  "sqlserver/p_legacy.sql": [
+   "if.then.bfc33bd7b4accc75",
+   "if.else.f74929725190b0ec",
+   "if.then.e4c9430441534c97",
+   "if.else.75d86b6677b3185a",
+   "if.then.92d116c57ad5dc93",
+   "if.else.c407700ad29d83c3",
+   "if.then.5e3ad43efadfb090",
+   "if.else.b723d74d6c91ae57"
+  ],
+  "sqlserver/p_place_order.sql": [
+   "if.then.8fbfe7cb347908be",
+   "if.else.ff4bd9ba1ce96bef",
+   "try.body.efa2963b987f91c4",
+   "try.catch.cce7b6c2fe0bfaa7",
+   "if.then.19b1a7b1473fa32c",
+   "if.else.38fffe945adbb943",
+   "if.then.184bfd92763d8866",
+   "if.else.cb98dbd130138c9b"
+  ],
+  "sqlserver/p_retry.sql": [
+   "loop.body.f1a5414a0b78ff51",
+   "loop.zero.fe583e4a54eece27",
+   "try.body.41b4c9ac5eb48700",
+   "try.catch.7062fb20964f12ae",
+   "if.then.0586c7421a564a93",
+   "if.else.ae1b22f73f4e52b8",
+   "if.then.adbe2b148ca2099f",
+   "if.else.bcc39eaf7becce9b",
+   "try.body.762e851b798be84f",
+   "try.catch.3a1777b084c13624",
+   "if.then.54b8ac8df0ed3e26",
+   "if.else.5e2a2c6271978cf8",
+   "if.then.09985af24b3c99c8",
+   "if.else.3c4ad53ffa2edf62",
+   "if.then.a83202e49eba0d6e",
+   "if.else.422821497bb98d54"
+  ],
+  "sqlserver/p_search_orders.sql": [
+   "if.then.ec7a0c0d76a78901",
+   "if.else.5aba237088280dbb",
+   "if.then.f682c753bbf82891",
+   "if.else.73b8ebcdf6acf4ca"
+  ],
+  "sqlserver/p_security.sql": [
+   "if.then.4693840e5c9882a2",
+   "if.else.5e64840c6c328ef0"
+  ],
+  "sqlserver/p_sync_stock.sql": [
+   "merge.when.ce8fdcf65131d9d7",
+   "merge.when.a0e12c7df70d03a7",
+   "merge.when.055d28592a56abc0",
+   "merge.none.4f1819b0103842d2",
+   "case_expr.when.925d0cc96fb9d71a",
+   "case_expr.else.99b54bb6a5722d54"
+  ],
+  "sqlserver/tr_ddl_guard.sql": [
+   "if.then.11393c9142336e2d",
+   "if.else.687e5a22d3da814c"
+  ],
+  "sqlserver/tr_open_orders.sql": [
+   "if.then.746c84295c749b18",
+   "if.else.cad1a6d7998d049c"
+  ],
+  "sqlserver/tr_orders_audit.sql": [
+   "if.then.ce51f4638b94222e",
+   "if.else.1deb9b112cf1df88",
+   "if.then.89d6180a72c68109",
+   "if.else.fa33fbf0d49a0ad3",
+   "if.then.0e30e08a6238439e",
+   "if.else.150148a4d24dd3a5",
+   "if.then.b5d736a235c8a4db",
+   "if.else.7fbbcd89503e1efc",
+   "case_expr.when.91fde43df36f42e4",
+   "case_expr.else.536647342596f167"
+  ]
+ }
+}
