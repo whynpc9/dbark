@@ -23,7 +23,7 @@ CREATE FUNCTION "a""b"(i INT) RETURN INT AS BEGIN RETURN i; END;
 		t.Fatal("renderer changed the statement")
 	}
 	stored := strings.Replace(stmt, "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1)
-	if hash != artifact.SHA256([]byte(afterFunction(stored))) {
+	if hash != artifact.SHA256([]byte(afterRoutine(stored, "function"))) {
 		t.Fatal("server header normalization")
 	}
 	_, other, err := programSQL(u, []byte(source), strings.Repeat("b", 64))

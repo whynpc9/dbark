@@ -234,7 +234,7 @@ func (b *programBox) Create(ctx context.Context, stmt string) (bool, error) { re
 func ident(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
 
 func (b *programBox) Drop(ctx context.Context, o sandbox.Physical) error {
-	verb := map[string]string{sandbox.Table: "TABLE", sandbox.Function: "FUNCTION"}[o.Kind]
+	verb := map[string]string{sandbox.Table: "TABLE", sandbox.Function: "FUNCTION", sandbox.Procedure: "PROCEDURE"}[o.Kind]
 	if verb == "" {
 		return artifact.ErrInvalid
 	}
@@ -244,7 +244,10 @@ func (b *programBox) Drop(ctx context.Context, o sandbox.Physical) error {
 
 // Diagnose returns nil if the object compiles now.
 func (b *programBox) Diagnose(ctx context.Context, o sandbox.Physical) (*sandbox.Diagnostic, error) {
-	_, err := b.exec(ctx, "ALTER FUNCTION "+ident(b.user)+"."+ident(o.Name)+" COMPILE")
+	if o.Kind != sandbox.Function && o.Kind != sandbox.Procedure {
+		return nil, artifact.ErrInvalid
+	}
+	_, err := b.exec(ctx, "ALTER "+strings.ToUpper(o.Kind)+" "+ident(b.user)+"."+ident(o.Name)+" COMPILE")
 	var d *sandbox.Diagnostic
 	if errors.As(err, &d) {
 		return d, nil
@@ -269,13 +272,17 @@ func diagnostic(err error) *sandbox.Diagnostic {
 }
 
 func (b *programBox) Readback(ctx context.Context, o sandbox.Physical, sent string) (sandbox.Readback, error) {
-	return readFunction(ctx, b.conn, o, artifact.SHA256([]byte(afterFunction(sent))))
+	return readRoutine(ctx, b.conn, o, artifact.SHA256([]byte(afterRoutine(sent, o.Kind))))
 }
 
-func readFunction(ctx context.Context, conn *sql.Conn, o sandbox.Physical, sourceHash string) (sandbox.Readback, error) {
+func readRoutine(ctx context.Context, conn *sql.Conn, o sandbox.Physical, sourceHash string) (sandbox.Readback, error) {
 	r := sandbox.Readback{Arguments: []sandbox.Argument{}, Dependencies: []sandbox.Dependency{}}
+	if o.Kind != sandbox.Function && o.Kind != sandbox.Procedure {
+		return r, artifact.ErrInvalid
+	}
+	kind := strings.ToUpper(o.Kind)
 	var status string
-	err := conn.QueryRowContext(ctx, "SELECT STATUS FROM USER_OBJECTS WHERE OBJECT_ID=? AND OBJECT_NAME=? AND OBJECT_TYPE='FUNCTION'", o.ID, o.Name).Scan(&status)
+	err := conn.QueryRowContext(ctx, "SELECT STATUS FROM USER_OBJECTS WHERE OBJECT_ID=? AND OBJECT_NAME=? AND OBJECT_TYPE=?", o.ID, o.Name, kind).Scan(&status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, nil
 	}
@@ -297,16 +304,30 @@ func readFunction(ctx context.Context, conn *sql.Conn, o sandbox.Physical, sourc
 			return r, err
 		}
 		a.Type, a.Mode = argumentType(kind, length, scale), strings.ToLower(a.Mode)
-		if position == 0 {
+		if a.Mode == "in/out" {
+			a.Mode = "inout"
+		}
+		// DM8 numbers procedures from zero. Functions reserve zero for
+		// their return value.
+		if position == 0 && o.Kind == sandbox.Function {
+			if r.Returns != nil {
+				return r, artifact.ErrInvalid
+			}
 			r.Returns = &sandbox.Argument{Type: a.Type, Mode: a.Mode}
 			continue
+		}
+		if o.Kind == sandbox.Function {
+			position--
+		}
+		if position != len(r.Arguments) {
+			return r, artifact.ErrInvalid
 		}
 		r.Arguments = append(r.Arguments, a)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return r, err
 	}
-	deps, err := conn.QueryContext(ctx, "SELECT COALESCE(REFERENCED_OWNER,' '),REFERENCED_NAME FROM USER_DEPENDENCIES WHERE NAME=? AND TYPE='FUNCTION'", o.Name)
+	deps, err := conn.QueryContext(ctx, "SELECT COALESCE(REFERENCED_OWNER,' '),REFERENCED_NAME FROM USER_DEPENDENCIES WHERE NAME=? AND TYPE=?", o.Name, kind)
 	if err != nil {
 		return r, err
 	}
@@ -329,7 +350,7 @@ func readFunction(ctx context.Context, conn *sql.Conn, o sandbox.Physical, sourc
 	if err := conn.QueryRowContext(ctx, "SELECT TEXT FROM USER_SOURCE WHERE NAME=?", o.Name).Scan(&stored); err != nil {
 		return r, err
 	}
-	r.SourceStored = afterFunction(stored) != "" && artifact.SHA256([]byte(afterFunction(stored))) == sourceHash
+	r.SourceStored = afterRoutine(stored, kind) != "" && artifact.SHA256([]byte(afterRoutine(stored, kind))) == sourceHash
 	return r, nil
 }
 
@@ -352,16 +373,16 @@ func argumentType(kind string, length, scale int) string {
 	return kind
 }
 
-var functionHeader = regexp.MustCompile(`(?is)^\s*CREATE(?:\s+OR\s+REPLACE)?\s+FUNCTION\s*(.*)$`)
+var routineHeader = regexp.MustCompile(`(?is)^\s*CREATE(?:\s+OR\s+REPLACE)?\s+(FUNCTION|PROCEDURE)\s*(.*)$`)
 
-// afterFunction is the text from the name on. The server stores CREATE OR
+// afterRoutine is the text from the name on. The server stores CREATE OR
 // REPLACE whatever was sent, and trims the end.
-func afterFunction(s string) string {
-	m := functionHeader.FindStringSubmatch(withoutComments(s))
-	if m == nil {
+func afterRoutine(s, kind string) string {
+	m := routineHeader.FindStringSubmatch(withoutComments(s))
+	if m == nil || !strings.EqualFold(m[1], kind) {
 		return ""
 	}
-	return strings.TrimRight(m[1], " \t\r\n")
+	return strings.TrimRight(m[2], " \t\r\n")
 }
 
 func withoutComments(s string) string {

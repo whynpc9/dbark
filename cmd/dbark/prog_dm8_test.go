@@ -101,9 +101,9 @@ func TestProgSQLServerDM8(t *testing.T) {
 	dm.AssertSQL(t, `(SELECT COUNT(*) FROM ALL_OBJECTS WHERE OWNER='DBARK_SANDBOX' AND OBJECT_NAME IN ('fn_net','fn_total','Orders') AND STATUS='VALID' AND OBJECT_TYPE IN ('FUNCTION','TABLE'))=3`)
 	gate(0, "compiled:test_not_run", "lint", "dbo.fn_total") // repeating a gate keeps later evidence
 
-	// Procedures have a context already, but no gates in this version.
+	// A procedure cannot change the planned name either.
 	a.Write(t, "dbo.p_plain", "target.sql", "CREATE PROCEDURE X AS BEGIN NULL; END;")
-	gate(3, "", compile("dbo.p_plain")...)
+	gate(6, "", compile("dbo.p_plain")...)
 
 	// A new callee invalidates what was compiled against the old one.
 	gate(0, "compiled:test_not_run", compile("dbo.fn_net")...)

@@ -29,7 +29,7 @@ func (p *parser) topQuery(into bool) []string {
 	outer := p.query
 	p.query = nil
 	fields, stored := p.fullQuery(into)
-	if into && !stored {
+	if into && !stored && !p.procedure() {
 		p.report(start, "result_set_in_function", "use SELECT ... INTO")
 	}
 	p.settle()

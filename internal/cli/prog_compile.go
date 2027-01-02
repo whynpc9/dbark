@@ -98,6 +98,9 @@ func (c *progCall) job(s *subject, namespace string) (sandbox.Job, error) {
 			j.Tables = append(j.Tables, sandbox.TableSpec{StableID: r.StableID, Name: r.Name, DDL: ddl})
 		}
 	}
+	if s.context.Target.Kind == sandbox.Procedure {
+		j.Tables = append(j.Tables, s.registry.TransactionTable())
+	}
 	for _, r := range s.context.Routines {
 		if !s.root.Exists(r.StableID) {
 			return j, sandbox.ErrDependency

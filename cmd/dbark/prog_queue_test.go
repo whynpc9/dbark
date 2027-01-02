@@ -740,15 +740,15 @@ func TestProgLocksFollowTheProcess(t *testing.T) {
 func TestProgQueueKeepsWhatNobodyCanCompile(t *testing.T) {
 	change := func(o *inventory.Object) {
 		switch o.Name {
-		case "proc":
-			o.Kind = inventory.Procedure
+		case "tvf":
+			o.Kind = inventory.TableFunction
 		case "dynamic":
 			o.Fingerprint.Features = []string{"dynamic_sql"}
 		case "clr":
 			o.Fingerprint.Features = []string{"clr"}
 		}
 	}
-	q := startQueue(t, testkit.Build(t, "dbark"), map[string][]string{"proc": nil, "dynamic": nil, "clr": nil, "uses_clr": {"clr"}, "uses_dynamic": {"dynamic"},
+	q := startQueue(t, testkit.Build(t, "dbark"), map[string][]string{"tvf": nil, "dynamic": nil, "clr": nil, "uses_clr": {"clr"}, "uses_dynamic": {"dynamic"},
 		"ring1": {"ring2"}, "ring2": {"ring1"}, "gone": nil, "uses_gone": {"gone"}}, change)
 	root, err := workspace.Open(q.dir)
 	if err != nil {
@@ -767,7 +767,7 @@ func TestProgQueueKeepsWhatNobodyCanCompile(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	s := q.ask(t, 0, "status")
-	want := map[string]string{"proc": "blocked", "dynamic": "human", "clr": "blocked", "uses_clr": "blocked", "uses_dynamic": "waiting", "ring1": "human", "ring2": "human", "gone": "excluded", "uses_gone": "blocked"}
+	want := map[string]string{"tvf": "blocked", "dynamic": "human", "clr": "blocked", "uses_clr": "blocked", "uses_dynamic": "waiting", "ring1": "human", "ring2": "human", "gone": "excluded", "uses_gone": "blocked"}
 	for _, i := range s.Items {
 		name := strings.TrimSuffix(strings.TrimPrefix(i.Name, "[dbo].["), "]")
 		if i.Queue != want[name] {

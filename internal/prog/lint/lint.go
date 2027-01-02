@@ -65,7 +65,7 @@ type Dialect struct {
 }
 
 var dialects = map[string]Dialect{
-	"dm8": {Rules: DM8Rules, Kinds: []string{inventory.ScalarFunction}, Allowed: dm8Allowed, Header: dm8Header, ReadsClock: dm8ReadsClock, ClockFor: dm8ClockFor, run: dm8Lint},
+	"dm8": {Rules: DM8Rules, Kinds: []string{inventory.ScalarFunction, inventory.Procedure}, Allowed: dm8Allowed, Header: dm8Header, ReadsClock: dm8ReadsClock, ClockFor: dm8ClockFor, run: dm8Lint},
 }
 
 func For(target string) (Dialect, bool) { d, ok := dialects[target]; return d, ok }

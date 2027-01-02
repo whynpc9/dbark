@@ -155,6 +155,10 @@ var forbiddenHints = map[string]string{"SET": "assign with :=", "PRINT": "a func
 
 // file accepts exactly one CREATE statement and nothing after it.
 func (p *parser) file() {
+	kind := "FUNCTION"
+	if p.procedure() {
+		kind = "PROCEDURE"
+	}
 	first := p.peek()
 	if first.kind == eof {
 		p.fail(first, "empty_file", "")
@@ -164,17 +168,17 @@ func (p *parser) file() {
 		if first.is("DROP", "GRANT", "REVOKE", "ALTER", "TRUNCATE", "RENAME", "BEGIN", "DECLARE", "INSERT", "UPDATE", "DELETE", "EXECUTE", "EXEC", "CALL") {
 			code = "forbidden_statement"
 		}
-		p.fail(first, code, "the file starts with CREATE FUNCTION")
+		p.fail(first, code, "the file starts with CREATE "+kind)
 	}
 	p.next()
 	if t := p.peek(); t.is("OR") {
 		p.fail(t, "or_replace", "use plain CREATE. dbark never replaces an object")
 	}
-	if t := p.peek(); !t.is("FUNCTION") {
-		p.fail(t, "object_kind", "the planned object is a function")
+	if t := p.peek(); !t.is(kind) {
+		p.fail(t, "object_kind", "expected "+kind+" for the planned object")
 	}
 	p.next()
-	p.function()
+	p.routineBody()
 	for p.accept(";") { // also accept a missing or repeated terminator
 	}
 	if t := p.peek(); t.kind != eof {
@@ -182,7 +186,7 @@ func (p *parser) file() {
 	}
 }
 
-func (p *parser) function() {
+func (p *parser) routineBody() {
 	target := p.in.Context.Target
 	name := p.name()
 	if p.peek().is(".") {
@@ -193,18 +197,20 @@ func (p *parser) function() {
 	}
 	p.scopes = []map[string]local{{}}
 	p.parameters(target)
-	if !p.accept("RETURN", "RETURNS") {
-		p.fail(p.peek(), "syntax", "expected RETURN")
-	}
-	at := p.peek()
-	if got := p.typeName(); target.Returns == nil || got != target.Returns.Type {
-		p.report(at, "return_type", "the planned type is "+returnType(target))
-	}
-	if t := p.peek(); t.is("DETERMINISTIC") {
-		if v := p.in.Context.Source.Volatility; v == nil || !v.Deterministic {
-			p.report(t, "deterministic_not_declared", "the source function is not deterministic")
+	if !p.procedure() {
+		if !p.accept("RETURN", "RETURNS") {
+			p.fail(p.peek(), "syntax", "expected RETURN")
 		}
-		p.next()
+		at := p.peek()
+		if got := p.typeName(); target.Returns == nil || got != target.Returns.Type {
+			p.report(at, "return_type", "the planned type is "+returnType(target))
+		}
+		if t := p.peek(); t.is("DETERMINISTIC") {
+			if v := p.in.Context.Source.Volatility; v == nil || !v.Deterministic {
+				p.report(t, "deterministic_not_declared", "the source function is not deterministic")
+			}
+			p.next()
+		}
 	}
 	if t := p.peek(); t.is("AUTHID") {
 		p.fail(t, "security_clause", "the security context is fixed by the migration")
@@ -215,7 +221,7 @@ func (p *parser) function() {
 	p.scopes = append(p.scopes, map[string]local{})
 	p.declarations()
 	begin := p.expect("BEGIN")
-	if !p.body(begin) {
+	if !p.body(begin) && !p.procedure() {
 		p.report(begin, "missing_return", "every path must end in RETURN or RAISE")
 	}
 	if t := p.peek(); p.isName(t) {
@@ -237,12 +243,14 @@ func (p *parser) parameters(target progctx.Target) {
 	if p.accept("(") {
 		for {
 			name := p.name()
-			if t := p.peek(); t.is("IN") {
-				p.next()
-			}
-			if t := p.peek(); t.is("OUT") {
-				p.report(t, "parameter_mode", "a function takes input parameters only")
-				p.next()
+			mode := "in"
+			dir := p.peek()
+			in := p.accept("IN")
+			if p.accept("OUT") {
+				mode = "out"
+				if in {
+					mode = "inout"
+				}
 			}
 			at := p.peek()
 			got := p.typeName()
@@ -259,6 +267,9 @@ func (p *parser) parameters(target progctx.Target) {
 				p.report(name, "parameter_count", strconv.Itoa(len(target.Parameters))+" parameters are planned")
 			} else {
 				want := target.Parameters[n]
+				if mode != "in" && !p.procedure() || p.procedure() && mode != want.Mode {
+					p.report(dir, "parameter_mode", "keep IN and IN OUT as planned")
+				}
 				if p.fold(name) != want.Name {
 					p.report(name, "parameter_name", "the planned name is "+want.Name)
 				}
@@ -537,6 +548,21 @@ func (p *parser) skip() {
 
 func (p *parser) statement() bool {
 	t := p.peek()
+	if p.procedure() {
+		switch {
+		case t.is("INSERT", "UPDATE", "DELETE"):
+			p.write()
+			return false
+		case t.is("COMMIT", "ROLLBACK"):
+			p.next()
+			p.expect(";")
+			return false
+		case t.is("RETURN"):
+			p.next()
+			p.expect(";")
+			return true
+		}
+	}
 	if code, ok := forbidden[t.key]; ok && t.kind == word {
 		p.report(t, code, forbiddenHints[t.key])
 		p.skip()

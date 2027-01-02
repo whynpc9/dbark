@@ -38,7 +38,14 @@ func (s *server) add(kind, name string) {
 	s.objects = append(s.objects, Physical{Name: name, Kind: kind, ID: s.next, Valid: true})
 }
 
-func (s *server) CreateTable(_ context.Context, ddl string) error { s.add(Table, ddl[:1]); return nil }
+func (s *server) CreateTable(_ context.Context, ddl string) error {
+	name := ddl[:1]
+	if strings.HasPrefix(ddl, "CREATE GLOBAL TEMPORARY TABLE ") {
+		name = strings.Fields(ddl)[4]
+	}
+	s.add(Table, name)
+	return nil
+}
 
 func (s *server) Create(context.Context, string) (bool, error) {
 	if s.create != nil {

@@ -13,12 +13,12 @@ import (
 )
 
 // CompileVersion covers the report format and the meaning of a pass.
-const CompileVersion = 1
+const CompileVersion = 2
 
 // Physical is one object that the server lists in the sandbox namespace.
 type Physical struct {
 	Name  string
-	Kind  string // Table, Function or the server's own word
+	Kind  string // Table, Function, Procedure or the server's own word
 	ID    int64
 	Valid bool
 }
@@ -174,7 +174,7 @@ func (g *Registry) Compile(ctx context.Context, t Target, j Job) (Report, error)
 	c := j.Context
 	r := Report{FormatVersion: CompileVersion, Status: "compile_failed", StableID: c.StableID, Registration: g.Hash, TargetSHA256: sum,
 		Findings: []lint.Finding{}, Diagnostics: []Diagnostic{}}
-	if c.ProfileID != g.ProfileID {
+	if c.ProfileID != g.ProfileID || !g.validTables(j) {
 		return r, artifact.ErrInvalid
 	}
 	if err := t.Check(ctx, g.Registration); err != nil {
@@ -212,7 +212,8 @@ func (g *Registry) Compile(ctx context.Context, t Target, j Job) (Report, error)
 			return r, err
 		}
 	}
-	record, err := g.put(Record{StableID: c.StableID, Kind: Function, Name: c.Target.Name, SQLSHA256: sum})
+	kind := routineKind(c)
+	record, err := g.put(Record{StableID: c.StableID, Kind: kind, Name: c.Target.Name, SQLSHA256: sum})
 	if err != nil {
 		return r, err
 	}
@@ -223,6 +224,7 @@ func (g *Registry) Compile(ctx context.Context, t Target, j Job) (Report, error)
 		return r, errors.Join(ErrUnknown, err)
 	}
 	if refused != nil {
+		refused.Message = ""
 		r.Diagnostics = append(r.Diagnostics, *refused)
 		r.Findings = append(r.Findings, lint.Finding{Code: "server_error_" + refused.Code, File: j.File, Line: refused.Line, Column: refused.Column})
 	}
@@ -230,7 +232,7 @@ func (g *Registry) Compile(ctx context.Context, t Target, j Job) (Report, error)
 	if err != nil {
 		return r, errors.Join(ErrUnknown, err)
 	}
-	i := slices.IndexFunc(list, func(p Physical) bool { return p.Name == c.Target.Name && p.Kind == Function })
+	i := slices.IndexFunc(list, func(p Physical) bool { return p.Name == c.Target.Name && p.Kind == kind })
 	if i < 0 {
 		if err := g.forget(c.StableID); err != nil {
 			return r, err
@@ -256,6 +258,7 @@ func (g *Registry) Compile(ctx context.Context, t Target, j Job) (Report, error)
 		}
 		f := lint.Finding{Code: "object_invalid", File: j.File}
 		if d != nil {
+			d.Message = ""
 			r.Diagnostics = append(r.Diagnostics, *d)
 			f.Line, f.Column, f.Hint = d.Line, d.Column, "server error "+d.Code
 		}
@@ -276,6 +279,13 @@ func (g *Registry) Compile(ctx context.Context, t Target, j Job) (Report, error)
 	return r, nil
 }
 
+func routineKind(c progctx.Context) string {
+	if c.Target.Kind == Procedure {
+		return Procedure
+	}
+	return Function
+}
+
 // judge compares the stored object with the planned one.
 func judge(c progctx.Context, namespace string, b Readback) []string {
 	var out []string
@@ -285,7 +295,11 @@ func judge(c progctx.Context, namespace string, b Readback) []string {
 	if !b.SourceStored {
 		out = append(out, "stored_source_differs")
 	}
-	same := c.Target.Returns != nil && b.Returns != nil && b.Returns.Type == c.Target.Returns.Type && len(b.Arguments) == len(c.Target.Parameters)
+	same := c.Target.Returns != nil && b.Returns != nil && b.Returns.Type == c.Target.Returns.Type
+	if routineKind(c) == Procedure {
+		same = c.Target.Returns == nil && b.Returns == nil
+	}
+	same = same && len(b.Arguments) == len(c.Target.Parameters)
 	for i := 0; same && i < len(b.Arguments); i++ {
 		want := c.Target.Parameters[i]
 		same = b.Arguments[i].Name == want.Name && b.Arguments[i].Type == want.Type && b.Arguments[i].Mode == want.Mode

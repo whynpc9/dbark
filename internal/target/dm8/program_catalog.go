@@ -45,7 +45,7 @@ func programSQL(u deploy.Unit, raw []byte, mark string) (string, string, error) 
 		return "", "", artifact.ErrInvalid
 	}
 	sent := string(raw[:len(raw)-len(tail)]) + " /*dbark_prog_" + mark + "*/" + tail
-	return sent, artifact.SHA256([]byte(afterFunction(sent))), nil
+	return sent, artifact.SHA256([]byte(afterRoutine(sent, sandbox.Function))), nil
 }
 
 type programStep struct {
@@ -102,7 +102,7 @@ func (m *migration) observeProgram(ctx context.Context, u deploy.Unit, s program
 	if s.state == "PENDING" || s.state == "" || id <= 0 || kind != "FUNCTION" || status != "VALID" || s.physical.Valid && s.physical.Int64 != id {
 		return 0, deploy.ErrConflict
 	}
-	r, err := readFunction(ctx, m.control, sandbox.Physical{Name: u.Name, ID: id, Kind: sandbox.Function, Valid: true}, m.programs.Statements[u.StableID].SourceHash)
+	r, err := readRoutine(ctx, m.control, sandbox.Physical{Name: u.Name, ID: id, Kind: sandbox.Function, Valid: true}, m.programs.Statements[u.StableID].SourceHash)
 	if err != nil {
 		return 0, errors.Join(load.ErrUnknown, err)
 	}
