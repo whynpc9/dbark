@@ -2,9 +2,11 @@ package progbench
 
 import (
 	"os"
+	"strconv"
 	"testing"
 
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/prog/difftest"
 )
 
 // Unit inputs only. The real runner separately invokes the CLI executable
@@ -26,6 +28,10 @@ func TestBuildIdentity(t *testing.T) {
 	if err != nil || build.Version != "dev" || build.BinaryHash != artifact.SHA256(b) || len(build.Revision) != 40 || build.Platform != "linux/amd64" {
 		t.Fatal("lost development build identity")
 	}
+	if build.Protocols["prog_test"] != difftest.ReportVersion ||
+		build.Comparison != "prog_difftest_v"+strconv.Itoa(build.Protocols["prog_difftest_rules"]) {
+		t.Fatal("lost the independent report format or comparison rules")
+	}
 	wire["version"] = "v1.0.0-rc.1"
 	release, err := read()
 	if err != nil || release.Version != wire["version"] || release.Revision != build.Revision {
@@ -38,6 +44,11 @@ func TestBuildIdentity(t *testing.T) {
 		}
 		versions[k] = v
 	}
+	delete(versions, "prog_difftest_rules")
+	if _, err := read(); err == nil {
+		t.Fatal("accepted a report format without its comparison rules")
+	}
+	versions["prog_difftest_rules"] = difftest.RulesVersion
 	wire["adapters"] = []string{"other"}
 	if _, err := read(); err == nil {
 		t.Fatal("accepted a missing adapter")

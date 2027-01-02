@@ -70,7 +70,8 @@ func protocols() map[string]int {
 		"prog_workspace": workspace.FormatVersion, "prog_context": progctx.FormatVersion,
 		"prog_lint": lint.ReportVersion, "prog_compile": sandbox.CompileVersion, "prog_sandbox": sandbox.RegistryVersion,
 		"prog_scalar_case": difftest.ScalarCaseVersion, "prog_procedure_case": difftest.ProcedureCaseVersion,
-		"prog_trigger_case": difftest.TriggerCaseVersion, "prog_test": difftest.ReportVersion,
+		"prog_trigger_case": difftest.TriggerCaseVersion,
+		"prog_test":         difftest.ReportVersion, "prog_difftest_rules": difftest.RulesVersion,
 		"prog_disposition": disposition.FormatVersion, "prog_difference_catalog": disposition.CatalogVersion,
 		"prog_review": review.DocumentVersion,
 	}
