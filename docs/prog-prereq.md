@@ -27,7 +27,11 @@ dbark prog twin init --config migration.yaml
 
 写入 `target.sql` 时，依据[达梦建表使用说明第 11 条](https://eco.dameng.com/document/dm/zh-cn/pm/definition-statement.html)和[存储函数语法与例 2](https://eco.dameng.com/document/dm/zh-cn/pm/dm8_sql-definition-deletion.html)选择声明。DEFAULT 需要在函数名之后、参数列表之前写 `FOR CALCULATE`。生成列需要在返回类型后写 `DETERMINISTIC`，且源端目录要能证明函数确定性。如果两处同时调用同一函数，就要同时满足这两个条件。只允许普通 `CREATE FUNCTION`。部署时仅插入运行归属注释，不会补写修饰符。
 
-按[程序工作流](prog.md)依次完成译文、用例、静态检查、沙箱编译回读和双侧差分测试。所有被调用的函数都要单独[审阅并批准](prog-deploy.md#批准一个对象)。批准绑定程序运行、**不含前置包的草案**、定义、目标代码、上下文、测试和能力档案。改动映射、排除、结构审批、源清单或档案后，需要重新取得草案摘要并重建相关工作区和批准。
+按[程序工作流](prog.md)依次完成译文、用例、静态检查、沙箱编译回读和双侧差分测试。上例使用孪生库。没有孪生库时，只有符合[生产源只读测试](prog-readonly.md)条件的函数可以省略 `prog twin init`。此时操作员必须先逐个取得只读授权，测试和批准回放时都明确选择 `--production-readonly`。打包和规划只核验证据，不再调用源函数。
+
+所有可达的用户函数都要单独[审阅并批准](prog-deploy.md#批准一个对象)。批准绑定程序运行、**不含前置包的草案**、定义、目标代码、上下文、测试和能力档案。改动映射、排除、结构审批、源清单或档案后，需要重新取得草案摘要并重建相关工作区和批准。
+
+工作区的审阅、签名和逐项决定沿用[程序发布规则](prog-procedures.md)。`units[].release_conditions` 中的 `verification_mode` 必须是 `tested`。人工测试策略或孪生库实测差异须逐项批准，其决定摘要和实际适用的差异编号一同进入包摘要。只读路径不接受这些例外。缺少对应的实测用例、确认过期、仅有单侧诊断或签署了 `compiled_only` 都不能解除 F09。
 
 由操作员提供 `security.encryption_key_env` 指定的迁移密钥。签名批准还要从独立渠道取得审批人公钥指纹。两次命令都要逐个传入可信指纹。全部使用终端批准时，两次均省略 `--trusted-signer`。
 
@@ -57,7 +61,7 @@ dbark plan --config migration.yaml --inventory work/inventory.json --out work/pl
 - `apply` 先核对目标身份、权限及命名空间锁。控制表存在之前，运行目录的 `bootstrap.json` 记录每项函数的 `PENDING → INTENT → EXPECTED`。只有已写入意图、目录中仍不存在的函数才可创建。前置阶段只发普通 `CREATE FUNCTION`，绝不覆盖或删除同名对象。
 - 每步回读运行标记、原文摘要、有效状态、物理编号、签名和依赖。只有全部确认后才建控制表。按同一数据 `run_id` 把已确认的函数步骤和后续数据 DDL 意图在同一事务写入 `DDL_STEPS`。函数的 `step_id` 为源对象 `stable_id`。
 - 进程中断或回包丢失时，保留整个运行目录。确认原控制器退出后执行 `dbark resume --run-dir work/run`。离线时另给 `--package work/package`。只在本次运行的意图和标记均相符时补登旧实体。遇到同名外来对象、身份或内容变化须停下核查。不要改用新运行接管或手动编辑账本。
-- 执行 `dbark verify --run-dir work/run --level full`，离线时仍给同一个包。核对 `verify.json` 中的 `prerequisites.prog_plan_hash` 和 `prerequisites.objects`。它们单列前置函数。数据范围报告仍保留已批准的排除，`programmability` 继续用于[全量校验后部署](prog-deploy.md)的对象。`migrated_verified` 表示已通过批准的用例和声明覆盖要求，并通过本次目录和数据复核。
+- 执行 `dbark verify --run-dir work/run --level full`，离线时仍给同一个包。核对 `verify.json` 中的 `prerequisites.prog_plan_hash` 和 `prerequisites.objects`。它们单列前置函数、测试方式、差异目录版本及已批准差异，`compiled_only` 列表必须为空。数据范围报告仍保留已批准的排除，`programmability` 继续用于[全量校验后部署](prog-deploy.md)的对象。`migrated_verified` 表示已通过批准的用例和声明覆盖要求，并通过本次目录和数据复核。
 
 ## 支持边界
 
@@ -75,5 +79,6 @@ dbark plan --config migration.yaml --inventory work/inventory.json --out work/pl
 `dbark version --verbose` 单列 `prog_prereq=1`、`prereq_inventory=8`、`prereq_plan=15` 和 `prereq_verify=10`。
 
 - SQL Server → DM8 只有保留了调用的清单才使用 v8 和计划 v15。视图调用语法为 `view_subset_v1_prereq_v1`。不提供包时所需调用仍受阻。无此类调用的清单和计划继续使用 v5、v10，其他线路保持原格式。旧运行重放原语法，不就地改写已批准工件。
-- 不带包的 v15 草案在程序工作区采用 `prog_lint_dm8_prereq_v1`，纳入上下文与检查输入。修饰符连同原文经静态检查、沙箱编译、目录回读、测试和审批，`for_calculate` 与 `deterministic` 分别进入包摘要。其他工作区仍采用 `prog_lint_dm8_v3`。
-- 仅带包的运行有 `bootstrap.json` 的可选 `prerequisites` 子记录 v1 和全量校验报告 v10。普通报告仍写 v9。工作区、审批、普通程序包、封存 v6、封存包 v1、数据运行 v1 和恢复绑定 v3 的协议保持不变。旧工具不能处理含新清单、计划、启动记录或报告的运行。重新规划时从新盘点开始。
+- 不带包的 v15 草案在程序工作区采用 `prog_lint_dm8_prereq_v1`，纳入上下文与检查输入。修饰符连同原文经静态检查、沙箱编译、目录回读、测试和审批，`for_calculate` 与 `deterministic` 分别进入包摘要。其他工作区仍采用 `prog_lint_dm8_v5`。
+- 沿用工作区 v6、上下文 v5、编译与沙箱登记 v3、审阅和批准 v4、双侧测试报告 v4、测试规则 `prog_difftest_v5`、处置 v2、差异目录 v3、逐项决定 v1。单独的只读授权为 v1，规则为 `prog_readonly_v3`。旧版或失效的证据不能拼入前置包，须从相应门禁重新执行。
+- 仅带包的运行有 `bootstrap.json` 的可选 `prerequisites` 子记录 v1 和全量校验报告 v10。普通报告仍写 v9。普通程序计划、部署证明与报告 v3，以及封存 v6、封存包 v1、数据运行 v1 和恢复绑定 v3 的协议保持不变。旧工具不能处理含新清单、计划、启动记录或报告的运行。重新规划时从新盘点开始。

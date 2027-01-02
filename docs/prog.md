@@ -377,11 +377,14 @@ dbark prog test 对象 --config migration.yaml --side source
 | `prog_difftest_rules` | 5 | 触发器按同次 DML 的结构化错误、通知和回滚见证判定。格式 4 不变，规则 v4 的报告即使重算哈希也不能通过 v5 复核。 |
 | `prog_status` | 3 | 保留逐项确认、仅编译清单和未决项。 |
 | `prog_plan`、`prog_deployment`、`prog_report` | 3 | 旧程序部署须用原版本及凭证完成。新部署须重新打包，禁止跨版本替换账本步骤。 |
-| 数据计划和复核 | 10、9 | 本线路普通数据计划不变。触发器延期使用可选 `deferred_triggers` 版本 1，复核中可选 `programmability` 使用版本 3。保留纯数据报告的原兼容条件，版本 8 及更早不能携带程序结论。详见[旧计划与新准入](../evidence/programmability/triggers.md#版本和旧计划)。 |
+| 前置包和关联的数据清单、计划、复核 | 1、8、15、10 | [前置包兼容说明](prog-prereq.md#格式兼容)，触发器延期仍需独立批准。 |
+| 普通数据计划和复核 | 10、9 | 本线路普通数据计划不变。触发器延期使用可选 `deferred_triggers` 版本 1，复核中可选 `programmability` 使用版本 3。保留纯数据报告的原兼容条件，版本 8 及更早不能携带程序结论。详见[旧计划与新准入](../evidence/programmability/triggers.md#版本和旧计划)。 |
 
 分诊文件仍为 1，规则为 `prog_triage_v2`。重新盘点、分诊触发器并按新上下文重跑 `prog_lint_dm8_v5` 和 `prog_difftest_v5`。仅测试规则变化时，原来的 `tested` 退回 `compiled`。已批准对象的任意审批输入变化都会使批准失效，退回 `drafting`。未知字段、未知版本和未批准差异不予采信。
 
 扫描规则 `prog_secret_scan_v1` 及只读规则 `prog_readonly_v3` 保持原判定。只读规则 v3 允许不读取表或视图的 SQL Server 局部变量赋值，拒绝在入口函数或任何被调函数中读取 `@@` 全局变量。v1 和 v2 的只读授权须重新签发，相关测试和审批须重做。只读执行仍限符合条件的函数。
+
+配置的 `format_version` 仍为 1，`programs` 和其中的 `twin` 均为可选。旧版本程序会拒绝不认识的段。SQL Server → DM8 保留函数调用时，清单用 v8、数据计划用 v15。前置包 v1 参与 `plan_hash`，含包的复核报告用 v10。其他数据迁移格式保持不变，详见[前置包兼容说明](prog-prereq.md#格式兼容)。
 
 ## 实测范围
 
@@ -394,6 +397,7 @@ make integration-prog-privacy
 make integration-prog-test
 make integration-prog-procedures
 make integration-prog-triggers
+make integration-prog-prereq
 make integration-prog-readonly
 make integration-prog-deploy
 ```

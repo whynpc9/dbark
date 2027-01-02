@@ -250,8 +250,10 @@ func transferError(log io.Writer, err error, fallback int) int {
 		code, msg = Blocked, multiset.ErrBudget.Error()
 	case errors.Is(err, deploy.ErrPrivilege):
 		code, msg = Blocked, deploy.ErrPrivilege.Error()
+	case errors.Is(err, deploy.ErrNotReady):
+		code, msg = Blocked, "prerequisite functions require an exclusive target namespace"
 	case errors.Is(err, deploy.ErrAbsent):
-		code, msg = Blocked, "prerequisite function absent after creation. Check privileges and resume the same run"
+		code, msg = Recoverable, "prerequisite function absent after creation. Check privileges and resume the same run"
 	case errors.Is(err, load.ErrViewPrivilege):
 		code, msg = Blocked, load.ErrViewPrivilege.Error()
 	case errors.Is(err, load.ErrViewPreflight):

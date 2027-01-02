@@ -15,6 +15,7 @@ import (
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/prog/bundle"
 	"github.com/whynpc9/dbark/internal/prog/deploy"
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
 	"github.com/whynpc9/dbark/internal/structure"
 	"github.com/whynpc9/dbark/internal/verify"
@@ -57,7 +58,7 @@ func (f *programFixture) prerequisiteDraft(t *testing.T, object, body string) st
 	t.Helper()
 	cases := []corpusCase{{"null", "call: {arguments: {x: null}}\ncovers: [$0]"}, {"positive", "call: {arguments: {x: 7}}\ncovers: [$1]"}, {"negative", "call: {arguments: {x: -1}}\ncovers: [$1]"}}
 	f.a.Write(t, object, "tests/cases.yaml", suiteText(object, f.branches(t, object), cases))
-	f.a.Write(t, object, "disposition.json", `{"format_version":1,"strategy":"translate","differences":[]}`)
+	f.a.Write(t, object, "disposition.json", `{"format_version":2,"strategy":"translate","reason":"checked integer contract","differences":[]}`)
 	f.a.Write(t, object, "notes.md", "self-reported-marker")
 	f.a.Write(t, object, "provenance.json", `{"format_version":1,"agent":"scripted","model":"none","skill_version":"fixture","iterations":1}`)
 	f.compile(t, object, body)
@@ -96,6 +97,13 @@ func TestPrereqSQLServerDM8(t *testing.T) {
 		f.run(t, 0, "approve", object, "--approver", "operator", "--expected-review-hash", hash, "--signing-key", f.key)
 	}
 	approve(totalName, f.prerequisiteDraft(t, totalName, strings.ReplaceAll(strings.ReplaceAll(prereqSQL, "fn_net", "fn_total"), " DETERMINISTIC", "")))
+	// A genuine approval for the exact function can waive testing for
+	// after-full deployment. It cannot unlock any data dependency.
+	f.compile(t, netName, prereqSQL)
+	confirmConsent(t, f.diffRun, netName, 0, "未经差分测试 [dbo].[fn_net]\n", "--compiled-only")
+	f.approveUntested(t, netName)
+	f.operator(t, 7, "bundle", "--prereq", "--trusted-signer", f.signer)
+	t.Log("signed compiled-only waiver rejected for the required function")
 	hash := f.prerequisiteDraft(t, netName, strings.Replace(prereqSQL, " FOR CALCULATE", "", 1))
 	f.operator(t, 7, "bundle", "--prereq", "--trusted-signer", f.signer)
 	approve(netName, hash)
@@ -128,7 +136,7 @@ func TestPrereqSQLServerDM8(t *testing.T) {
 	raw := readFile(t, m.file("prog/prog-plan.json"))
 	m.safe(t, raw)
 	var b bundle.Prerequisites
-	if artifact.Decode([]byte(raw), &b) != nil || b.Hash != h || plain == h || !slices.Equal(b.DAG, []string{id}) || len(b.Units) != 1 || !b.Units[0].Deterministic || !b.Units[0].ForCalculate || b.BasePlanHash != base || pack() != h || raw != readFile(t, m.file("prog/prog-plan.json")) {
+	if artifact.Decode([]byte(raw), &b) != nil || b.Hash != h || plain == h || !slices.Equal(b.DAG, []string{id}) || len(b.Units) != 1 || b.Units[0].Conditions.Mode != disposition.Tested || !b.Units[0].Conditions.Valid() || !b.Units[0].Deterministic || !b.Units[0].ForCalculate || b.BasePlanHash != base || pack() != h || raw != readFile(t, m.file("prog/prog-plan.json")) {
 		t.Fatal("unstable or overbroad prerequisites")
 	}
 	m.cli(t, 2, "plan", "--config", "migration.yaml", "--inventory", "inv.json", "--out", "unconfirmed", "--prereq", "prog/prog-plan.json")
@@ -244,10 +252,16 @@ func TestPrereqSQLServerDM8(t *testing.T) {
 	f.pauseCommand(t, "after_prereq_create_"+id, nil, -1, resume...)
 	f.dm.AssertSQL(t, `EXISTS(SELECT 1 FROM DBA_OBJECTS WHERE OWNER='DBARK_PROBE' AND OBJECT_TYPE='FUNCTION' AND OBJECT_NAME='fn_net') AND NOT EXISTS(SELECT 1 FROM DBA_OBJECTS WHERE OWNER='DBARK_PROBE' AND OBJECT_TYPE='TABLE')`)
 	f.dm.Admin(t, `CREATE TABLE DBARK_BUSINESS.PREREQ_ID AS SELECT OBJECT_ID FROM DBA_OBJECTS WHERE OWNER='DBARK_PROBE' AND OBJECT_NAME='fn_net';`)
+	f.dm.Admin(t, `GRANT EXECUTE ON DBARK_PROBE."fn_net" TO DBARK_BUSINESS;`)
+	m.cli(t, 3, resume...)
+	f.dm.AssertSQL(t, `NOT EXISTS(SELECT 1 FROM DBA_OBJECTS WHERE OWNER='DBARK_PROBE' AND OBJECT_TYPE='TABLE')`)
+	f.dm.Admin(t, `REVOKE EXECUTE ON DBARK_PROBE."fn_net" FROM DBARK_BUSINESS;`)
 	m.cli(t, 0, resume...)
 	f.dm.AssertSQL(t, `EXISTS(SELECT 1 FROM DBARK_PROBE.DDL_STEPS S JOIN DBARK_PROBE.MIGRATION_JOBS J ON J.OWNER_RUN_ID=S.RUN_ID JOIN DBARK_BUSINESS.PREREQ_ID I ON I.OBJECT_ID=S.PHYSICAL_ID WHERE S.STEP_ID='`+id+`' AND S.STEP_STATE='EXPECTED')`)
 	r := m.verify(t, 0)
-	if r.FormatVersion != verify.PrereqVersion || r.Prerequisites == nil || r.Prerequisites.PlanHash != h || len(r.Prerequisites.Objects) != 1 || r.Prerequisites.Objects[0].Final != deploy.Verified || r.Views.ResultValidated != "passed" || r.Constraints != "validated" || !r.Coverage.ExactTargetScope {
+	if r.FormatVersion != verify.PrereqVersion || r.Prerequisites == nil || r.Prerequisites.PlanHash != h || len(r.Prerequisites.Objects) != 1 || r.Prerequisites.Objects[0].Final != deploy.Verified ||
+		r.Prerequisites.Objects[0].Mode != disposition.Tested || r.Prerequisites.Objects[0].CatalogVersion != disposition.CatalogVersion ||
+		r.Prerequisites.CompiledOnly == nil || len(r.Prerequisites.CompiledOnly) != 0 || r.Views.ResultValidated != "passed" || r.Constraints != "validated" || !r.Coverage.ExactTargetScope {
 		t.Fatal("prerequisite verification incomplete")
 	}
 	t.Log("run reconciled the original function before the control tables and passed full verification")
