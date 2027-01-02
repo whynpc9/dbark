@@ -76,15 +76,65 @@ func (d connector) Connect(ctx context.Context) (driver.Conn, error) {
 	return &connection{conn, socket}, nil
 }
 
-// The pinned v1.8.23 driver ignores positive response codes and -7036
-// (rowset size exceeded) before constructing database/sql results. Check
-// the fixed header on the DM side of the verified gateway. Never buffer or
-// log the payload. A warning during COMMIT must remain an unknown outcome.
-type checkedResponses struct {
-	net.Conn
+// frames follows the fixed 64-byte headers of one direction of the stream.
+// It never buffers or logs the payload.
+type frames struct {
 	header [64]byte
 	have   int
 	body   uint32
+}
+
+func (f *frames) command() uint16 { return binary.LittleEndian.Uint16(f.header[4:6]) }
+func (f *frames) code() int32     { return int32(binary.LittleEndian.Uint32(f.header[10:14])) }
+
+// position is the first wanted row of a fetch request, or the total row
+// count in its response.
+func (f *frames) position() uint64 { return binary.LittleEndian.Uint64(f.header[20:28]) }
+
+// Data can end anywhere in a header or span several messages. Stop at the
+// first header that check refuses.
+func (f *frames) accept(p []byte, check func() bool) bool {
+	for len(p) > 0 {
+		if f.body > 0 {
+			n := min(uint64(f.body), uint64(len(p)))
+			p = p[n:]
+			f.body -= uint32(n)
+			continue
+		}
+		n := copy(f.header[f.have:], p)
+		p = p[n:]
+		f.have += n
+		if f.have == len(f.header) {
+			f.have = 0
+			f.body = binary.LittleEndian.Uint32(f.header[6:10])
+			if int32(f.body) < 0 || !check() {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// The pinned v1.8.23 driver ignores positive response codes and -7036
+// (rowset size exceeded) before constructing database/sql results. Check
+// the fixed header on the DM side of the verified gateway. A warning during
+// COMMIT must remain an unknown outcome.
+type checkedResponses struct {
+	net.Conn
+	frames
+	request frames
+}
+
+const fetchRows = 7
+
+// A connection carries one request at a time. Remember its header before
+// the response can arrive.
+func (c *checkedResponses) Write(p []byte) (int, error) {
+	if !c.request.accept(p, func() bool { return true }) {
+		_ = c.Conn.Close()
+		return 0, target.ErrIncomplete
+	}
+	return c.Conn.Write(p)
 }
 
 func (c *checkedResponses) Read(p []byte) (int, error) {
@@ -96,30 +146,27 @@ func (c *checkedResponses) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// Reads can end anywhere in a header or span several responses.
 func (c *checkedResponses) accept(p []byte) bool {
-	for len(p) > 0 {
-		if c.body > 0 {
-			n := min(uint64(c.body), uint64(len(p)))
-			p = p[n:]
-			c.body -= uint32(n)
-			continue
+	return c.frames.accept(p, func() bool {
+		switch code := c.code(); code {
+		// 100 means no matching rows (also checked by RowsAffected).
+		// 111 means the result set has been fully fetched.
+		case 100, 111:
+			return true
+		case dm.EC_RN_EXCEED_ROWSET_SIZE.ErrCode:
+			return c.exhausted()
+		default:
+			return code <= 0
 		}
-		n := copy(c.header[c.have:], p)
-		p = p[n:]
-		c.have += n
-		if c.have == len(c.header) {
-			c.have = 0
-			c.body = binary.LittleEndian.Uint32(c.header[6:10])
-			code := int32(binary.LittleEndian.Uint32(c.header[10:14]))
-			// 100 means no matching rows (also checked by RowsAffected).
-			// 111 means the result set has been fully fetched.
-			if int32(c.body) < 0 || code > 0 && code != 100 && code != 111 || code == dm.EC_RN_EXCEED_ROWSET_SIZE.ErrCode {
-				return false
-			}
-		}
-	}
-	return true
+	})
+}
+
+// The first response holds at most 100 rows. When a result has exactly that
+// many, the driver does not know the total yet and fetches from row 100. The
+// server then answers -7036 without data. That is the end of the rows only
+// if its own total equals the number of rows already delivered.
+func (c *checkedResponses) exhausted() bool {
+	return c.request.command() == fetchRows && c.body == 0 && c.position() == c.request.position()
 }
 
 // Bound a silent endpoint even during handshake, row iteration and COMMIT,

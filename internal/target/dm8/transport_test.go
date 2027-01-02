@@ -44,6 +44,39 @@ func TestDMResponseWarnings(t *testing.T) {
 			}
 		}
 	}
+	// Only an empty answer to a fetch from the reported total ends the rows.
+	message := func(command uint16, code int32, position uint64, data []byte) []byte {
+		b := frame(code, data)
+		binary.LittleEndian.PutUint16(b[4:6], command)
+		binary.LittleEndian.PutUint64(b[20:28], position)
+		return b
+	}
+	for _, tc := range []struct {
+		name     string
+		request  []byte
+		response []byte
+		want     bool
+	}{
+		{"end of rows", message(fetchRows, 0, 100, nil), message(187, -7036, 100, nil), true},
+		{"after a statement with a body", slices.Concat(message(5, 0, 1, []byte("SELECT")), message(fetchRows, 0, 100, nil)), message(187, -7036, 100, nil), true},
+		{"rows remain", message(fetchRows, 0, 100, nil), message(187, -7036, 101, nil), false},
+		{"rows disappeared", message(fetchRows, 0, 100, nil), message(187, -7036, 99, nil), false},
+		{"unexpected data", message(fetchRows, 0, 100, nil), message(187, -7036, 100, []byte("x")), false},
+		{"not a fetch", message(5, 0, 100, nil), message(187, -7036, 100, nil), false},
+		{"fetch was not the last request", slices.Concat(message(fetchRows, 0, 100, nil), message(5, 0, 100, nil)), message(187, -7036, 100, nil), false},
+		{"warning on a fetch", message(fetchRows, 0, 100, nil), message(187, 121, 100, nil), false},
+	} {
+		for split := range tc.request {
+			var c checkedResponses
+			always := func() bool { return true }
+			if !c.request.accept(tc.request[:split], always) || !c.request.accept(tc.request[split:], always) {
+				t.Fatal("rejected request", tc.name)
+			}
+			if c.accept(tc.response) != tc.want {
+				t.Fatal("wrong end of rows", tc.name, split)
+			}
+		}
+	}
 	left, right := net.Pipe()
 	defer right.Close()
 	checked := &checkedResponses{Conn: left}
