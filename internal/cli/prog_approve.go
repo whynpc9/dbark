@@ -31,22 +31,28 @@ func progApprove(c *progCall) int {
 		fmt.Fprintln(c.stderr, "approval needs a terminal or a restricted signing key and the reviewed digest")
 		return Usage
 	}
+	if *keyFile == "" {
+		// Never hold a queue, object or sandbox lock while waiting for a
+		// person. Reopen and check this exact review under the replay locks.
+		s, shown, code := c.approvalInput(*expected)
+		if code != OK {
+			return code
+		}
+		s.Close()
+		c.locks.Release(locks.Root)
+		if !c.confirmReview(prompt, shown) {
+			return Usage
+		}
+		*expected = shown.ReviewHash
+	}
 	if err := c.lock(locks.Sandbox, locks.Exclusive); err != nil {
 		return c.fail(err, Unsafe)
 	}
-	s, err := c.open(c.objects[0])
-	if err != nil {
-		return c.fail(err, Unsafe)
+	s, d, code := c.approvalInput(*expected)
+	if code != OK {
+		return code
 	}
 	defer s.Close()
-	if s.space.State != workspace.Tested {
-		fmt.Fprintln(c.stderr, "only a tested object awaiting approval can be approved")
-		return Blocked
-	}
-	d, err := s.reviewed()
-	if err != nil || *expected != "" && *expected != d.ReviewHash {
-		return c.fail(artifact.ErrInvalid, Unsafe)
-	}
 	cfg, err := config.LoadTests(*path)
 	if err != nil {
 		fmt.Fprintln(c.stderr, err)
@@ -62,9 +68,6 @@ func progApprove(c *progCall) int {
 		key, err = review.ReadKey(*keyFile, s.root.FS())
 	} else {
 		method = review.Interactive
-		if !c.confirmReview(prompt, d) {
-			return Usage
-		}
 		key, err = review.TerminalKey(cfg.Security.EncryptionKeyEnv, s.root.RunID)
 	}
 	if err != nil {
@@ -98,6 +101,24 @@ func progApprove(c *progCall) int {
 		File   string `json:"approval_file"`
 	}{s.state("approved"), d.ReviewHash, r.SignerID(), method, workspace.ResultFile("approve")},
 		fmt.Sprintf("approved %s, signer %s", s.space.StableID, r.SignerID()), OK)
+}
+
+func (c *progCall) approvalInput(expected string) (*subject, review.Document, int) {
+	s, err := c.open(c.objects[0])
+	if err != nil {
+		return nil, review.Document{}, c.fail(err, Unsafe)
+	}
+	if s.space.State != workspace.Tested {
+		s.Close()
+		fmt.Fprintln(c.stderr, "only a tested object awaiting approval can be approved")
+		return nil, review.Document{}, Blocked
+	}
+	d, err := s.reviewed()
+	if err != nil || expected != "" && expected != d.ReviewHash {
+		s.Close()
+		return nil, review.Document{}, c.fail(artifact.ErrInvalid, Unsafe)
+	}
+	return s, d, OK
 }
 
 // The reviewed digest identifies every assertion including the waivers.

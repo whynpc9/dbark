@@ -52,7 +52,7 @@ func progReview(c *progCall) int {
 // whether those files exist, parse, or have changed since the review.
 func (s *subject) reviewDocument(audit bool) (review.Document, error) {
 	d := review.Document{Name: s.space.QualifiedName, Namespace: s.builder.plan.Target.Namespace, Context: s.context,
-		Target: string(s.target), Tests: map[string]string{}, Waivers: difftest.Waivers{}, Safety: s.reviewSafety()}
+		Target: string(s.target), TestFiles: map[string]string{}, Waivers: difftest.Waivers{}, Safety: s.reviewSafety()}
 	if s.oversize {
 		return d, workspace.ErrTooLarge
 	}
@@ -71,11 +71,11 @@ func (s *subject) reviewDocument(audit bool) (review.Document, error) {
 	if audit {
 		notes, err := s.space.Agent(workspace.NotesFile)
 		if err != nil {
-			return d, err
+			notes = []byte("代理说明不可读或超出限制。")
 		}
 		raw, err := s.space.Agent(workspace.ProvenanceFile)
 		if err != nil {
-			return d, err
+			raw = []byte("invalid")
 		}
 		d.Audit = review.SelfReport(notes, raw)
 	}
@@ -84,7 +84,7 @@ func (s *subject) reviewDocument(audit bool) (review.Document, error) {
 		return d, artifact.ErrInvalid
 	}
 	for file, raw := range tests.Files {
-		d.Tests[file] = string(raw)
+		d.TestFiles[file] = artifact.SHA256(raw)
 	}
 	raw, err := s.space.Waivers()
 	if err != nil {
@@ -146,7 +146,7 @@ func (s *subject) reports(d *review.Document) error {
 			return artifact.ErrInvalid
 		}
 		s.inputs[workspace.InResult] = r.ResultHash
-		d.Test = &r
+		d.Test = review.SummarizeTest(r)
 	}
 	return nil
 }
@@ -212,7 +212,7 @@ func (s *subject) tested(d review.Document) error {
 		d.Test == nil || !d.Test.Passed() || len(d.Test.Findings) > 0 || len(d.Test.Reasons) > 0 ||
 		d.Test.Coverage.Basis != difftest.Declared || d.Test.Coverage.Status != "complete" && d.Test.Coverage.Status != "waived" || len(d.Test.Coverage.Uncovered) > 0 ||
 		len(d.Test.Cases) == 0 || d.Test.Counts[string(difftest.Equal)] != len(d.Test.Cases) ||
-		slices.ContainsFunc(d.Test.Cases, func(k difftest.CaseResult) bool { return k.Verdict != difftest.Equal }) {
+		slices.ContainsFunc(d.Test.Cases, func(k review.TestCase) bool { return k.Verdict != difftest.Equal }) {
 		return artifact.ErrInvalid
 	}
 	entry, ok := s.registry.Objects[s.space.StableID]

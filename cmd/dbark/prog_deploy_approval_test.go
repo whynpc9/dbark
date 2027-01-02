@@ -12,6 +12,7 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/prog/deploy"
+	"github.com/whynpc9/dbark/internal/prog/difftest"
 	"github.com/whynpc9/dbark/internal/prog/review"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
 )
@@ -54,16 +55,22 @@ func (f *programFixture) review(t *testing.T, object string) review.Document {
 	raw, err := artifact.ReadPrivate(dir, workspace.ReviewFile, 32<<20)
 	var d review.Document
 	if err != nil || artifact.Decode(raw, &d) != nil || d.ReviewHash != v["review_hash"] || d.Source == "" || d.Target == "" || d.Test == nil || !d.Test.Passed() ||
-		d.Lint == nil || d.Compile == nil || !d.Compile.Passed() || len(d.Tests) == 0 || d.Audit.Origin != "self_reported" || d.Disposition.Strategy != "translate" || len(d.Risks) == 0 {
+		d.Lint == nil || d.Compile == nil || !d.Compile.Passed() || len(d.TestFiles) == 0 || d.Test.SourceSide != difftest.SourceTwin ||
+		d.Audit.Origin != "self_reported" || d.Disposition.Strategy != "translate" || len(d.Risks) == 0 {
 		t.Fatal("incomplete private report")
 	}
 	md, err := artifact.ReadPrivate(dir, workspace.ReviewMD, 32<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, part := range []string{"源端代码", "目标代码", "self_reported", "未覆盖分支", "风险", "差分结果", "静态检查", "目录回读", d.ReviewHash} {
+	for _, part := range []string{"源端代码", "目标代码", "self_reported", "未覆盖分支", "风险", "差分结果", "静态检查", "目录回读", "源端测试执行侧", difftest.SourceTwin, d.ReviewHash} {
 		if !strings.Contains(string(md), part) {
 			t.Fatal("review section missing")
+		}
+	}
+	for _, document := range []string{string(raw), string(md)} {
+		if strings.Contains(document, "call: {arguments:") || strings.Contains(document, "amount: 80") || strings.Contains(document, `"kind": "value"`) {
+			t.Fatal("review contained a fixture or observed value")
 		}
 	}
 	return d
@@ -104,6 +111,19 @@ func (f *programFixture) prepareApprovals(t *testing.T) {
 	}
 	f.terminal(t, 2, "name to approve: ", "wrong", "approve", netName, "--approver", "operator")
 	f.terminal(t, 2, "name to approve: ", d.Name+"\nwrong", "approve", netName, "--approver", "operator")
+	// Other commands can continue while a person reads the prompt. A
+	// successful answer does not authorize changes made during that time.
+	var restoreReview func()
+	changed := f.bin.RunTTYWith(t, f.dir, f.env, "name to approve: ", func() string {
+		f.operator(t, 0, "report", "--wait", "0s")
+		restoreReview = appendTo(t, filepath.Join(f.a.Workspace(t, netName), workspace.ReviewMD), "alteration")
+		return d.Name + "\n" + d.ReviewHash
+	}, "prog", "approve", netName, "--approver", "operator")
+	f.data.safe(t, changed.Stdout+changed.Stderr)
+	if restoreReview == nil || changed.Code != 7 {
+		t.Fatal("concurrent review change was not refused", changed.Code)
+	}
+	restoreReview()
 	// A terminal without the independent operator secret is insufficient.
 	out := f.bin.RunTTY(t, f.dir, f.a.Env, "name to approve: ", d.Name+"\n"+d.ReviewHash, "prog", "approve", netName, "--approver", "agent")
 	f.data.safe(t, out.Stdout+out.Stderr)

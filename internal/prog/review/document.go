@@ -72,8 +72,8 @@ type Document struct {
 	Safety        Safety            `json:"safety"`
 	Lint          *lint.Report      `json:"lint,omitempty"`
 	Compile       *sandbox.Report   `json:"compile,omitempty"`
-	Test          *difftest.Report  `json:"test,omitempty"`
-	Tests         map[string]string `json:"tests"`
+	Test          *TestSummary      `json:"test,omitempty"`
+	TestFiles     map[string]string `json:"test_file_sha256"`
 	Waivers       difftest.Waivers  `json:"waivers"`
 	Uncovered     []string          `json:"uncovered_branches"`
 	Risks         []string          `json:"risks"`

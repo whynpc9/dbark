@@ -3,8 +3,6 @@ package review
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 	"unicode"
 )
@@ -35,7 +33,7 @@ func block(b *strings.Builder, title, text string) {
 
 func (d Document) markdown() []byte {
 	var b strings.Builder
-	b.WriteString("# 程序迁移审阅包\n\n此文件含受限源码、用例和诊断。请在受控环境中审阅。\n")
+	b.WriteString("# 程序迁移审阅包\n\n此文件含受限源码和诊断。请在受控环境中审阅。\n")
 	fmt.Fprintf(&b, "\n审阅摘要 `%s`\n", d.ReviewHash)
 	block(&b, "对象及目标命名空间", d.Name+" → "+d.Namespace+"."+d.Context.Target.Quoted)
 	jsonBlock := func(title string, v any) {
@@ -55,10 +53,11 @@ func (d Document) markdown() []byte {
 	jsonBlock("逐项豁免", d.Waivers)
 	jsonBlock("静态检查", d.Lint)
 	jsonBlock("沙箱编译与目录回读", d.Compile)
-	jsonBlock("差分结果和声明覆盖", d.Test)
-	for _, name := range slices.Sorted(maps.Keys(d.Tests)) {
-		block(&b, "测试用例", name+"\n"+d.Tests[name])
+	if d.Test != nil {
+		block(&b, "源端测试执行侧", d.Test.SourceSide)
 	}
+	jsonBlock("差分结果和声明覆盖", d.Test)
+	jsonBlock("用例文件摘要（不含夹具和观测值）", d.TestFiles)
 	jsonBlock("批准所绑定的输入", d.Binding)
 	return []byte(b.String())
 }
