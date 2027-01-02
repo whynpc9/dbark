@@ -20,10 +20,13 @@ func (w *Workspace) Result(name string, dst any) error {
 
 // Review publishes both private views under the workspace journal.
 func (w *Workspace) Review(doc, markdown []byte) error {
+	if w.SamplesStale() {
+		return ErrStale
+	}
 	if len(doc) > catalog.MaxBytes || len(markdown) > catalog.MaxBytes {
 		return ErrTooLarge
 	}
-	return w.seal.commit(map[string][]byte{ReviewFile: doc, ReviewMD: markdown}, w.Meta)
+	return w.seal.commit(w.cleanupOrphanSample(map[string][]byte{ReviewFile: doc, ReviewMD: markdown}), w.Meta)
 }
 
 // A change observed after approval revokes every gate, even if the file

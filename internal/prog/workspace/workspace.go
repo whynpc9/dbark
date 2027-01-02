@@ -108,6 +108,11 @@ func (r *Root) Init(o inventory.Object, d Draft) (created bool, err error) {
 		return false, err
 	}
 	defer w.Close()
+	if w.ObjectDigest != digest {
+		// Once init has fetched the new source, an old lint input must not
+		// be mistaken for a request to initialize the workspace again.
+		w.Evidence = map[string]Evidence{}
+	}
 	keepSamples := w.ObjectDigest == digest && w.ActiveSampleApproval() != nil
 	if !keepSamples {
 		// Real sample approvals bind to both the source digest and bound plan.
@@ -358,7 +363,7 @@ func (w *Workspace) Record(name string, passed bool, in Inputs, report any) erro
 		// A failed rerun could otherwise discard the approval and leave
 		// earlier gates reusable. Rebuild all evidence after revocation.
 		w.State, w.Reason, w.Evidence = Drafting, name+"_changed", map[string]Evidence{}
-		return w.seal.commit(files, w.Meta)
+		return w.seal.commit(w.cleanupOrphanSample(files), w.Meta)
 	}
 	if w.State, w.Reason, err = w.current(in); err != nil {
 		return err
