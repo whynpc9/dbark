@@ -720,13 +720,18 @@ func (b *builder) with(i, j int, e *env) int {
 		}
 		i++
 	}
-	for i < j {
+	type cte struct {
+		name string
+		open int
+	}
+	var list []cte
+	// Under RECURSIVE a body may name a later sibling, so find them all first.
+	for more := true; more && i < j; {
 		parts, next := b.name(i, i+1)
 		if next == i {
 			b.problem("unrecognized_cte", i, i+1)
-			return i
+			break
 		}
-		name := b.fold(parts[0])
 		if i = next; b.is(i, "(") {
 			i = b.group(i, j)
 		}
@@ -738,23 +743,38 @@ func (b *builder) with(i, j int, e *env) int {
 		}
 		if i >= j || !b.is(i, "(") {
 			b.problem("unrecognized_cte", i, i+1)
-			return i
+			break
 		}
-		body := e.inner()
-		if recursive {
-			body.ctes = &scope{name, e.ctes}
-		}
-		b.level(i+1, b.match[i], body, &query{})
+		list = append(list, cte{b.fold(parts[0]), i})
 		i = b.group(i, j)
-		e.ctes = &scope{name, e.ctes}
-		// PostgreSQL SEARCH and CYCLE clauses name columns only.
-		for i < j && !b.is(i, ",", "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES", "TABLE", "(", ";") {
+		// PostgreSQL SEARCH and CYCLE clauses name columns only, and may
+		// separate them with commas.
+		for i < j && !b.is(i, "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES", "TABLE", "(", ";") &&
+			!(b.is(i, ",") && b.is(i+2, "AS", "(")) {
 			i++
 		}
-		if b.is(i, "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES", "TABLE", "(", ";") {
-			return i
+		if more = i < j && b.is(i, ","); more {
+			i++
 		}
-		i++
+	}
+	outer := e.ctes
+	for _, c := range list {
+		e.ctes = &scope{c.name, e.ctes}
+	}
+	all := e.ctes
+	visible := outer
+	for _, c := range list {
+		body := e.inner()
+		switch own := (&scope{c.name, visible}); {
+		case b.pg() && recursive:
+			body.ctes = all
+		case recursive:
+			body.ctes = own
+		default:
+			body.ctes = visible
+		}
+		b.level(c.open+1, b.match[c.open], body, &query{})
+		visible = &scope{c.name, visible}
 	}
 	return i
 }

@@ -262,9 +262,9 @@ func (b *builder) find(i, j int, keys ...string) int {
 			return i
 		}
 		switch b.key(i) {
-		case "(":
+		case "(", "[": // T-SQL brackets are part of a quoted name
 			depth++
-		case ")":
+		case ")", "]":
 			depth = max(0, depth-1)
 		case "CASE":
 			if !b.is(i-1, ".", "END") {

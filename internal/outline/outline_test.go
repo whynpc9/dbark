@@ -701,3 +701,47 @@ func TestCopy(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultsWithArrays(t *testing.T) {
+	o := build(t, sqlsyntax.PostgreSQL, `CREATE FUNCTION f(xs integer[] DEFAULT ARRAY[1, s.next_id()], y integer DEFAULT s.other())
+		RETURNS integer LANGUAGE plpgsql AS $$ BEGIN RETURN 1; END $$`)
+	if o.Status != outline.Complete || len(o.Calls) != 2 {
+		t.Fatalf("%+v", o.Calls)
+	}
+}
+
+func TestCTEVisibility(t *testing.T) {
+	kinds := func(d sqlsyntax.Dialect, sql, name string) (out []string) {
+		if d == sqlsyntax.PostgreSQL {
+			sql = "CREATE FUNCTION f() RETURNS SETOF t LANGUAGE sql AS $$ " + sql + " $$"
+		} else {
+			sql = "CREATE PROC p AS " + sql
+		}
+		o := build(t, d, sql)
+		if o.Status != outline.Complete {
+			t.Errorf("%s: %+v", sql, o.Problems)
+		}
+		for _, a := range o.Accesses {
+			if slices.Equal(a.Name, []string{name}) {
+				out = append(out, a.Kind)
+			}
+		}
+		return out
+	}
+	for _, tt := range []struct {
+		dialect   sqlsyntax.Dialect
+		sql, name string
+		want      []string
+	}{
+		{sqlsyntax.PostgreSQL, "WITH RECURSIVE a AS (SELECT * FROM b), b AS (SELECT * FROM public.t) SELECT * FROM a", "b", []string{"cte"}},
+		{sqlsyntax.PostgreSQL, "WITH a AS (SELECT * FROM b), b AS (SELECT * FROM t) SELECT * FROM b", "b", []string{"relation", "cte"}},
+		{sqlsyntax.PostgreSQL, "WITH a AS (SELECT * FROM a) SELECT * FROM a", "a", []string{"relation", "cte"}},
+		{sqlsyntax.PostgreSQL, "WITH RECURSIVE a(x, y) AS (SELECT * FROM a) SEARCH DEPTH FIRST BY x, y SET o, b AS (TABLE a) SELECT * FROM b", "a", []string{"cte", "cte"}},
+		{sqlsyntax.SQLServer, "WITH a AS (SELECT * FROM a), b AS (SELECT * FROM a) SELECT * FROM b", "a", []string{"cte", "cte"}},
+		{sqlsyntax.SQLServer, "WITH a AS (SELECT * FROM b), b AS (SELECT 1 x) SELECT * FROM a", "b", []string{"relation"}},
+	} {
+		if got := kinds(tt.dialect, tt.sql, tt.name); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: %v", tt.sql, got)
+		}
+	}
+}
