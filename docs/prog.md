@@ -277,6 +277,8 @@ cases:
 
 源函数或它调用的函数读取当前时间、随机数或 `IDENT_CURRENT` 时，即使两次结果碰巧相同，也判为 `undeclared_nondeterminism`。用例可以声明 `nondeterministic` 并写明原因，但声明后仍为 `not_comparable`，直到操作员用 `prog waive --nondeterministic` 批准。能传入固定时间的函数应当传入固定时间。
 
+目标端也逐用例检查。假设源函数在 `NOW` 为空时读取时间，其他时候使用传入的日期。即使操作员已批准空值用例，传入日期的用例仍会拒绝无条件读取 `SYSDATE` 的译文。两次调用恰巧返回相同的年份也会被拦截。单独运行 `--side target` 时同样检查。
+
 ### 覆盖与通过条件
 
 覆盖情况以 `outline.json` 的分支为准，包括没有写出的 `ELSE`。它只反映用例的声明，报告标记为 `declared`，不测量实际执行路径。声明覆盖一个分支，不等于测到了它的边界值。
@@ -338,18 +340,18 @@ dbark prog test 对象 --config migration.yaml --side source
 - 测试只覆盖标量函数的返回值和错误。输出参数、结果集和表数据变化由 [#38](https://github.com/whynpc9/dbark/issues/38) 实现。
 - 单侧诊断不比较结果，不能代替完整测试。
 - 被调用的函数只要求 `compiled`，不要求 `tested`。
-- 译文只在用例没有声明经过的路径上读取时间时，可能不被发现。
+- DM8 只在能确定用例不会执行某处时钟调用时排除它。支持对未改写的显式参数做 `IS NULL`、`IS NOT NULL` 以及与非负整数常量的相等或不等判断，包括分支提前返回。省略的参数、其他条件和被调用函数里的时钟均按可能执行处理，部分正确译文也可能被拦截。可以改用明确的输入时间，或将需要时钟的路径放在简单的条件内。
 - DM8 的 `CHAR` 列仍按字符补齐，但程序中的 `CHAR` 变量按字节补齐。
 - 上下文超过 256 KiB 时拒绝生成，`target.sql` 上限为 1 MiB。
 - 沙箱不限制 CPU、内存和磁盘。
 
 ## 版本与兼容
 
-`dbark version --verbose` 列出各格式版本。工作区（`prog_workspace`）和上下文（`prog_context`）为 3，清单、分诊、排除、真实样本载荷（`prog_samples`）、检查报告、编译报告、沙箱登记、测试用例、测试报告、单侧诊断报告（`prog_diagnosis`）、批准记录、测试库登记和状态输出（`prog_status`）均为 1；检查规则为 `prog_lint_dm8_v2`，分诊规则为 `prog_triage_v1`，密钥扫描规则为 `prog_secret_scan_v1`，测试规则为 `prog_difftest_v1`。读取时拒绝其他版本和未知字段。
+`dbark version --verbose` 列出各格式版本。工作区（`prog_workspace`）和上下文（`prog_context`）为 3，清单、分诊、排除、真实样本载荷（`prog_samples`）、检查报告、编译报告、沙箱登记、测试用例、测试报告、单侧诊断报告（`prog_diagnosis`）、批准记录、测试库登记和状态输出（`prog_status`）均为 1；检查规则为 `prog_lint_dm8_v2`，分诊规则为 `prog_triage_v1`，密钥扫描规则为 `prog_secret_scan_v1`，测试规则为 `prog_difftest_v2`。读取时拒绝其他版本和未知字段。
 
 - **工作区格式兼容**：工作区版本 2 在 `meta.json` 中增加 `holder`（不参与 `manifest_hash`）；版本 3 增加 `privacy`（敏感标记、夹具模式、密钥扫描报告、真实样本批准记录）与受控目录 `samples/`。版本 1 和版本 2 的旧工作区仍可直接读取（包含只读 `peek`、`status`、`next`），读取时直接从 `source.sql` 现场推导 `secret_scan`，不凭空报告干净；下一条提交命令自动将其保存为版本 3 并保留既有 `holder` 与证据。旧版本程序读到版本 3 时退出 7。
 - **上下文**：版本 2 新增 `secret_scan` 与 `fixtures`。版本 3 把字符参数由 `VARCHAR(n CHAR)` 改为 `VARCHAR(3n)`，因为 DM8 程序中按字节计长，原来的类型会拒绝中文。已有工作区会在下一条命令中改写 `context.json`，状态退回并注明 `context_changed`，译文中的参数类型须相应修改。
-
+- 测试规则 `prog_difftest_v2` 逐用例检查目标端的时间依赖。使用 v1 测试规则得到的 `tested` 会退回 `compiled`，需要重新运行 `prog test`。
 
 规则版本是各阶段的输入，规则变化会让已有状态退回。修改判断逻辑时必须同时更新规则版本。
 

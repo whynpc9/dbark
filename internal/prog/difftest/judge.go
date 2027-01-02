@@ -184,7 +184,7 @@ func (c *Contract) judge(k Case, source, target []Outcome, clock, approved bool)
 	}
 	declared := k.Masked[Return] != ""
 	moving := clock || c.changing(source)
-	if (moving || c.changing(target) || c.TargetClock && !c.sourceReadsClock()) && !declared {
+	if (moving || c.changing(target) || c.targetClock(k)) && !declared {
 		return differ("undeclared_nondeterminism")
 	}
 	if declared && !moving {

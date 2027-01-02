@@ -34,12 +34,16 @@ type parser struct {
 	pend   []pending // names waiting for the end of the outermost query
 	loops  int
 	nest   int
-	catch  int // inside an exception handler
+	catch  int         // inside an exception handler
+	clocks *clockPaths // optional analysis for differential tests
+	guard  *clockGuard // conditions required to reach the current statement
 }
 
-func dm8Lint(in Input) (out []Finding) {
+func dm8Lint(in Input) []Finding { return dm8Parse(in, nil) }
+
+func dm8Parse(in Input, clocks *clockPaths) (out []Finding) {
 	l := &lexer{s: string(in.SQL)}
-	p := &parser{in: in}
+	p := &parser{in: in, clocks: clocks}
 	defer func() {
 		if v := recover(); v != nil {
 			if _, ok := v.(stop); !ok {
@@ -61,6 +65,9 @@ func (p *parser) at(n int) token { return p.toks[min(p.i+n, len(p.toks)-1)] }
 func (p *parser) next() token {
 	t := p.toks[p.i]
 	if t.kind != eof {
+		if p.clocks != nil && dm8ClockAt(p.toks, p.i) {
+			p.clocks.reads = append(p.clocks.reads, p.guard)
+		}
 		p.i++
 	}
 	return t
@@ -495,6 +502,9 @@ func (p *parser) raised(from, to int) bool {
 }
 
 func (p *parser) statements(until ...string) bool {
+	// An early return constrains the remaining statements in this block only.
+	outer := p.guard
+	defer func() { p.guard = outer }()
 	ends := false
 	if p.peek().is(until...) {
 		p.fail(p.peek(), "syntax", "a block needs at least one statement")
@@ -630,6 +640,9 @@ func (p *parser) assignment() {
 // destination is a place that may receive a value.
 func (p *parser) destination() (fields int) {
 	name := p.name()
+	if p.clocks != nil {
+		p.clocks.written[p.fold(name)] = true
+	}
 	l, ok := p.lookup(p.fold(name))
 	field := token{}
 	if p.accept(".") {
@@ -654,10 +667,18 @@ func (p *parser) conditional() bool {
 	defer p.deeper(p.peek())()
 	p.expect("IF")
 	ends, last := true, false
+	after := p.guard
 	for {
+		start := p.i
 		p.condition()
+		yes, no := p.clockBranches(p.toks[start:p.i])
 		p.expect("THEN")
+		p.guard = yes
 		ends = p.statements("ELSIF", "ELSEIF", "ELSE", "END") && ends
+		p.guard = no
+		if ends {
+			after = no
+		}
 		if t := p.peek(); t.is("ELSEIF") {
 			p.fail(t, "syntax", "write ELSIF")
 		}
@@ -673,6 +694,7 @@ func (p *parser) conditional() bool {
 	p.expect("END")
 	p.expect("IF")
 	p.expect(";")
+	p.guard = after
 	return ends && last
 }
 

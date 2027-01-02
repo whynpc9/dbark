@@ -16,7 +16,7 @@ const (
 	ReportVersion = 1
 	// Rules changes whenever the same observations could get another verdict:
 	// comparison, error categories, nondeterminism and coverage.
-	Rules = "prog_difftest_v1"
+	Rules = "prog_difftest_v2"
 	// SourceTwin is the only source side of this version.
 	SourceTwin = "source_twin"
 )
@@ -59,10 +59,12 @@ type Contract struct {
 	Tables     []Table
 	Outline    *outline.Outline
 	// SourceClocks tells for each called routine, as schema.name in lower
-	// case, whether it reads a clock. TargetClock covers the target text and
-	// all that it calls.
+	// case, whether it reads a clock. TargetClock counts reads that could
+	// affect any case, including calls whose arguments we cannot trace.
 	SourceClocks map[string]bool
 	TargetClock  bool
+	// ClockFor can rule out target reads guarded by known input values.
+	ClockFor func(args []any, omitted []bool) bool
 	// Private keeps values and server messages out of every report, because
 	// the workspace may hold real rows.
 	Private bool

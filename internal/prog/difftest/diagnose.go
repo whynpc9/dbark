@@ -122,7 +122,7 @@ func (c *Contract) alone(k Case, name string, list []Outcome) string {
 		}
 	}
 	declared := k.Masked[Return] != ""
-	moving := c.changing(list) || name == SourceOnly && c.clock(k) || name == TargetOnly && c.TargetClock && !c.sourceReadsClock()
+	moving := c.changing(list) || name == SourceOnly && c.clock(k) || name == TargetOnly && c.targetClock(k)
 	switch {
 	case moving && !declared:
 		return "undeclared_nondeterminism"

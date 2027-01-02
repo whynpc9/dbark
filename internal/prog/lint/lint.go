@@ -58,11 +58,14 @@ type Dialect struct {
 	// ReadsClock reports whether accepted SQL calls a function whose value
 	// changes between two calls.
 	ReadsClock func(sql []byte) bool
-	run        func(Input) []Finding
+	// ClockFor refines ReadsClock for a call to a checked routine. Without
+	// a refinement every clock in that routine counts for every case.
+	ClockFor func(Input) func(args []any, omitted []bool) bool
+	run      func(Input) []Finding
 }
 
 var dialects = map[string]Dialect{
-	"dm8": {Rules: DM8Rules, Kinds: []string{inventory.ScalarFunction}, Allowed: dm8Allowed, Header: dm8Header, ReadsClock: dm8ReadsClock, run: dm8Lint},
+	"dm8": {Rules: DM8Rules, Kinds: []string{inventory.ScalarFunction}, Allowed: dm8Allowed, Header: dm8Header, ReadsClock: dm8ReadsClock, ClockFor: dm8ClockFor, run: dm8Lint},
 }
 
 func For(target string) (Dialect, bool) { d, ok := dialects[target]; return d, ok }

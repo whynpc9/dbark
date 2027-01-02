@@ -32,8 +32,8 @@ func ReadsClock(call outline.Call, known map[string]bool) bool {
 	return !ok || clock
 }
 
-func (c *Contract) sourceReadsClock() bool {
-	return slices.ContainsFunc(c.Outline.Calls, func(call outline.Call) bool { return ReadsClock(call, c.SourceClocks) })
+func (c *Contract) targetClock(k Case) bool {
+	return c.TargetClock || c.ClockFor != nil && c.ClockFor(k.Arguments, k.Omitted)
 }
 
 // clock reports whether the case claims to pass a clock call: one outside of

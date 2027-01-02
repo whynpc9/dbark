@@ -328,6 +328,18 @@ func TestOnlyACompleteSuitePasses(t *testing.T) {
 	if !slices.Equal(masked.Cases[2].Masked, []string{Return}) {
 		t.Error(masked.Cases[2])
 	}
+	// The target unconditionally reads the clock. Even if the year happens
+	// to equal the constant on the plain path, only seven has a waiver.
+	c.TargetClock = true
+	leaked := run(all+seven, all2)
+	if leaked.Passed() || leaked.Cases[1].Verdict != Differ || leaked.Cases[1].Reason != "undeclared_nondeterminism" || leaked.Cases[2].Verdict != Equal {
+		t.Errorf("clock on an unrelated branch: %+v", leaked.Cases)
+	}
+	d, err := c.Diagnose(t.Context(), suite(c, all+seven), TargetOnly, &fake{ways: 2, call: returns("1")})
+	if err != nil || d.Complete() || d.Cases[1].Reason != "undeclared_nondeterminism" || d.Cases[2].Reason != "" {
+		t.Errorf("target diagnosis: %+v, %v", d.Cases, err)
+	}
+	c.TargetClock = false
 	want(run(all+strings.Replace(seven, "a: 7", "a: 7, b: z", 1), all2), "cases_not_comparable") // another case than the approved one
 	want(run(one("null", "a: null, b: y", id...), nil), "cases_differ default_not_exercised")
 

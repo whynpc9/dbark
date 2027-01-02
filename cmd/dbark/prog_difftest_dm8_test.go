@@ -477,6 +477,29 @@ GO
 	waive(0, "[dbo].[fn_age]\n", excuse...)
 	d.test(t, 0, age)
 
+	// The fixed path must still reject a clock when it happens to return
+	// the expected two days. Only the null argument has a clock waiver.
+	badAge := strings.Replace(goodAge, "DATEDIFF(DAY, BORN, NOW)", "CASE WHEN SYSDATE < DATE '2200-01-01' THEN 2 ELSE 3 END", 1)
+	d.compile(t, age, badAge)
+	waive(0, "[dbo].[fn_age]\n", excuse...)
+	if r := d.test(t, 6, age); r.reason("fixed") != "differ undeclared_nondeterminism" || r.reason("today") != "equal" {
+		t.Fatalf("%+v", r)
+	}
+	if r := d.diagnose(t, 6, d.only("target"), "target", age); r.outcome("fixed") != "undeclared_nondeterminism" {
+		t.Fatalf("%+v", r)
+	}
+
+	// The translation may put the fixed path first and return early.
+	d.compile(t, age, d.header(t, age)+`BEGIN
+  IF NOW IS NOT NULL THEN RETURN DATEDIFF(DAY, BORN, NOW); END IF;
+  RETURN DATEDIFF(DAY, BORN, SYSDATE);
+END;`)
+	if r := d.diagnose(t, 0, d.only("target"), "target", age); r.outcome("fixed") != "value" {
+		t.Fatalf("%+v", r)
+	}
+	waive(0, "[dbo].[fn_age]\n", excuse...)
+	d.test(t, 0, age)
+
 	// The decision holds for one translation only.
 	d.compile(t, age, strings.Replace(goodAge, "BORN, SYSDATE", "BORN, SYSDATE + 1", 1))
 	if r := d.test(t, 6, age); r.reason("today") != "not_comparable nondeterminism_not_approved" {

@@ -290,7 +290,14 @@ func (c *progCall) trial(s *subject, namespace string, onTarget bool) (trial, er
 		if err := add(from, job); err != nil {
 			return false, err
 		}
-		k.TargetClock = k.TargetClock || from.dialect.ReadsClock(from.target)
+		if onTarget && from.dialect.ReadsClock(from.target) {
+			if from == s && from.dialect.ClockFor != nil {
+				k.ClockFor = from.dialect.ClockFor(lint.Input{SQL: from.target, Context: from.context, Functions: from.builder.profile.Functions})
+			} else {
+				// Callees do not necessarily receive the case's arguments.
+				k.TargetClock = true
+			}
+		}
 		known := map[string]bool{qualified(from.space.Object): false} // itself
 		for _, r := range from.context.Routines {
 			id := r.StableID

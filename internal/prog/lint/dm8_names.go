@@ -38,13 +38,18 @@ func dm8ReadsClock(sql []byte) (found bool) {
 		}
 	}()
 	l.tokens()
-	for i, t := range l.out {
-		name := strings.ToLower(t.key)
-		if t.kind == word && dm8Clocks[name] && (i == 0 || !l.out[i-1].is(".")) && (dm8Niladic[name] || l.out[i+1].is("(")) {
+	for i := range l.out {
+		if dm8ClockAt(l.out, i) {
 			return true
 		}
 	}
 	return false
+}
+
+func dm8ClockAt(tokens []token, i int) bool {
+	t := tokens[i]
+	name := strings.ToLower(t.key)
+	return t.kind == word && dm8Clocks[name] && (i == 0 || !tokens[i-1].is(".")) && (dm8Niladic[name] || tokens[i+1].is("("))
 }
 
 var dm8Aggregates = set("count sum avg min max stddev variance listagg")
