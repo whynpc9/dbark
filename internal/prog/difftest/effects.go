@@ -101,7 +101,8 @@ func (c *Contract) summary(k Case, r Result) (EffectSummary, bool) {
 		RolledBack: e.Transaction == RolledBack, DurableWrites: !slices.Equal(e.Before, e.Durable)}
 	s.PartialWrites = r.Failure != nil && (!slices.Equal(e.Before, e.After) || s.DurableWrites)
 	if c.Trigger != nil {
-		if len(e.Sets)+len(e.Out) != 0 || e.RowCount != nil || e.Isolation != Reset || e.Transaction == Committed || s.DurableWrites {
+		if len(e.Sets)+len(e.Out) != 0 || e.RowCount != nil || e.Isolation != Reset || e.Transaction == Committed || s.DurableWrites ||
+			r.Failure == nil && e.Transaction != Open {
 			return s, false
 		}
 		s.Affected = slices.Clone(e.Affected)

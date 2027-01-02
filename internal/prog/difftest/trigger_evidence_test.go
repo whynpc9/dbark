@@ -91,6 +91,8 @@ func TestTriggerEvidence(t *testing.T) {
 		{"old instead of new", func(e *Effects) { e.After[1] = sampleDigest("old", 2) }},
 		{"no effects proof", func(e *Effects) { e.After = nil }},
 		{"committed", func(e *Effects) { e.Transaction = Committed }},
+		{"rolled back without error", func(e *Effects) { e.Transaction = RolledBack }},
+		{"doomed without error", func(e *Effects) { e.Transaction = Doomed }},
 		{"same rows after commit", func(e *Effects) { e.Durable = e.After }},
 		{"extra result", func(e *Effects) { e.Sets = []Set{{}} }},
 		{"missing count", func(e *Effects) { e.Affected = nil }},
@@ -137,6 +139,48 @@ func TestTriggerEvidence(t *testing.T) {
 	raw, _ := json.Marshal(r)
 	if !r.Verifiable() || strings.Contains(string(raw), "secret-value") || r.Cases[0].Source[0].Effects != nil {
 		t.Fatal("sensitive evidence")
+	}
+}
+
+func TestTriggerResealedObservations(t *testing.T) {
+	c := triggerContract()
+	s := parseProcedure(c, triggerSuite)
+	for _, private := range []bool{true, false} {
+		c.Private = private
+		for _, mutate := range []func(*Report){
+			func(r *Report) { r.Twin = "" },
+			func(r *Report) { r.Sandbox = "" },
+			func(r *Report) { r.ReadonlyApproval = r.Twin },
+			func(r *Report) { r.Withheld = !r.Withheld },
+			func(r *Report) {
+				for _, side := range [][]Observed{r.Cases[0].Source, r.Cases[0].Target} {
+					for i := range side {
+						side[i].Message = "private-message"
+					}
+				}
+			},
+			func(r *Report) {
+				for _, side := range [][]Observed{r.Cases[0].Source, r.Cases[0].Target} {
+					for i := range side {
+						if !private {
+							side[i].Effects.Transaction = RolledBack
+							side[i].Effects.RolledBack = true
+						} else {
+							side[i].Effects = &EffectSummary{}
+						}
+					}
+				}
+			},
+		} {
+			r := runProc(t, c, s, triggerResult, triggerResult)
+			if !r.Verifiable() {
+				t.Fatal("invalid reference result")
+			}
+			mutate(&r)
+			if r.seal() != nil || r.Verifiable() {
+				t.Fatal("invalid observations passed after resealing")
+			}
+		}
 	}
 }
 

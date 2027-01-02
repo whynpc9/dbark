@@ -67,7 +67,7 @@ func (r Report) validTrigger() bool {
 		}
 		return true
 	}
-	if !p.Valid() || r.SourceSide != SourceTwin {
+	if !p.Valid() || r.SourceSide != SourceTwin || r.ReadonlyApproval != "" || !isSHA256(r.Twin) || !isSHA256(r.Sandbox) {
 		return false
 	}
 	got := triggerCoverage{}
@@ -83,36 +83,58 @@ func (r Report) validTrigger() bool {
 			counts = append(counts, s.Affected)
 			got[s.Event] = max(got[s.Event], s.Affected)
 		}
-		for _, observations := range [][]Observed{k.Source, k.Target} {
+		first := k.Source[0]
+		if !p.validObservation(first, counts, r.Withheld) {
+			return false
+		}
+		for _, observations := range [][]Observed{k.Source[1:], k.Target} {
 			for _, o := range observations {
-				if !reflect.DeepEqual(o, k.Source[0]) || len(counts) > 0 && (o.Kind != "trigger" || o.Category != "") ||
-					len(counts) == 0 && (o.Kind != "error" || !slices.Contains([]string{Constraint, DivideZero, Conversion, Overflow, Truncation, Domain, Cardinality, NoData, UserRaised}, o.Category)) {
+				if !reflect.DeepEqual(o, first) {
 					return false
-				}
-				if r.Withheld {
-					if o.Isolation != Reset {
-						return false
-					}
-					continue
-				}
-				e := o.Effects
-				if e == nil || e.Isolation != Reset || len(e.Initial) != len(p.Tables) || len(e.Tables) != len(p.Tables) || len(e.Durable) != len(p.Tables) ||
-					len(e.Out)+len(e.Sets) != 0 || e.RowCount != nil || e.DurableWrites || !slices.Equal(e.Initial, e.Durable) ||
-					!slices.Contains([]string{Open, RolledBack, Doomed}, e.Transaction) || e.RolledBack != (e.Transaction == RolledBack) ||
-					e.PartialWrites != (len(counts) == 0 && !slices.Equal(e.Initial, e.Tables)) ||
-					len(counts) > 0 && !slices.Equal(e.Affected, counts) || len(counts) == 0 && len(e.Affected) >= maxStatements ||
-					slices.ContainsFunc(e.Affected, func(n int64) bool { return n < 0 || n > MaxRows }) {
-					return false
-				}
-				for i, d := range e.Initial {
-					if !validDigest(d) || !validDigest(e.Tables[i]) || d.Schema != e.Tables[i].Schema {
-						return false
-					}
 				}
 			}
 		}
 	}
 	return len(got.reasons(&Trigger{Events: p.Events})) == 0
+}
+
+func (p *TriggerEvidence) validObservation(o Observed, counts []int64, withheld bool) bool {
+	if o.Value != "" || o.ValueMAC != "" || o.Code != "" || o.Message != "" {
+		return false
+	}
+	failed := len(counts) == 0
+	if failed {
+		if o.Kind != "error" || !slices.Contains([]string{Constraint, DivideZero, Conversion, Overflow, Truncation, Domain, Cardinality, NoData, UserRaised}, o.Category) {
+			return false
+		}
+	} else if o.Kind != "trigger" || o.Category != "" {
+		return false
+	}
+	if withheld {
+		return o.Isolation == Reset && o.Effects == nil
+	}
+	e := o.Effects
+	if o.Isolation != "" || e == nil || e.Isolation != Reset || len(e.Out)+len(e.Sets) != 0 || e.RowCount != nil ||
+		e.DurableWrites || !slices.Equal(e.Initial, e.Durable) || len(e.Initial) != len(p.Tables) || len(e.Tables) != len(p.Tables) {
+		return false
+	}
+	if failed {
+		// The failing statement has no count. Earlier statements can
+		// have effects visible until the outer rollback.
+		if !slices.Contains([]string{Open, RolledBack, Doomed}, e.Transaction) || e.RolledBack != (e.Transaction == RolledBack) ||
+			e.PartialWrites != !slices.Equal(e.Initial, e.Tables) || len(e.Affected) >= maxStatements ||
+			slices.ContainsFunc(e.Affected, func(n int64) bool { return n < 0 || n > MaxRows }) {
+			return false
+		}
+	} else if e.Transaction != Open || e.RolledBack || e.PartialWrites || !slices.Equal(e.Affected, counts) {
+		return false
+	}
+	for i, d := range e.Initial {
+		if !validDigest(d) || !validDigest(e.Tables[i]) || d.Schema != e.Tables[i].Schema {
+			return false
+		}
+	}
+	return true
 }
 
 func triggerObservation(o Observed) bool {
