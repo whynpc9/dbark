@@ -45,7 +45,7 @@ ctxferry exec env CGO_ENABLED=0 GOFLAGS='-p=1 -parallel=1' make integration-prog
 | 视图一条 INSERT 插入两行，写底表时冲突 | 事务回滚 | 事务仍打开，无部分写入 | `transaction_differs` |
 | 首条 UPDATE 成功、第二条更新触发日志冲突 | 事务回滚，先前写入也消失 | 事务仍打开，保留第一条语句的部分写入 | `partial_writes_differ` |
 
-这三组两端都报告约束错误，每端每例两轮。回滚后都没有持久写入。只在触发器单条 DML 读取结构化消息，[通知流单测](../../internal/prog/twin/trigger_messages_test.go)拒绝通知单独出现、额外通知、多个业务错误、顺序或级别不符及缺失回滚见证。
+这三组两端都报告约束错误，每端每例两轮。回滚后都没有持久写入。只在触发器单条 DML 读取结构化消息，[通知流单测](../../internal/prog/twin/trigger_messages_test.go)拒绝通知单独出现、额外通知、多个业务错误、顺序或级别不符及缺失回滚见证。SQL Server 实库另验证结果前后各自插入通知、追加结果集、伪造回读列名和中断消息读取都不能取得可信观测。
 
 ## 发布、恢复和复核
 
@@ -58,6 +58,7 @@ ctxferry exec env CGO_ENABLED=0 GOFLAGS='-p=1 -parallel=1' make integration-prog
 
 ## 版本和旧计划
 
+- [抽样演练单测](../../internal/prog/deploy/trigger_test.go)以同一触发器的已批准排除分别生成全量和抽样计划。抽样计划可重建和复核，哈希与全量计划不同。把抽样计划的正确哈希交给程序打包仍被拒绝。本项使用合成目录，未另做一次含触发器的抽样实库迁移。
 - 保持原数据目录 5、普通 SQL Server → DM8 计划 10 和纯数据复核 9。可选 `deferred_triggers` 版本 1 参与计划哈希。`trigger_transition_v1` 只标识 SQL Server 真实 TR 对象上本地、未限定、未绑定且无歧义的转换表。普通表达式、其他子对象和失效排除不能借用此标志。
 - [数据阶段单测](../../internal/plan/deferred_triggers_test.go)逐项破坏宿主编号、指纹、正文摘要、审批、子对象集合、扩展版本和延期清单，即使重算外层哈希仍被拒绝。[旧计划测试](../../internal/capture/epoch_test.go)用真实计划构建算法验证 SQL Server → DM8 v10、KingbaseES v13 和 OceanBase v14。只对无新延期、原计划与完整排除均可复核的旧触发器，把新的本地转换表边回投到旧表示，并要求重封的整份清单匹配原哈希。早期歧义视图回投仍仅限原 v10。三条线路的兼容性测试使用合成源目录和仓库内档案，未向金仓或 OceanBase 部署触发器。
 - 分诊文件仍为 1，规则升为 `prog_triage_v2`。上下文 5，DM8 静态规则 `prog_lint_dm8_v5`，测试规则 `prog_difftest_v5`，行为差异目录 3。触发器风险编号为 `trigger_granularity`、`trigger_timing`、`trigger_transition_rows`、`trigger_nesting`、`trigger_recursion`。

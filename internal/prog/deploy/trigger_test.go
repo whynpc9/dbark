@@ -93,6 +93,28 @@ func TestTriggerNeedsAnIndependentDataDeferral(t *testing.T) {
 	if _, err := Build(c, p); err != nil {
 		t.Fatal("valid approval rejected", err)
 	}
+	t.Run("sampled data rehearsal cannot authorize deployment", func(t *testing.T) {
+		// Use the real approved exclusions and recompute the entire data
+		// plan. An invalid plan or a stale hash would not test the gate.
+		rehearsal := cfg
+		rehearsal.Verification.Level = "sampled"
+		sample, err := plan.Build(inv, rehearsal, r)
+		if err != nil || !sample.Executable || sample.PlanHash == p.PlanHash || sample.Verification.Level != "sampled" ||
+			!sample.TriggerDeferred(id, parent) {
+			t.Fatal("sampled data rehearsal unexpectedly blocked", err)
+		}
+		if _, err := sample.Embedded(sample.PlanHash); err != nil {
+			t.Fatal("invalid embedded data plan", err)
+		}
+		if q, err := sample.Rebuild(inv, rehearsal, r); err != nil || q.PlanHash != sample.PlanHash {
+			t.Fatal("sampled data approval cannot be replayed", err)
+		}
+		release := c
+		release.PlanHash = sample.PlanHash
+		if _, err := Build(release, sample); err == nil {
+			t.Fatal("sampled data was mistaken for a full verification")
+		}
+	})
 	for name, mutate := range map[string]func(*Contract, *plan.Plan){
 		"missing data deferral":        func(_ *Contract, p *plan.Plan) { p.DeferredTriggers = nil },
 		"incomplete deferral":          func(_ *Contract, p *plan.Plan) { p.DeferredTriggers.Items = nil },
