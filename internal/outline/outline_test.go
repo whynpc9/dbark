@@ -686,3 +686,18 @@ func TestWithMainQuery(t *testing.T) {
 		t.Error("WITH without a main query accepted")
 	}
 }
+
+func TestCopy(t *testing.T) {
+	body := func(s string) *outline.Outline {
+		return build(t, sqlsyntax.PostgreSQL, "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$BEGIN "+s+" END$$")
+	}
+	o := body("COPY t (x) FROM '/x' WHERE CASE WHEN x > 0 THEN check_x(x) ELSE false END;")
+	if o.Status != outline.Complete || len(o.Accesses) != 1 || len(o.Branches) != 2 || len(o.Calls) != 1 || len(o.Dynamic) != 0 {
+		t.Errorf("filter: %+v", o)
+	}
+	for _, s := range []string{"COPY t FROM PROGRAM 'curl x';", "COPY (SELECT 1) TO PROGRAM 'sh';"} {
+		if o := body(s); len(o.Dynamic) != 1 || o.Dynamic[0].Kind != "copy_program" {
+			t.Errorf("%s: %+v", s, o.Dynamic)
+		}
+	}
+}

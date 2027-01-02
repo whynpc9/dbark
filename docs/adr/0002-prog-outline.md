@@ -68,7 +68,7 @@ id 是摘要，不是脱敏。可由候选条件反推，应与定义同样保�
 `dynamic` 列出文本在运行时变成 SQL 的位置。这些 SQL 读写了什么不在骨架内。
 
 - T-SQL：`EXEC (...)`、`EXEC (...) AT`、`sp_executesql` 等系统过程，以及 OPENQUERY、OPENROWSET、OPENDATASOURCE。xp_cmdshell、sp_send_dbmail 等会执行文本参数的过程也在内。
-- PL/pgSQL：EXECUTE、RETURN QUERY EXECUTE、FOR IN EXECUTE、OPEN FOR EXECUTE、DO，以及 dblink、query_to_xml 等接收 SQL 文本的函数。
+- PL/pgSQL：EXECUTE、RETURN QUERY EXECUTE、FOR IN EXECUTE、OPEN FOR EXECUTE、DO，以及 dblink、query_to_xml 等接收 SQL 文本的函数。COPY ... PROGRAM 执行操作系统命令，同样列出。
 - `constant` 仅表示文本全由字面量组成，内容同样没有分析。
 
 `calls` 的 `resolution` 为 `builtin`、`qualified`、`unqualified` 或 `unresolved`。`unqualified` 依赖 search_path 或默认 schema，须由目录绑定。`unresolved` 必带 `reason`，如变量过程名、链接服务器、跨库或 CLR 方法。表访问无法确定目标时 `kind` 为 `unresolved`，同样带原因。解析结果都不声称被调对象存在。拿不准是否为调用时按调用列出，因为多列可以排除，漏列无从发现。

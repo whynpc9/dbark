@@ -250,6 +250,9 @@ func (b *builder) sqlStatement(a *arm, parent, i, j int) {
 		return
 	case "copy":
 		b.pair(i, j)
+		if k := b.find(i+1, j, "PROGRAM"); k < j && b.is(k-1, "FROM", "TO") {
+			b.dynamic(Dynamic{Kind: "copy_program", Constant: true}, k, j, e) // the grammar allows only a literal
+		}
 		if b.is(i+1, "(") {
 			break
 		}
@@ -259,6 +262,7 @@ func (b *builder) sqlStatement(a *arm, parent, i, j int) {
 			mode = "write"
 		}
 		b.access(Access{Mode: mode, Op: "copy", Kind: b.relation(name, i+1, e), Name: name}, i+1, next, e)
+		b.level(b.find(next, j, "WHERE"), j, e, &query{})
 		return
 	}
 	b.analyze(i, j, e, "")
