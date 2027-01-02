@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"slices"
 
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/progctx"
 	"github.com/whynpc9/dbark/internal/prog/triage"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
@@ -19,7 +20,7 @@ const (
 	Claimed   Place = "claimed"    // an agent holds it
 	Waiting   Place = "waiting"    // a needed object is not compiled
 	NeedsInit Place = "needs_init" // the operator has to run workspace init
-	Human     Place = "human"      // manual_only: never handed out unasked
+	Human     Place = "human"      // manual work or a pending untested release
 	Blocked   Place = "blocked"    // by triage, or nothing can compile it
 	Excluded  Place = "excluded"
 	Done      Place = "done"    // every gate that an agent can pass
@@ -41,6 +42,8 @@ type Entry struct {
 	Holder    *workspace.Holder
 	// Optional decision and deployment references for the cutover listing.
 	ReviewHash, DeploymentRun, DeploymentPlan string
+	Conditions                                disposition.Conditions
+	PendingStrategies                         []string
 }
 
 type Queue struct {
@@ -89,11 +92,13 @@ func (q *Queue) Place(id string) Place {
 		return Excluded
 	case e.Verdict == triage.Blocked || len(e.Blockers) > 0:
 		return Blocked
+	case e.State == workspace.Tested && len(e.PendingStrategies) != 0:
+		return Human
 	case !open:
 		return Done
 	case e.Holder != nil:
 		return Claimed
-	case e.Verdict != triage.Eligible:
+	case e.Verdict != triage.Eligible || e.State == workspace.Compiled && e.Conditions.Mode == disposition.CompiledOnly:
 		return Human
 	case !e.Workspace || workspace.NeedsInitReason(e.Reason):
 		return NeedsInit

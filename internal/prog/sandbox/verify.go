@@ -18,7 +18,7 @@ var ErrNotCompiled = errors.New("the sandbox does not hold this compiled object.
 // the recorded physical object with the exact text and a valid state. It
 // changes nothing, so it can run before and after a test.
 func (g *Registry) Verify(ctx context.Context, t Target, j Job) error {
-	if j.Context.ProfileID != g.ProfileID {
+	if j.Context.ProfileID != g.ProfileID || !g.validTables(j) {
 		return artifact.ErrInvalid
 	}
 	if err := t.Check(ctx, g.Registration); err != nil {
@@ -43,7 +43,7 @@ func (g *Registry) Verify(ctx context.Context, t Target, j Job) error {
 	}
 	check := func(c progctx.Context, sql []byte) error {
 		p, ok := live[c.StableID]
-		if o := g.Objects[c.StableID]; !ok || !p.Valid || o.SQLSHA256 != artifact.SHA256(sql) {
+		if o := g.Objects[c.StableID]; !ok || !p.Valid || p.Kind != routineKind(c) || p.Name != c.Target.Name || o.SQLSHA256 != artifact.SHA256(sql) {
 			return ErrNotCompiled
 		}
 		back, err := t.Readback(ctx, p, string(sql))
@@ -64,7 +64,7 @@ func (g *Registry) Verify(ctx context.Context, t Target, j Job) error {
 		}
 	}
 	for _, spec := range j.Tables {
-		if _, ok := live[spec.StableID]; !ok || g.Objects[spec.StableID].SQLSHA256 != artifact.SHA256([]byte(spec.DDL)) {
+		if p, ok := live[spec.StableID]; !ok || p.Kind != Table || p.Name != spec.Name || g.Objects[spec.StableID].SQLSHA256 != artifact.SHA256([]byte(spec.DDL)) {
 			return ErrNotCompiled
 		}
 	}

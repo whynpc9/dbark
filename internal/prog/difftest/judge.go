@@ -10,11 +10,12 @@ import (
 
 type Verdict string
 
-// Only Equal counts as a pass.
+// A confirmed, exactly scoped exception is a distinct passing verdict.
 const (
-	Equal         Verdict = "equal"
-	Differ        Verdict = "differ"
-	NotComparable Verdict = "not_comparable"
+	Equal                  Verdict = "equal"
+	EqualUnderApprovedDiff Verdict = "equal_under_approved_diff"
+	Differ                 Verdict = "differ"
+	NotComparable          Verdict = "not_comparable"
 )
 
 // encoder compares through Canonical Value, like table verification does.
@@ -162,6 +163,9 @@ func (c *Contract) judge(k Case, source, target []Outcome, clock, approved bool)
 		if reason := c.unusable(k, side.name, side.outcomes); reason != "" {
 			return skip(reason)
 		}
+	}
+	if c.Procedure != nil {
+		return c.judgeProcedure(k, source, target)
 	}
 	left, right := results(source), results(target)
 	for _, r := range left {

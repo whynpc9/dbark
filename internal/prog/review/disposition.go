@@ -1,22 +1,13 @@
 package review
 
-import "github.com/whynpc9/dbark/internal/artifact"
+import "github.com/whynpc9/dbark/internal/prog/disposition"
 
-const DispositionVersion = 1
+const DispositionVersion = disposition.FormatVersion
 
-type Disposition struct {
-	FormatVersion int      `json:"format_version"`
-	Strategy      string   `json:"strategy"`
-	Differences   []string `json:"differences"`
-}
+type Disposition = disposition.Plan
 
-// The original scalar workflow has no file. Its sole strategy was translation.
-// Other dispositions need different gates, never ignore them here.
+// ParseDisposition is the scalar convenience entry point. Object reviews
+// pass their triage risks to disposition.Parse to check manual strategies.
 func ParseDisposition(data []byte) (Disposition, error) {
-	d := Disposition{DispositionVersion, "translate", []string{}}
-	if data != nil && (artifact.Decode(data, &d) != nil || d.FormatVersion != DispositionVersion ||
-		d.Strategy != "translate" && d.Strategy != "reimplement" || len(d.Differences) != 0) {
-		return Disposition{}, artifact.ErrInvalid
-	}
-	return d, nil
+	return disposition.Parse(data, nil)
 }

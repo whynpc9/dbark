@@ -13,6 +13,7 @@ import (
 	"github.com/whynpc9/dbark/internal/outline"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/lint"
 	"github.com/whynpc9/dbark/internal/prog/locks"
@@ -27,26 +28,29 @@ import (
 const testTimeout = 15 * time.Minute
 
 type caseLine struct {
-	Name    string           `json:"name"`
-	Verdict difftest.Verdict `json:"verdict"`
-	Reason  string           `json:"reason,omitempty"`
+	Name       string               `json:"name"`
+	Verdict    difftest.Verdict     `json:"verdict"`
+	Reason     string               `json:"reason,omitempty"`
+	Difference *difftest.Difference `json:"difference,omitempty"`
 }
 
 // testResult holds no value of a fixture. Those are in the result file.
 type testResult struct {
 	stateResult
-	Basis            string                     `json:"coverage_basis"`
-	Coverage         string                     `json:"coverage"`
-	Uncovered        []string                   `json:"uncovered_branches"`
-	Defaults         []difftest.DefaultCoverage `json:"defaults"`
-	Reasons          []string                   `json:"reasons"`
-	Cases            []caseLine                 `json:"cases"`
-	Findings         []lint.Finding             `json:"findings"`
-	SuiteHash        string                     `json:"test_suite_hash"`
-	ResultHash       string                     `json:"test_result_hash"`
-	Report           string                     `json:"result_file"`
-	SourceSide       string                     `json:"source_side"`
-	ReadonlyApproval string                     `json:"readonly_approval_hash,omitempty"`
+	Basis             string                     `json:"coverage_basis"`
+	Coverage          string                     `json:"coverage"`
+	Uncovered         []string                   `json:"uncovered_branches"`
+	Defaults          []difftest.DefaultCoverage `json:"defaults"`
+	Reasons           []string                   `json:"reasons"`
+	Cases             []caseLine                 `json:"cases"`
+	Findings          []lint.Finding             `json:"findings"`
+	SuiteHash         string                     `json:"test_suite_hash"`
+	ResultHash        string                     `json:"test_result_hash"`
+	Report            string                     `json:"result_file"`
+	SourceSide        string                     `json:"source_side"`
+	ReadonlyApproval  string                     `json:"readonly_approval_hash,omitempty"`
+	Conditions        *disposition.Conditions    `json:"release_conditions,omitempty"`
+	PendingStrategies []string                   `json:"pending_testing_strategies,omitempty"`
 }
 
 // both is the only mode whose result can become evidence.
@@ -161,6 +165,15 @@ func progTest(c *progCall) int {
 	if *side != both {
 		return c.diagnose(s, t, cfg, suite, *side)
 	}
+	if !*production {
+		s.inputs = s.testInputs(difftest.SourceTwin, "")
+	}
+	if t.contract.Review, err = s.decisions(); err != nil {
+		return c.fail(err, Unsafe)
+	}
+	if !t.contract.Review.Proposal.Cases(suiteNames(suite)) {
+		suite.Findings = append(suite.Findings, lint.Finding{File: workspace.DispositionFile, Line: 1, Column: 1, Code: "unknown_disposition_case"})
+	}
 	var report difftest.Report
 	if len(suite.Findings) > 0 {
 		report, err = t.contract.Run(c.ctx, suite, waivers, nil, nil)
@@ -211,24 +224,42 @@ func (c *progCall) execute(ctx context.Context, s *subject, t trial, cfg config.
 		defer lab.Close()
 		source = lab
 	}
-	report, err := t.contract.Run(ctx, suite, w, source, runner.Trial(t.contract))
+	side := runner.Trial(t.contract)
+	fixtures := &procedureFixtures{Side: side, registry: s.registry, box: box, job: t.job}
+	if t.contract.Procedure != nil {
+		side = fixtures
+	}
+	report, err := t.contract.Run(ctx, suite, w, source, side)
 	if err != nil {
 		return report, err
 	}
-	return report, s.registry.Verify(ctx, box, t.job)
+	if err := s.registry.Verify(ctx, box, t.job); err != nil {
+		return report, err
+	}
+	return report, fixtures.bind(s)
 }
 
 func (c *progCall) testResult(s *subject, r difftest.Report) int {
 	v := testResult{s.state(r.Status), r.Coverage.Basis, r.Coverage.Status, r.Coverage.Uncovered, r.Coverage.Defaults, r.Reasons, []caseLine{}, r.Findings,
-		r.SuiteHash, r.ResultHash, workspace.ResultFile("test"), r.SourceSide, r.ReadonlyApproval}
+		r.SuiteHash, r.ResultHash, workspace.ResultFile("test"), r.SourceSide, r.ReadonlyApproval, nil, r.PendingStrategies}
+	if (s.space.Object.Kind == inventory.Procedure || s.inputs[workspace.InDisposition] != "") && r.Passed() && len(r.PendingStrategies) == 0 && s.space.State.Reached(workspace.Tested) {
+		conditions, err := s.releaseConditions(false)
+		if err != nil {
+			return c.fail(err, Unsafe)
+		}
+		v.Conditions = &conditions
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "source side %s\n", r.SourceSide)
 	if r.ReadonlyApproval != "" {
 		fmt.Fprintf(&b, "read-only approval %s\n", r.ReadonlyApproval)
 	}
 	for _, k := range r.Cases {
-		v.Cases = append(v.Cases, caseLine{k.Name, k.Verdict, k.Reason})
+		v.Cases = append(v.Cases, caseLine{k.Name, k.Verdict, k.Reason, k.Difference})
 		fmt.Fprintf(&b, "%s: %s %s\n", k.Name, k.Verdict, k.Reason)
+	}
+	for _, risk := range r.PendingStrategies {
+		fmt.Fprintf(&b, "testing strategy needs approval for %s\n", risk)
 	}
 	b.WriteString(findingText(r.Findings))
 	for _, k := range r.Coverage.Branches {
@@ -406,12 +437,15 @@ func (s *subject) outline() (*outline.Outline, error) {
 // contract describes the call itself. Tables and clocks follow later.
 func (s *subject) contract() (*difftest.Contract, error) {
 	o, sig, target := s.space.Object, s.space.Object.Signature, s.context.Target
-	if sig == nil || sig.Returns == nil || target.Returns == nil || len(sig.Parameters) != len(target.Parameters) {
+	procedure := o.Kind == inventory.Procedure
+	if sig == nil || (sig.Returns == nil) != procedure || (target.Returns == nil) != procedure || len(sig.Parameters) != len(target.Parameters) {
 		return nil, artifact.ErrInvalid
 	}
 	k := &difftest.Contract{StableID: o.StableID, Schema: o.Schema, Name: o.Name, Target: target.Name, TargetSHA256: s.inputs[workspace.InTarget],
-		Private: s.space.Privacy != nil && s.space.Privacy.Sensitive,
-		Returns: difftest.Field{Type: target.Returns.Type, Column: sig.Returns.Column()}}
+		Private: s.space.Privacy != nil && s.space.Privacy.Sensitive}
+	if !procedure {
+		k.Returns = difftest.Field{Type: target.Returns.Type, Column: sig.Returns.Column()}
+	}
 	if s.twin != nil {
 		k.Twin = s.twin.Hash
 	}
@@ -420,11 +454,25 @@ func (s *subject) contract() (*difftest.Contract, error) {
 	}
 	for i, p := range sig.Parameters {
 		t := target.Parameters[i]
-		k.Parameters = append(k.Parameters, difftest.Field{Source: strings.TrimPrefix(p.Name, "@"), Target: t.Name, Type: t.Type, Column: p.Column(), HasDefault: p.HasDefault})
+		k.Parameters = append(k.Parameters, difftest.Field{Source: strings.TrimPrefix(p.Name, "@"), Target: t.Name, Type: t.Type, Column: p.Column(), HasDefault: p.HasDefault, Output: p.Mode == "inout"})
 	}
 	var err error
 	k.Outline, err = s.outline()
-	return k, err
+	if err != nil || !procedure {
+		return k, err
+	}
+	src, err := s.space.Read(workspace.SourceFile)
+	if err != nil {
+		return nil, err
+	}
+	k.Procedure, err = twin.Procedure(k, o, src)
+	if err != nil {
+		return nil, err
+	}
+	if s.registry != nil {
+		k.Procedure.Marker = s.registry.TransactionTable().Name
+	}
+	return k, nil
 }
 
 func fixtureTable(e plan.Entry, r progctx.Relation) (difftest.Table, error) {

@@ -14,6 +14,7 @@ import (
 	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/profile"
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/samples"
 	"github.com/whynpc9/dbark/internal/prog/secretscan"
@@ -21,7 +22,7 @@ import (
 )
 
 const (
-	FormatVersion = 3
+	FormatVersion = 4
 	// MaxBytes keeps the context readable for a model in one piece.
 	MaxBytes = 256 << 10
 )
@@ -108,21 +109,22 @@ type FixturePolicy struct {
 }
 
 type Context struct {
-	FormatVersion int               `json:"format_version"`
-	StableID      string            `json:"stable_id"`
-	ObjectDigest  string            `json:"object_digest"`
-	PlanHash      string            `json:"plan_hash"`
-	ProfileID     string            `json:"profile_id"`
-	LintRules     string            `json:"lint_rules"`
-	Verdict       triage.Verdict    `json:"verdict"`
-	Reasons       []string          `json:"verdict_reasons"`
-	SecretScan    secretscan.Report `json:"secret_scan"`
-	Fixtures      FixturePolicy     `json:"fixtures"`
-	Source        SourceInfo        `json:"source"`
-	Target        Target            `json:"target"`
-	Relations     []Relation        `json:"relations"`
-	Routines      []Routine         `json:"routines"`
-	Platform      Platform          `json:"platform"`
+	CatalogVersion int               `json:"catalog_version"`
+	FormatVersion  int               `json:"format_version"`
+	StableID       string            `json:"stable_id"`
+	ObjectDigest   string            `json:"object_digest"`
+	PlanHash       string            `json:"plan_hash"`
+	ProfileID      string            `json:"profile_id"`
+	LintRules      string            `json:"lint_rules"`
+	Verdict        triage.Verdict    `json:"verdict"`
+	Reasons        []string          `json:"verdict_reasons"`
+	SecretScan     secretscan.Report `json:"secret_scan"`
+	Fixtures       FixturePolicy     `json:"fixtures"`
+	Source         SourceInfo        `json:"source"`
+	Target         Target            `json:"target"`
+	Relations      []Relation        `json:"relations"`
+	Routines       []Routine         `json:"routines"`
+	Platform       Platform          `json:"platform"`
 	// Blockers stop lint and compile. Each names what the plan, the target
 	// types or this version of dbark cannot provide.
 	Blockers []Blocker `json:"blockers"`
@@ -186,7 +188,7 @@ func Build(in Input) (Context, error) {
 			Notice:              samples.SensitiveNotice,
 		}
 	}
-	c := Context{FormatVersion: FormatVersion, StableID: o.StableID, ObjectDigest: digest, PlanHash: in.Plan.PlanHash, ProfileID: in.Profile.Profile.ID,
+	c := Context{FormatVersion: FormatVersion, CatalogVersion: disposition.CatalogVersion, StableID: o.StableID, ObjectDigest: digest, PlanHash: in.Plan.PlanHash, ProfileID: in.Profile.Profile.ID,
 		LintRules: in.LintRules, Verdict: in.Verdict.Verdict, Reasons: in.Verdict.Reasons,
 		SecretScan: scan, Fixtures: fixtures,
 		Source: SourceInfo{Dialect: in.Inventory.Source.Kind, Name: o.QualifiedName, Session: o.Session, Security: o.Security, Volatility: o.Volatility,
@@ -200,6 +202,30 @@ func Build(in Input) (Context, error) {
 	}
 	for _, r := range in.Profile.ProgramRestrictions() {
 		c.block("profile_restricted", r)
+	}
+	if o.Kind == inventory.Procedure && in.Plan.Target.Kind == "dm8" {
+		// The completion projection follows every native result set, even
+		// for a procedure whose source returns only one. The witness assumes
+		// the measured semantics of caller transactions on this exact build.
+		required := []string{"prog_language", "prog_commit_in_procedure", "prog_exception_model", "prog_multiple_result_sets", "prog_object_recheck", "prog_object_status"}
+		if sig := o.Signature; sig != nil {
+			inout, defaults := false, false
+			for _, p := range sig.Parameters {
+				inout = inout || p.Mode == "inout"
+				defaults = defaults || p.HasDefault
+			}
+			if inout {
+				required = append(required, "prog_procedure_inout_parameters")
+			}
+			if defaults {
+				required = append(required, "prog_default_parameters")
+			}
+		}
+		for _, key := range required {
+			if !in.Profile.Tested(key) {
+				c.block("procedure_capability_not_proven", key)
+			}
+		}
 	}
 	for _, r := range in.Plan.Blockers {
 		if strings.Contains(r, "mapping") || strings.Contains(r, "prefix") {
@@ -339,7 +365,7 @@ func (c Context) Encode() ([]byte, error) {
 
 func Decode(data []byte) (Context, error) {
 	var c Context
-	if artifact.Decode(data, &c) != nil || c.FormatVersion != FormatVersion {
+	if artifact.Decode(data, &c) != nil || c.FormatVersion != FormatVersion || c.CatalogVersion != disposition.CatalogVersion {
 		return Context{}, artifact.ErrInvalid
 	}
 	return c, nil

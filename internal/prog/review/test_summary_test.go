@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/whynpc9/dbark/internal/prog/difftest"
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/lint"
 )
 
@@ -73,5 +74,28 @@ func TestReadonlyDecisionVisibleInBothReviews(t *testing.T) {
 	}
 	if !strings.Contains(string(md), "生产源只读测试授权摘要") {
 		t.Fatal("Markdown omits the approval section")
+	}
+}
+
+func TestReviewWithholdsSensitiveDispositionText(t *testing.T) {
+	const marker = "private-disposition-marker"
+	d := Document{Safety: Safety{Sensitive: true}, Disposition: Disposition{
+		Reason: marker, Destination: marker, Testing: []disposition.TestPlan{{Risk: "multiple_result_sets", Plan: marker}},
+		Differences: []disposition.Difference{{ID: disposition.Novel, Impact: marker, Reason: marker, Description: marker}},
+	}}
+	js, md, err := d.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{string(js), string(md)} {
+		if strings.Contains(body, marker) || !strings.Contains(body, "multiple_result_sets") || !strings.Contains(body, disposition.Novel) {
+			t.Fatal("review disclosed sensitive free text or omitted a risk identifier")
+		}
+	}
+	if !strings.Contains(string(md), "**目录外的新差异（novel）**") {
+		t.Fatal("novel differences require a prominent warning even with redactions")
+	}
+	if d.Disposition.Differences[0].Impact != marker || d.Disposition.Testing[0].Plan != marker {
+		t.Fatal("rendering mutated the signed proposal")
 	}
 }

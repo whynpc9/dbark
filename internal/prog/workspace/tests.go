@@ -116,6 +116,17 @@ func (w *Workspace) AuthorizeReadonly(data []byte) error {
 	return w.keep(ReadonlyApprovalFile, data)
 }
 
+// Consents and Consent keep human decisions separate from the agent's
+// disposition.json and from the evidence for any single test run.
+func (w *Workspace) Consents() ([]byte, error) {
+	if w.seal.Files[ConsentFile] == "" {
+		return nil, nil
+	}
+	return w.Read(ConsentFile)
+}
+
+func (w *Workspace) Consent(data []byte) error { return w.keep(ConsentFile, data) }
+
 // Diagnose stores what one side alone did. No evidence refers to this file,
 // and the report of a full test stays as it is.
 func (w *Workspace) Diagnose(side string, report any) error {

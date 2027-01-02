@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/progctx"
 	"github.com/whynpc9/dbark/internal/prog/queue"
@@ -14,7 +15,7 @@ import (
 
 const (
 	// StatusVersion covers the JSON of prog status and prog next.
-	StatusVersion = 2
+	StatusVersion = 3
 
 	defaultItems = 100
 	maxItems     = 10000
@@ -22,21 +23,25 @@ const (
 )
 
 type statusItem struct {
-	StableID    string            `json:"stable_id"`
-	Name        string            `json:"qualified_name"`
-	Kind        string            `json:"kind"`
-	Verdict     triage.Verdict    `json:"verdict"`
-	Order       int               `json:"order"`
-	State       workspace.State   `json:"state"`
-	Reason      string            `json:"reason"`
-	Queue       queue.Place       `json:"queue"`
-	Gate        string            `json:"next_gate,omitempty"`
-	Waiting     []string          `json:"waiting_for,omitempty"` // stable ids
-	Blockers    []progctx.Blocker `json:"blockers,omitempty"`
-	ClaimID     string            `json:"claim_id,omitempty"`
-	Final       string            `json:"final_status"`
-	Differences []string          `json:"approved_differences"`
-	Pending     []string          `json:"pending"`
+	PendingStrategies []string          `json:"pending_testing_strategies,omitempty"`
+	Mode              string            `json:"verification_mode,omitempty"`
+	Warning           string            `json:"warning,omitempty"`
+	CatalogVersion    int               `json:"catalog_version,omitempty"`
+	StableID          string            `json:"stable_id"`
+	Name              string            `json:"qualified_name"`
+	Kind              string            `json:"kind"`
+	Verdict           triage.Verdict    `json:"verdict"`
+	Order             int               `json:"order"`
+	State             workspace.State   `json:"state"`
+	Reason            string            `json:"reason"`
+	Queue             queue.Place       `json:"queue"`
+	Gate              string            `json:"next_gate,omitempty"`
+	Waiting           []string          `json:"waiting_for,omitempty"` // stable ids
+	Blockers          []progctx.Blocker `json:"blockers,omitempty"`
+	ClaimID           string            `json:"claim_id,omitempty"`
+	Final             string            `json:"final_status"`
+	Differences       []string          `json:"approved_differences"`
+	Pending           []string          `json:"pending"`
 }
 
 func (c *progCall) item(v *survey, id string) statusItem {
@@ -44,6 +49,7 @@ func (c *progCall) item(v *survey, id string) statusItem {
 	i := statusItem{StableID: id, Name: e.QualifiedName, Kind: e.Kind, Verdict: e.Verdict, Order: e.Order, State: e.State, Reason: e.Reason, Queue: v.Place(id)}
 	final := programOutcome(e)
 	i.Final, i.Differences, i.Pending = final.Final, final.Differences, final.Pending
+	i.Mode, i.Warning, i.CatalogVersion = final.Mode, final.Warning, final.CatalogVersion
 	if e.Holder != nil {
 		i.ClaimID = e.Holder.ClaimID
 	}
@@ -54,6 +60,10 @@ func (c *progCall) item(v *survey, id string) statusItem {
 		i.Waiting = v.Unmet(id)
 		i.Waiting = i.Waiting[:min(len(i.Waiting), maxListed)]
 	}
+	if e.State == workspace.Compiled && e.Conditions.Mode == disposition.CompiledOnly {
+		i.Gate = "approve"
+	}
+	i.PendingStrategies = e.PendingStrategies
 	i.Blockers = e.Blockers[:min(len(e.Blockers), maxListed)]
 	return i
 }
@@ -61,6 +71,12 @@ func (c *progCall) item(v *survey, id string) statusItem {
 func (i statusItem) text() string {
 	out := fmt.Sprintf("%-10s %-10s %s %s", i.Queue, i.State, i.StableID[:16], i.Name)
 	out += "  " + i.Final
+	if i.Warning != "" {
+		out += "  " + i.Warning
+	}
+	if len(i.Differences) != 0 {
+		out += "  approved differences " + strings.Join(i.Differences, ",")
+	}
 	if i.Reason != "" {
 		out += "  " + i.Reason
 	}
@@ -109,7 +125,17 @@ type advice struct {
 	Command string `json:"command,omitempty"`
 }
 
+// A separate list of pre-deployment decisions. It makes no assertion
+// about deployment, and does not promote a compiled object to tested.
+type untestedConsent struct {
+	StableID string `json:"stable_id"`
+	Name     string `json:"qualified_name"`
+	Warning  string `json:"warning"`
+	Approval string `json:"approval_hash"`
+}
+
 type statusResult struct {
+	Untested      []untestedConsent       `json:"compiled_only_consents,omitempty"`
 	FormatVersion int                     `json:"format_version"`
 	Status        string                  `json:"status"`
 	RunID         string                  `json:"run_id"`
@@ -173,7 +199,12 @@ func progStatus(c *progCall) int {
 		}
 	}
 	for _, id := range listed[:min(len(listed), *limit)] {
-		r.Items = append(r.Items, c.item(v, id))
+		item := c.item(v, id)
+		r.Items = append(r.Items, item)
+		g := v.Entry(id).Conditions
+		if item.State == workspace.Compiled && g.Mode == disposition.CompiledOnly && g.Valid() {
+			r.Untested = append(r.Untested, untestedConsent{id, item.Name, g.Warning, g.Decisions[0]})
+		}
 	}
 	r.Omitted = len(listed) - len(r.Items)
 	code := OK
@@ -197,6 +228,9 @@ func progStatus(c *progCall) int {
 	}
 	for _, i := range r.Items {
 		text += i.text() + "\n"
+	}
+	for _, item := range r.Untested {
+		text += fmt.Sprintf("compiled_only consent  %s  %s\n", item.Warning, item.Name)
 	}
 	if r.Omitted > 0 {
 		text += fmt.Sprintf("%d more objects, see --limit\n", r.Omitted)

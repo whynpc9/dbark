@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/progctx"
 	"github.com/whynpc9/dbark/internal/prog/triage"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
@@ -85,5 +86,25 @@ func TestNewGatesAreFollowed(t *testing.T) {
 		if got := Step(c.state, c.reason); got != c.want {
 			t.Errorf("%s %s: %q, want %q", c.state, c.reason, got, c.want)
 		}
+	}
+}
+
+func TestUnresolvedOperatorDecisionsStayOffTheAutomaticQueue(t *testing.T) {
+	untested := entry("untested", 0, workspace.Compiled)
+	untested.Conditions.Mode = disposition.CompiledOnly
+	pending := entry("pending", 0, workspace.Tested)
+	pending.Verdict, pending.PendingStrategies = triage.ManualOnly, []string{"transaction_control"}
+	q := New([]Entry{untested, pending})
+	for _, id := range q.All() {
+		if q.Place(id) != Human || !q.Claimable(id) {
+			t.Fatal("explicit human attention required")
+		}
+	}
+	pending.PendingStrategies = nil
+	untested.Conditions = disposition.Conditions{}
+	q.Update(untested)
+	q.Update(pending)
+	if q.Place("untested") != Ready || q.Place("pending") != Done {
+		t.Fatal("stale decision affected scheduling")
 	}
 }

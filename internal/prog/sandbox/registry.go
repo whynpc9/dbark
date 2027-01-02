@@ -19,7 +19,7 @@ import (
 )
 
 // RegistryVersion covers the registration and the object records.
-const RegistryVersion = 1
+const RegistryVersion = 2
 
 const (
 	registrationFile = workspace.SandboxDir + "/registration.json"
@@ -60,8 +60,9 @@ type Registration struct {
 
 // Object kinds in the sandbox.
 const (
-	Table    = "table"
-	Function = "function"
+	Table     = "table"
+	Function  = "function"
+	Procedure = "procedure"
 )
 
 // Record is written before its object is created, and removed after it is
@@ -112,7 +113,7 @@ func Load(r *workspace.Root) (*Registry, error) {
 		}
 		return nil, artifact.ErrInvalid
 	}
-	if g.FormatVersion != RegistryVersion || g.Hash != g.sum() || g.RunID != r.RunID {
+	if g.FormatVersion != 1 && g.FormatVersion != RegistryVersion || g.Hash != g.sum() || g.RunID != r.RunID {
 		return nil, artifact.ErrInvalid
 	}
 	f, err := g.root.Open(objectsDir)
@@ -126,8 +127,8 @@ func Load(r *workspace.Root) (*Registry, error) {
 	}
 	for _, e := range entries {
 		var o Record
-		if err := g.decode(path.Join(objectsDir, e.Name()), &o); err != nil || o.FormatVersion != RegistryVersion || o.Hash != o.sum() ||
-			o.RunID != r.RunID || o.Sandbox != g.Hash || e.Name() != o.StableID+".json" || o.Kind != Table && o.Kind != Function || o.Name == "" {
+		if err := g.decode(path.Join(objectsDir, e.Name()), &o); err != nil || o.FormatVersion != 1 && o.FormatVersion != RegistryVersion || o.Hash != o.sum() ||
+			o.RunID != r.RunID || o.Sandbox != g.Hash || e.Name() != o.StableID+".json" || o.Kind != Table && o.Kind != Function && (o.Kind != Procedure || o.FormatVersion < 2) || o.Name == "" {
 			if errors.Is(err, os.ErrNotExist) {
 				continue // removed by another command since the listing
 			}
@@ -218,6 +219,9 @@ func (g *Registry) Inputs(c progctx.Context) workspace.Inputs {
 		return ok && o.PhysicalID != 0
 	}
 	complete := true
+	if routineKind(c) == Procedure {
+		complete = add(g.TransactionTable().StableID)
+	}
 	for _, r := range c.Relations {
 		complete = add(r.StableID) && complete
 	}

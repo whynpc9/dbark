@@ -126,6 +126,20 @@ func (v *survey) look(item triage.Item) (queue.Entry, error) {
 	}
 	defer s.Close()
 	e.State, e.Reason, e.Holder = s.space.State, s.space.Reason, s.space.Holder()
+	// Do not hand an explicit untested opt-in back to the automatic
+	// queue while it is awaiting a separate human release decision.
+	if e.State == workspace.Compiled && e.Reason == "test_not_run" && s.inputs[workspace.InConsents] != "" {
+		if grant, err := s.releaseConditions(true); err == nil {
+			e.Conditions = grant
+		}
+	}
+	if e.State == workspace.Tested && e.Verdict == triage.ManualOnly {
+		if q, err := s.decisions(); err == nil {
+			e.PendingStrategies = q.Decisions.Pending(q.Basis, q.Proposal, q.ManualRisks)
+		} else {
+			e.Invalid, e.Reason = true, "invalid_disposition"
+		}
+	}
 	if e.State.Reached(workspace.Approved) && s.decision(&e) != nil {
 		e.Invalid, e.State, e.Reason = true, workspace.Drafting, "invalid_approval_or_receipt"
 		return e, nil

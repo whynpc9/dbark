@@ -10,7 +10,7 @@ import (
 )
 
 // DiagnosisVersion covers results/diagnosis_*.json.
-const DiagnosisVersion = 2
+const DiagnosisVersion = 3
 
 // The sides that can run alone.
 const (
@@ -65,13 +65,13 @@ func (d Diagnosis) Complete() bool { return d.Status == "diagnosed" }
 // rollback of a full test. Accepted waivers belong to a verdict, so they have
 // no say here.
 func (c *Contract) Diagnose(ctx context.Context, s Suite, name string, side Side) (Diagnosis, error) {
+	protect, _ := side.(protectedSource)
+	if protect != nil && (name != SourceOnly || c.Procedure != nil || len(c.Tables) != 0 || protect.ReadonlyApprovalHash() == "") {
+		return Diagnosis{}, artifact.ErrInvalid
+	}
 	d := Diagnosis{FormatVersion: DiagnosisVersion, Kind: "single_side_diagnosis", Status: "diagnosis_incomplete", Rules: Rules, StableID: c.StableID, Side: name,
 		SourceSHA256: c.Outline.SourceSHA256, SuiteHash: s.Hash, Withheld: c.Private, Cases: []Diagnosed{}, Findings: s.Findings, Coverage: c.coverage(s.Cases, nil)}
 	d.Coverage.Basis = SingleSide
-	protect, _ := side.(protectedSource)
-	if protect != nil && (name != SourceOnly || protect.ReadonlyApprovalHash() == "") {
-		return Diagnosis{}, artifact.ErrInvalid
-	}
 	if name == SourceOnly {
 		d.SourceSide, d.Twin = SourceTwin, c.Twin
 		if protect != nil {
@@ -97,7 +97,7 @@ func (c *Contract) Diagnose(ctx context.Context, s Suite, name string, side Side
 			list = append(list, o)
 			stopped = first(list) != nil // the session of a runaway function is gone
 		}
-		v := Diagnosed{Name: k.Name, File: k.File, CaseSHA256: k.Hash, Covers: k.Covers, Observed: c.observed(list, protect, k.Hash, name)}
+		v := Diagnosed{Name: k.Name, File: k.File, CaseSHA256: k.Hash, Covers: k.Covers, Observed: c.observed(k, list, protect, name)}
 		if v.Reason = c.alone(k, name, list); v.Reason == "" {
 			v.Outcome, v.Category = v.Observed[0].Kind, v.Observed[0].Category
 		}
@@ -121,6 +121,9 @@ func (c *Contract) alone(k Case, name string, list []Outcome) string {
 	}
 	if reason := c.unusable(k, name, list); reason != "" {
 		return reason
+	}
+	if c.Procedure != nil {
+		return c.procedureAlone(k, name, list)
 	}
 	all := results(list)
 	for _, r := range all {

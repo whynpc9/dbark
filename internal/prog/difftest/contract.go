@@ -10,13 +10,14 @@ import (
 )
 
 const (
-	// CaseVersion is the format_version of tests/*.yaml.
-	CaseVersion = 1
+	// Scalar cases retain their original, smaller observation contract.
+	ScalarCaseVersion = 1
+	CaseVersion       = 2
 	// ReportVersion covers results/test.json and the meaning of its hashes.
-	ReportVersion = 2
+	ReportVersion = 3
 	// Rules changes whenever the same observations could get another verdict:
 	// comparison, error categories, nondeterminism and coverage.
-	Rules = "prog_difftest_v2"
+	Rules = "prog_difftest_v3"
 	// SourceTwin remains the default. The production runner supplies its
 	// own approval hash and protects observations on both sides.
 	SourceTwin         = "source_twin"
@@ -31,6 +32,7 @@ type Field struct {
 	Column catalog.Column // source declaration, which fixes the comparison type
 	// HasDefault applies to parameters, the rest to columns.
 	HasDefault bool
+	Output     bool // T-SQL OUTPUT parameters are also inputs
 	Identity   bool
 	Computed   bool // both servers derive it, so a fixture cannot set it
 	RowVersion bool // the source server always assigns its own value
@@ -49,7 +51,7 @@ type Table struct {
 	Columns      []Field
 }
 
-// Contract is what the plan and the inventory say about one function. Every
+// Contract is what the plan and the inventory say about one routine. Every
 // case is checked against it before any server sees a value.
 type Contract struct {
 	StableID   string
@@ -57,6 +59,8 @@ type Contract struct {
 	Name       string
 	Target     string
 	Parameters []Field
+	Procedure  *Procedure // nil for scalar functions
+	Review     Review
 	Returns    Field
 	Tables     []Table
 	Outline    *outline.Outline

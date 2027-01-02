@@ -42,10 +42,11 @@ type Failure struct {
 // following holds: a value, a failure, a timeout, or a value that this side
 // returned but that the comparison type cannot hold.
 type Result struct {
-	Value   any
-	Failure *Failure
-	Timeout bool
-	Invalid bool
+	Procedure *Effects
+	Value     any
+	Failure   *Failure
+	Timeout   bool
+	Invalid   bool
 }
 
 // Outcome is one execution in its own transaction. Arguments and Rows were
@@ -60,7 +61,7 @@ type Outcome struct {
 	Results []Result
 }
 
-// Side is the execution seam. Run rolls everything back before it returns. An
+// Side is the execution seam. Run restores its fixtures before it returns. An
 // error means that the side is unusable, never that the function failed.
 type Side interface {
 	// Begin and End prove that the objects are the expected ones and that no

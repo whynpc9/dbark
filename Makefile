@@ -6,7 +6,7 @@ ifneq ($(findstring kingbasees,$(TAGS)),)
 GO := python3 scripts/with-gokb.py go
 endif
 
-.PHONY: build test acceptance integration integration-dm8 integration-transfer integration-recovery integration-evidence integration-resources integration-verify integration-cleanup integration-types integration-transform integration-scope integration-structure integration-generators integration-views integration-prog integration-prog-queue integration-prog-privacy integration-prog-test integration-prog-deploy integration-ownership integration-keyless integration-package integration-kingbasees integration-postgres-kingbasees integration-oceanbase integration-outline cross
+.PHONY: build test acceptance integration integration-dm8 integration-transfer integration-recovery integration-evidence integration-resources integration-verify integration-cleanup integration-types integration-transform integration-scope integration-structure integration-generators integration-views integration-prog integration-prog-queue integration-prog-privacy integration-prog-test integration-prog-procedures integration-prog-deploy integration-ownership integration-keyless integration-package integration-kingbasees integration-postgres-kingbasees integration-oceanbase integration-outline cross
 build:
 	$(GO) build -trimpath -mod=readonly -tags="$(TAGS)" -o bin/ ./cmd/...
 
@@ -103,9 +103,15 @@ integration-prog-privacy:
 integration-prog-test:
 	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -timeout=10m -v -run 'TestDifftest|TestCasesLeaveNoTrace' ./internal/prog/twin ./cmd/dbark
 
-# Real approval replay, program DDL crash recovery and full verification.
+# Keep native error calibration, differential tests, and releases on separate fixtures.
+integration-prog-procedures:
+	DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -timeout=5m -parallel=1 -v -run '^TestProgramConstraintCodesDM8$$' ./internal/target/dm8
+	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -timeout=10m -parallel=1 -v -run '^TestProcedureSQLServerDM8$$' ./cmd/dbark
+	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -timeout=10m -parallel=1 -v -run '^TestDeployPrograms(Procedures|UntestedWithoutTwin)$$' ./cmd/dbark
+
+# Five serial fixture pairs for approval replay, DDL recovery and full verification.
 integration-prog-deploy:
-	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -parallel=1 -timeout=12m -v -run 'TestDeployPrograms' ./cmd/dbark
+	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -parallel=1 -timeout=20m -v -run 'TestDeployPrograms' ./cmd/dbark
 
 # Dedicated source guards, and an approved SQL Server to DM8 test.
 .PHONY: integration-prog-readonly

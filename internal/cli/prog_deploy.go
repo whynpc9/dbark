@@ -95,15 +95,17 @@ func progDeploy(c *progCall) int {
 	if _, err := c.saveProgramReport(root); err != nil {
 		return c.fail(err, Unsafe)
 	}
+	summary, notice := summarizeUntested(p)
 	return c.emit(struct {
+		untestedSummary
 		Status   string `json:"status"`
 		RunID    string `json:"run_id"`
 		PlanHash string `json:"prog_plan_hash"`
 		Units    int    `json:"units"`
 		Ready    bool   `json:"ready_for_cutover"`
 		Scope    string `json:"verification_scope"`
-	}{string(workspace.VerifiedAfterDeploy), run.RunID, p.Hash, len(p.Units), true, deploy.VerificationScope},
-		fmt.Sprintf("%d functions deployed, full data verification passed. Function verification covers the approved cases and declared coverage only", len(p.Units)), OK)
+	}{summary, string(workspace.VerifiedAfterDeploy), run.RunID, p.Hash, len(p.Units), true, deploy.VerificationScope},
+		fmt.Sprintf("%d routines deployed, full data verification passed. Behavior verification covers approved cases and declared coverage only", len(p.Units))+notice, OK)
 }
 
 func (c *progCall) checkedBundle(root *workspace.Root, t review.Trust, hash string) (deploy.Plan, error) {

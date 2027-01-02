@@ -57,10 +57,10 @@ func matches(ctx context.Context, db *sql.DB, want Expected) error {
 			return ErrDefinition
 		}
 	}
-	return sameTables(ctx, db, want.Tables)
+	return sameTables(ctx, db, want.Tables, len(want.Routines) > 0 && want.Routines[0].Kind == inventory.Procedure)
 }
 
-func sameTables(ctx context.Context, db *sql.DB, want []catalog.Object) error {
+func sameTables(ctx context.Context, db *sql.DB, want []catalog.Object, procedure bool) error {
 	if len(want) == 0 {
 		return nil
 	}
@@ -76,7 +76,7 @@ func sameTables(ctx context.Context, db *sql.DB, want []catalog.Object) error {
 	}
 	for _, o := range want {
 		i := slices.IndexFunc(live.Objects, func(l catalog.Object) bool { return l.Key() == o.Key() })
-		if i < 0 {
+		if i < 0 || procedure && !slices.Equal(o.PrimaryKey, live.Objects[i].PrimaryKey) {
 			return ErrDefinition
 		}
 		a, errA := artifact.Hash(shape(o.Columns))

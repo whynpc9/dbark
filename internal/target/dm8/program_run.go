@@ -34,6 +34,18 @@ func (t *programTrial) table(o difftest.Table) string {
 // explicit identity value moves the counter and no rollback moves it back, so
 // an empty table also gets its counter reset.
 func (t *programTrial) Begin(ctx context.Context) error {
+	if t.contract.Procedure != nil {
+		if t.contract.Procedure.Marker == "" {
+			return difftest.ErrObservation
+		}
+		var n int64
+		if err := t.box.conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+t.marker()).Scan(&n); err != nil {
+			return err
+		}
+		if n != 0 {
+			return errRemains
+		}
+	}
 	for _, o := range t.contract.Tables {
 		var n int64
 		if err := t.box.conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+t.table(o)).Scan(&n); err != nil {
@@ -55,6 +67,9 @@ func (t *programTrial) Begin(ctx context.Context) error {
 func (t *programTrial) End(ctx context.Context) error { return t.Begin(ctx) }
 
 func (t *programTrial) Run(ctx context.Context, c difftest.Call) (out difftest.Outcome, err error) {
+	if t.contract.Procedure != nil {
+		return t.procedure(ctx, c)
+	}
 	// A switched-on option would outlive the transaction. Each insert turns
 	// it off again, and a failed one discards the session.
 	tx, err := t.box.conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
@@ -203,12 +218,16 @@ func (t *programTrial) fill(ctx context.Context, tx *sql.Tx, o difftest.Table, r
 	return nil
 }
 
-func (t *programTrial) read(ctx context.Context, tx *sql.Tx, o difftest.Table) ([][]any, error) {
+func (t *programTrial) tableRows(ctx context.Context, tx *sql.Tx, o difftest.Table) (*sql.Rows, error) {
 	list := make([]string, len(o.Columns))
 	for i, f := range o.Columns {
 		list[i] = programRead(f, ident(f.Target))
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT "+strings.Join(list, ",")+" FROM "+t.table(o))
+	return tx.QueryContext(ctx, "SELECT "+strings.Join(list, ",")+" FROM "+t.table(o))
+}
+
+func (t *programTrial) read(ctx context.Context, tx *sql.Tx, o difftest.Table) ([][]any, error) {
+	rows, err := t.tableRows(ctx, tx, o)
 	if err != nil {
 		return nil, err
 	}
@@ -399,7 +418,7 @@ func programCategory(code string) string {
 		return difftest.Cardinality
 	case "-7065":
 		return difftest.NoData
-	case "-3306", "-6602":
+	case "-3306", "-6602", "-6604", "-6607", "-6609":
 		return difftest.Constraint
 	case "-15001":
 		return difftest.UserRaised

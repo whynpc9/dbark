@@ -9,6 +9,7 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/prog/deploy"
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/queue"
 	"github.com/whynpc9/dbark/internal/prog/review"
@@ -22,7 +23,7 @@ func (s *subject) decision(e *queue.Entry) error {
 	if err != nil {
 		return err
 	}
-	e.ReviewHash = u.ReviewHash
+	e.ReviewHash, e.Conditions = u.ReviewHash, u.Conditions
 	if !e.State.Reached(workspace.Deployed) {
 		return nil
 	}
@@ -44,12 +45,19 @@ func (s *subject) decision(e *queue.Entry) error {
 
 func programOutcome(e queue.Entry) deploy.Object {
 	o := programObject(e.Item)
-	o.ReviewHash = e.ReviewHash
+	if !e.Invalid && e.ReviewHash != "" && e.Conditions.Valid() {
+		o.ReviewHash, o.Mode, o.Warning = e.ReviewHash, e.Conditions.Mode, e.Conditions.Warning
+		o.CatalogVersion, o.Differences = e.Conditions.Catalog, e.Conditions.Differences
+	}
 	switch {
 	case e.Invalid:
 		o.Final, o.Pending = deploy.Blocked, []string{"invalid_files"}
+	case e.State == workspace.Compiled && e.Conditions.Mode == disposition.CompiledOnly:
+		o.Pending = []string{"compiled_only_approval_pending"}
+	case e.State == workspace.Tested && len(e.PendingStrategies) > 0:
+		o.Pending = []string{"testing_strategy_pending"}
 	case e.State == workspace.VerifiedAfterDeploy:
-		o.Final, o.Pending = deploy.Verified, []string{}
+		o.AfterVerification()
 	case e.State == workspace.Deployed:
 		o.Pending = []string{"post_deployment_verification"}
 	case e.State == workspace.Approved:
@@ -93,6 +101,7 @@ func (c *progCall) saveProgramReport(root *workspace.Root) (programReport, error
 		r.Programs.Objects = append(r.Programs.Objects, programOutcome(e))
 	}
 	slices.SortFunc(r.Programs.Objects, func(a, b deploy.Object) int { return cmp.Compare(a.StableID, b.StableID) })
+	r.Programs.ListUntested()
 	raw, err := json.MarshalIndent(r, "", "  ")
 	if err == nil {
 		err = root.SaveReport(append(raw, '\n'))
@@ -117,6 +126,12 @@ func progReport(c *progCall) int {
 	fmt.Fprintf(&b, "%s, %d objects: %s\n", workspace.ReportFile, len(r.Progress), countText(r.Queue))
 	for _, i := range r.Progress {
 		fmt.Fprintln(&b, i.text())
+	}
+	if len(r.Programs.CompiledOnly) != 0 {
+		b.WriteString("compiled_only (未经差分测试)\n")
+		for _, o := range r.Programs.CompiledOnly {
+			fmt.Fprintln(&b, o.StableID)
+		}
 	}
 	b.WriteString("migrated_verified covers only the approved cases and declared coverage")
 	code := OK

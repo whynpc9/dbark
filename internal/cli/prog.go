@@ -16,6 +16,7 @@ import (
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/prog/deploy"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/lint"
 	"github.com/whynpc9/dbark/internal/prog/locks"
@@ -41,13 +42,15 @@ var progCommands = map[string]struct {
 	"context":          {"OBJECT", progContext},
 	"lint":             {"OBJECT", progLint},
 	"compile":          {"OBJECT --config FILE", progCompile},
-	"approve":          {"OBJECT --approver NAME [--config FILE] [--production-readonly] [--signing-key FILE --expected-review-hash SHA256]", progApprove},
-	"review":           {"OBJECT", progReview},
+	"approve":          {"OBJECT --approver NAME [--config FILE] [--production-readonly | --compiled-only] [--signing-key FILE --expected-review-hash SHA256 [--approve-item SHA256 ...]]", progApprove},
+	"review":           {"OBJECT [--compiled-only]", progReview},
 	"bundle":           {"[--config FILE] [--trusted-signer SHA256 ...]", progBundle},
 	"deploy":           {"--run-dir DIR --expected-prog-plan-hash SHA256 [--trusted-signer SHA256 ...] [--config FILE] [--package DIR | --plan FILE --capture FILE --freeze-evidence FILE]", progDeploy},
 	"report":           {"", progReport},
 	"test":             {"OBJECT --config FILE [--side source|target|both] [--production-readonly]", progTest},
 	"readonly approve": {"OBJECT --config FILE [--approver NAME] [--reason TEXT]", progReadonlyApprove},
+	"differences":      {"", progDifferences},
+	"consent":          {"OBJECT (--difference CASE | --testing-strategy RISK | --compiled-only) --approver NAME --reason TEXT", progConsent},
 	"waive":            {"OBJECT (--branch ID | --nondeterministic CASE) --reason TEXT", progWaive},
 	"twin init":        {"--config FILE", progTwinInit},
 	"sandbox init":     {"--config FILE", progSandboxInit},
@@ -57,7 +60,7 @@ var progCommands = map[string]struct {
 	"status":           {"[OBJECT ...] [--limit N]", progStatus},
 }
 
-const progUsage = "usage: dbark prog inspect | triage | exclude | workspace init | workspace sample | context | lint | compile | test | readonly approve | review | approve | bundle | deploy | report | waive | twin init | sandbox init | sandbox cleanup | next | release | status [--dir DIR] [--wait DURATION] [--json]"
+const progUsage = "usage: dbark prog inspect | triage | exclude | workspace init | workspace sample | context | lint | compile | test | differences | consent | readonly approve | review | approve | bundle | deploy | report | waive | twin init | sandbox init | sandbox cleanup | next | release | status [--dir DIR] [--wait DURATION] [--json]"
 
 // progCall is one invocation: its streams, common flags and object names.
 type progCall struct {
@@ -95,7 +98,7 @@ func prog(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		defer c.unlock()
 		return cmd.run(c)
 	}
-	if name == "exclude" || name == "waive" || name == "workspace sample" || name == "approve" || name == "readonly approve" {
+	if name == "exclude" || name == "consent" || name == "waive" || name == "workspace sample" || name == "approve" || name == "readonly approve" {
 		// It waits for a person. An interrupt must end it at once.
 		return run(context.Background(), args, stdout, stderr)
 	}
@@ -162,6 +165,7 @@ func (c *progCall) fail(err error, fallback int) int {
 		{sandbox.ErrBreached, Unsafe}, {sandbox.ErrUnknown, Unknown}, {sandbox.ErrNotAdmitted, Blocked}, {sandbox.ErrInUse, Blocked},
 		{sandbox.ErrForeign, Blocked}, {sandbox.ErrDependency, Blocked}, {sandbox.ErrUnproven, Blocked}, {sandbox.ErrNotCompiled, Blocked},
 		{twin.ErrProduction, Unsafe}, {twin.ErrOther, Unsafe}, {twin.ErrDirty, Unsafe}, {twin.ErrNotRegistered, Blocked}, {twin.ErrIdentity, Blocked},
+		{twin.ErrProcedure, Blocked}, {twin.ErrFixtures, Blocked}, {difftest.ErrObservation, Blocked},
 		{twin.ErrReplica, Blocked}, {twin.ErrDefinition, Blocked}, {twin.ErrTooLarge, Blocked},
 		{readonly.ErrApproval, Unsafe}, {readonly.ErrImpure, Unsafe}, {readonly.ErrSuite, Unsafe}, {readonly.ErrProtection, Unsafe},
 	} {
@@ -335,14 +339,17 @@ func (s *subject) digest(overlay workspace.Inputs) error {
 	add[workspace.InApprovalRules] = strconv.Itoa(review.Version)
 	// The result hash belongs to the approval gate. Agents can still
 	// diagnose an unapproved test report before it is ready for review.
-	// Pre-v5 decisions have no source binding. Let Refresh revoke those
-	// gates instead of parsing a report of an incompatible version.
-	if s.space.Evidence["approve"].Passed && s.space.Evidence["test"].Inputs[workspace.InSourceSide] != "" {
-		var r difftest.Report
-		if err := s.space.Result("test", &r); err != nil || !r.ValidHash() {
-			return artifact.ErrInvalid
+	// Older decisions do not bind the verification mode. Let Refresh
+	// revoke them without trying to decode an incompatible test report.
+	if approved := s.space.Evidence["approve"]; approved.Passed && approved.Inputs[workspace.InApprovalRules] == add[workspace.InApprovalRules] {
+		add[workspace.InVerificationMode] = approved.Inputs[workspace.InVerificationMode]
+		if add[workspace.InVerificationMode] == disposition.Tested {
+			var r difftest.Report
+			if err := s.space.Result("test", &r); err != nil || !r.ValidHash() {
+				return artifact.ErrInvalid
+			}
+			add[workspace.InResult] = r.ResultHash
 		}
-		add[workspace.InResult] = r.ResultHash
 	}
 	add[workspace.InProfile], add[workspace.InLintRules], add[workspace.InTestRules] = s.root.ProfileID, s.dialect.Rules, difftest.Rules
 	target := s.target

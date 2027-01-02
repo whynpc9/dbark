@@ -55,6 +55,7 @@ func TestFilesBesideTheEvidence(t *testing.T) {
 	dir := filepath.Join(r.Dir, o.StableID)
 	for name, write := range map[string]func(*Workspace) error{
 		DiagnosisFile("target"): func(w *Workspace) error { return w.Diagnose("target", "new") },
+		ConsentFile:             func(w *Workspace) error { return w.Consent([]byte("{}")) },
 		WaiverFile:              func(w *Workspace) error { return w.Waive([]byte("{}")) },
 		ReadonlyApprovalFile:    func(w *Workspace) error { return w.AuthorizeReadonly([]byte("{}")) },
 	} {

@@ -27,8 +27,9 @@ import (
 // Version 2 added the holder. Version 3 added privacy metadata and the
 // controlled samples directory. Version 4 added approvals and deployment.
 // Version 5 separates test sources and binds the read-only authorization.
+// Version 6 seals individual operator decisions.
 // Older manifests upgrade on the next write.
-const FormatVersion = 5
+const FormatVersion = 6
 
 const tempPrefix = ".dbark-"
 
@@ -117,7 +118,7 @@ func ReadOwned(root *os.Root, name string) (text []byte, err error) {
 
 func openOnce[T any](root *os.Root, name, kind string, owned func(string) bool, data *T, text []byte) (_ *sealed, pending bool, _ error) {
 	s := &sealed{root: root, name: name}
-	if artifact.Decode(text, &s.manifest) != nil || s.FormatVersion < 1 || s.FormatVersion > FormatVersion || s.Kind != kind || s.Files == nil ||
+	if artifact.Decode(text, &s.manifest) != nil || s.FormatVersion < 1 || s.FormatVersion > FormatVersion || s.FormatVersion < 6 && s.Files[ConsentFile] != "" || s.Kind != kind || s.Files == nil ||
 		s.Holder != nil && (s.FormatVersion < 2 || name != MetaFile || !validClaimID(s.Holder.ClaimID)) {
 		return nil, pending, artifact.ErrInvalid
 	}
@@ -240,7 +241,7 @@ func (s *sealed) noStrangers(owned func(string) bool) error {
 
 // reservedNames must keep their spelling in every directory.
 var reservedNames = []string{RootFile, BundleFile, ReportFile, MetaFile, InventoryFile, TriageFile, ExclusionFile, PlanFile, DDLFile, ProfileFile, "plan", "profile", "sandbox", "twin",
-	SourceFile, OutlineFile, ContextFile, WaiverFile, TargetFile, DispositionFile, NotesFile, ProvenanceFile, "tests", "results", "samples"}
+	SourceFile, OutlineFile, ContextFile, WaiverFile, ConsentFile, TargetFile, DispositionFile, NotesFile, ProvenanceFile, "tests", "results", "samples"}
 
 // ownedDirs hold nothing but files written by dbark.
 var ownedDirs = []string{"results", "plan", "profile", "samples"}

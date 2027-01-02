@@ -6,6 +6,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -28,21 +29,22 @@ const (
 	Error  = "error"
 )
 
-// later lists parts of the format that other object kinds need. They are
-// refused by name, so that nobody believes they were checked.
-var later = map[string]bool{"out_params": true, "result_sets": true, "tables": true, "rowcount": true}
+// Procedures have a different observation contract.
+var procedureFields = map[string]bool{"out_params": true, "result_sets": true, "tables": true, "rowcount": true}
 
 // Case is one call with the complete content of every table it may read.
 type Case struct {
 	File, Name string
 	// Values follow the contract's parameters. Omitted ones use the default.
-	Arguments []any
-	Omitted   []bool
-	Rows      [][][]any // per contract table, full rows
-	Observe   map[string]bool
-	Message   string // fragment that a user-raised error must contain
-	Covers    []string
-	Masked    map[string]string // observation and the stated reason
+	Arguments  []any
+	Omitted    []bool
+	Rows       [][][]any // per contract table, full rows
+	Observe    map[string]bool
+	Sets       []string // one order policy per expected result set
+	CountParam string   // source OUTPUT parameter, empty for the statement count
+	Message    string   // fragment that a user-raised error must contain
+	Covers     []string
+	Masked     map[string]string // observation and the stated reason
 	// Hash covers the meaning of the case. Comments do not change it.
 	Hash string
 }
@@ -130,11 +132,15 @@ func (p *parser) parse(text []byte) {
 	}
 	p.plain(&doc)
 	top := p.fields(doc.Content[0], "format_version", "object", "cases")
-	if v := top["format_version"]; v == nil || v.ShortTag() != "!!int" || v.Value != "1" {
-		p.fail(v, "unsupported_format_version", "", "this version reads format_version 1")
+	version := strconv.Itoa(ScalarCaseVersion)
+	if p.procedure() {
+		version = strconv.Itoa(CaseVersion)
+	}
+	if v := top["format_version"]; v == nil || v.ShortTag() != "!!int" || v.Value != version {
+		p.fail(v, "unsupported_format_version", "", "use format_version "+version+" for this object kind")
 	}
 	if v := top["object"]; v == nil || !named(v.Value, p.contract.Schema, p.contract.Name) {
-		p.fail(v, "wrong_object", "", "write the name of this function, such as dbo.fn")
+		p.fail(v, "wrong_object", "", "write the source name of this object")
 	}
 	list := top["cases"]
 	if list == nil || list.Kind != yaml.SequenceNode || len(list.Content) == 0 {
@@ -177,7 +183,7 @@ func (p *parser) fields(n *yaml.Node, known ...string) map[string]*yaml.Node {
 	out := map[string]*yaml.Node{}
 	for _, kv := range p.pairs(n) {
 		if !slices.Contains(known, kv[0].Value) {
-			if later[kv[0].Value] {
+			if !p.procedure() && procedureFields[kv[0].Value] {
 				p.fail(kv[0], "observation_not_supported", kv[0].Value, "scalar functions have return and error only")
 			}
 			p.fail(kv[0], "unknown_field", kv[0].Value, "allowed: "+strings.Join(known, ", "))
@@ -209,19 +215,19 @@ func (p *parser) test(n *yaml.Node) {
 	if f["observe"] == nil {
 		p.fail(n, "missing_observe", "", "declare return, error or both")
 	}
-	for name, v := range p.fields(f["observe"], Return, Error) {
-		k.Observe[name] = true
-		if v.Kind == yaml.ScalarNode && v.ShortTag() == "!!bool" && v.Value == "true" {
-			continue
+	if p.procedure() {
+		p.observations(&k, f["observe"])
+	} else {
+		for name, v := range p.fields(f["observe"], Return, Error) {
+			k.Observe[name] = true
+			if v.Kind == yaml.ScalarNode && v.ShortTag() == "!!bool" && v.Value == "true" {
+				continue
+			}
+			if name != Error {
+				p.fail(v, "invalid_observation", name, "write true")
+			}
+			p.message(&k, v)
 		}
-		if name != Error {
-			p.fail(v, "invalid_observation", name, "write true")
-		}
-		m := p.fields(v, "message")["message"]
-		if m == nil || m.ShortTag() != "!!str" || strings.TrimSpace(m.Value) == "" || len(m.Value) > 1000 {
-			p.fail(v, "invalid_observation", name, "write true, or message with a text fragment")
-		}
-		k.Message = m.Value
 	}
 	if len(k.Observe) == 0 {
 		p.fail(f["observe"], "missing_observe", "", "declare return, error or both")
@@ -242,7 +248,7 @@ func (p *parser) test(n *yaml.Node) {
 	}
 	if v := f["nondeterministic"]; v != nil {
 		for _, kv := range p.pairs(v) {
-			if kv[0].Value != Return {
+			if p.procedure() || kv[0].Value != Return {
 				p.fail(kv[0], "not_maskable", kv[0].Value, "only return can be nondeterministic here")
 			}
 			if kv[1].ShortTag() != "!!str" || !reasonText(kv[1].Value) {
@@ -319,7 +325,7 @@ func (p *parser) call(k *Case, n *yaml.Node) {
 		if given[i] {
 			continue
 		}
-		if k.Omitted[i] = f.HasDefault; !f.HasDefault {
+		if k.Omitted[i] = f.HasDefault && !f.Output; !k.Omitted[i] {
 			p.report(n, "missing_argument", f.Source, "only parameters with a default may be omitted")
 		}
 	}
@@ -338,7 +344,7 @@ func (p *parser) fixture(k *Case, n *yaml.Node) {
 	for _, kv := range p.pairs(n) {
 		i := slices.IndexFunc(tables, func(t Table) bool { return named(kv[0].Value, t.Schema, t.Name) })
 		if i < 0 {
-			p.report(kv[0], "unknown_table", kv[0].Value, "the function does not read this table")
+			p.report(kv[0], "unknown_table", kv[0].Value, "the routine does not use this table")
 			continue
 		}
 		if seen[i] {

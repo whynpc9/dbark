@@ -17,7 +17,10 @@ import (
 
 func binding() Binding {
 	h := artifact.SHA256([]byte("sample"))
-	return Binding{Version, "run1", h, h, h, h, h, h, h, h, 1, h, CatalogVersion, h, h, []string{}}
+	return Binding{FormatVersion: Version, RunID: "run1", StableID: h, PlanHash: h, ObjectDigest: h, SourceDefHash: h,
+		TargetSQLHash: h, DispositionHash: h, TestSuiteHash: h, TestResultHash: h, ContextVersion: 1, ContextHash: h,
+		CatalogVersion: CatalogVersion, ProfileHash: h, EvidenceHash: h, ApprovedDifferences: []string{},
+		VerificationMode: "tested", ItemApprovals: []string{}}
 }
 
 func TestEveryApprovalInputIsAuthenticated(t *testing.T) {
@@ -195,6 +198,62 @@ func TestAuditAndDisposition(t *testing.T) {
 	for _, raw := range [][]byte{nil, []byte(`{"format_version":1,"strategy":"reimplement","differences":[]}`)} {
 		if _, err := ParseDisposition(raw); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestVerificationModeAndRebuildAreAuthenticated(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := binding()
+	b.ItemApprovals = []string{artifact.SHA256([]byte("decision"))}
+	b.ApprovedDifferences = []string{"novel"}
+	x := Rebuild{ReviewHash: b.EvidenceHash, Dependencies: b.ProfileHash, TestDependencies: b.PlanHash}
+	r, err := SignReplay(b, &x, "operator", Signed, key)
+	if err != nil || r.Check(b) != nil {
+		t.Fatal("valid replay rejected")
+	}
+	for _, mutate := range []func(*Rebuild){
+		func(v *Rebuild) { v.ReviewHash = b.ItemApprovals[0] },
+		func(v *Rebuild) { v.Dependencies = b.ItemApprovals[0] },
+		func(v *Rebuild) { v.TestDependencies = b.ItemApprovals[0] },
+	} {
+		changed := x
+		mutate(&changed)
+		r.Rebuild = &changed
+		if r.Check(b) == nil {
+			t.Fatal("altered original evidence admitted")
+		}
+	}
+	r.Rebuild = nil
+	if r.Check(b) == nil {
+		t.Fatal("removed original evidence admitted")
+	}
+	b.VerificationMode = "compiled_only"
+	b.Warning = "未经差分测试"
+	b.ApprovedDifferences = []string{}
+	b.TestSuiteHash, b.TestResultHash = "", ""
+	if r, err = Sign(b, "operator", Signed, key); err != nil || r.Check(b) != nil {
+		t.Fatal("explicit untested decision rejected")
+	}
+	if _, err := SignReplay(b, &x, "operator", Signed, key); err == nil {
+		t.Fatal("rebuild cannot be asserted without a test")
+	}
+	for _, mutate := range []func(*Binding){
+		func(m *Binding) { m.Warning = "" },
+		func(m *Binding) { m.TestResultHash = b.TargetSQLHash },
+		func(m *Binding) { m.TestSuiteHash = b.TargetSQLHash },
+		func(m *Binding) { m.ApprovedDifferences = []string{"novel"} },
+		func(m *Binding) { m.ItemApprovals = []string{} },
+		func(m *Binding) { m.VerificationMode = "tested" },
+		func(m *Binding) { m.CatalogVersion-- },
+	} {
+		changed := b
+		mutate(&changed)
+		if _, err := Sign(changed, "operator", Signed, key); err == nil || r.Check(changed) == nil {
+			t.Fatal("inconsistent untested decision admitted")
 		}
 	}
 }

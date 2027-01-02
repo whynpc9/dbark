@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 )
 
 // Keep identifiers, SQL, diagnostics, and even agent Markdown inside literal
@@ -40,7 +42,21 @@ func (d Document) markdown() []byte {
 		raw, _ := json.MarshalIndent(v, "", "  ")
 		block(&b, title, string(raw))
 	}
+	if d.Binding.Warning != "" {
+		b.WriteString("\n**未经差分测试**。只允许按 compiled_only 单独批准和列示，不得计入 migrated_verified。\n")
+	}
+	for _, difference := range d.Disposition.Differences {
+		if difference.ID == disposition.Novel {
+			b.WriteString("\n**目录外的新差异（novel）**。请逐项核对描述、影响范围、关联用例和观察摘要。\n")
+			break
+		}
+	}
+	if d.Test != nil && len(d.Test.PendingStrategies) != 0 {
+		jsonBlock("尚未逐项确认的测试策略", d.Test.PendingStrategies)
+	}
 	jsonBlock("处置策略与行为差异", d.Disposition)
+	jsonBlock("验证方式、目录版本和批准摘要", d.Binding.Conditions())
+	jsonBlock("逐项决定（各项仍需发布审批人确认）", d.Items)
 	block(&b, "源端代码", d.Source)
 	block(&b, "目标代码", d.Target)
 	block(&b, "代理说明（自报，不参与判定）", d.Audit.Notes)

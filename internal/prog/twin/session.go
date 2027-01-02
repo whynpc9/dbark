@@ -70,13 +70,14 @@ func (s *Session) seed(ctx context.Context, name string) (*seed, error) {
 
 // Session is the source side of a test.
 type Session struct {
-	db       *sql.DB
-	conn     *sql.Conn
-	reg      Registration
-	root     *workspace.Root
-	contract *difftest.Contract
-	expected Expected
-	tables   []table
+	db             *sql.DB
+	conn           *sql.Conn
+	reg            Registration
+	root           *workspace.Root
+	contract       *difftest.Contract
+	expected       Expected
+	tables         []table
+	procedureReady bool
 }
 
 // Open connects with the twin's credential only and proves which database it
@@ -132,6 +133,7 @@ func (s *Session) Begin(ctx context.Context) error {
 		return err
 	}
 	s.tables = nil
+	s.procedureReady = false
 	for _, t := range s.contract.Tables {
 		v := table{Table: t, name: catalog.QuoteSQLServer(t.Schema) + "." + catalog.QuoteSQLServer(t.Name)}
 		var triggers int
@@ -164,6 +166,12 @@ func (s *Session) Begin(ctx context.Context) error {
 		}
 		s.tables = append(s.tables, v)
 	}
+	if s.contract.Procedure != nil {
+		if err := s.procedureTables(ctx); err != nil {
+			return err
+		}
+		s.procedureReady = true
+	}
 	return nil
 }
 
@@ -195,6 +203,9 @@ func (s *Session) End(ctx context.Context) error {
 
 // Run executes one case in a transaction that always rolls back.
 func (s *Session) Run(ctx context.Context, c difftest.Call) (out difftest.Outcome, err error) {
+	if s.contract.Procedure != nil {
+		return s.procedure(ctx, c)
+	}
 	if _, err := s.conn.ExecContext(ctx, "BEGIN TRANSACTION"); err != nil {
 		return out, err
 	}
@@ -314,12 +325,16 @@ func (s *Session) fill(ctx context.Context, t table, rows [][]any) error {
 	return err
 }
 
-func (s *Session) read(ctx context.Context, t table) ([][]any, error) {
+func (s *Session) tableRows(ctx context.Context, t table) (*sql.Rows, error) {
 	list := make([]string, len(t.Columns))
 	for i, f := range t.Columns {
 		list[i] = sqlcall.Project(f.Column, catalog.QuoteSQLServer(f.Column.Name))
 	}
-	rows, err := s.conn.QueryContext(ctx, "SELECT "+strings.Join(list, ",")+" FROM "+t.name)
+	return s.conn.QueryContext(ctx, "SELECT "+strings.Join(list, ",")+" FROM "+t.name)
+}
+
+func (s *Session) read(ctx context.Context, t table) ([][]any, error) {
+	rows, err := s.tableRows(ctx, t)
 	if err != nil {
 		return nil, err
 	}

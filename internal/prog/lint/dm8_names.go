@@ -9,7 +9,7 @@ import (
 )
 
 // DM8Rules changes whenever a file could get another verdict.
-const DM8Rules = "prog_lint_dm8_v3"
+const DM8Rules = "prog_lint_dm8_v4"
 
 // A function is callable only if it is listed here and the live server
 // exported it. The export alone contains names that change parameters, stop
@@ -96,12 +96,16 @@ var dm8Reserved = set(`ALL ALTER AND ANY AS ASC AUTHID BEGIN BETWEEN BY CALL CAS
 var dm8Exceptions = set("NO_DATA_FOUND TOO_MANY_ROWS ZERO_DIVIDE DUP_VAL_ON_INDEX INVALID_CURSOR OTHERS")
 
 func dm8Header(t progctx.Target) string {
-	if t.Kind != inventory.ScalarFunction || t.Returns == nil {
+	if t.Kind != inventory.Procedure && (t.Kind != inventory.ScalarFunction || t.Returns == nil) {
 		return ""
 	}
 	var args []string
 	for _, p := range t.Parameters {
-		a := quoteName(p.Name) + " " + p.Type
+		a := quoteName(p.Name) + " "
+		if p.Mode == "inout" {
+			a += "IN OUT "
+		}
+		a += p.Type
 		if p.HasDefault {
 			a += " DEFAULT <value>"
 		}
@@ -110,6 +114,9 @@ func dm8Header(t progctx.Target) string {
 	list := ""
 	if len(args) > 0 {
 		list = "(" + strings.Join(args, ", ") + ")"
+	}
+	if t.Kind == inventory.Procedure {
+		return "CREATE PROCEDURE " + t.Quoted + list + " AS"
 	}
 	return "CREATE FUNCTION " + t.Quoted + list + " RETURN " + t.Returns.Type + " AS"
 }

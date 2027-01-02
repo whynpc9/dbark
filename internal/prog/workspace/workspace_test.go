@@ -120,7 +120,7 @@ func TestStatesFollowTheInputs(t *testing.T) {
 	expect(all(), "tested ")
 	record("compile", true, all())
 	expect(all(), "tested ")
-	for _, key := range []string{InTests, InTestRules, InTwin, InWaivers, InTestDependencies, InSourceSide, InReadonlyApproval} {
+	for _, key := range []string{InTests, InTestRules, InTwin, InWaivers, InConsents, InTestDependencies, InSourceSide, InReadonlyApproval} {
 		expect(all(key), "compiled "+key+"_changed")
 	}
 	expect(all(InObject), "lint_ok object_changed")

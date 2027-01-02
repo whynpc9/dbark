@@ -31,13 +31,77 @@ func Scan(rows *sql.Rows, fields []difftest.Field) ([]any, error) {
 		return nil, err
 	}
 	for i, f := range fields {
-		v, err := decode(f.Column, raw[i])
+		v, err := Decode(f.Column, raw[i])
 		if err != nil {
 			v = errValue
 		}
 		raw[i] = v
 	}
 	return raw, nil
+}
+
+// Variables bind one typed parameter list and echo the inputs before the call.
+// Only the twin runner may execute a procedure.
+type Variables struct {
+	sets, echo, Names, Projection []string
+	Args                          []any
+	given, Outputs                []difftest.Field
+	at                            []int
+}
+
+func Prepare(contract *difftest.Contract, c difftest.Call) (vrs Variables, err error) {
+	if len(c.Arguments) != len(contract.Parameters) || len(c.Omitted) != len(c.Arguments) {
+		return vrs, errValue
+	}
+	for i, f := range contract.Parameters {
+		if c.Omitted[i] {
+			vrs.Names = append(vrs.Names, "DEFAULT")
+			continue
+		}
+		typ, err := declare(f.Column)
+		if err != nil {
+			return vrs, err
+		}
+		vrs.Args = append(vrs.Args, Bind(f.Column, c.Arguments[i]))
+		v := fmt.Sprintf("@x%d", i)
+		vrs.sets = append(vrs.sets, v+" "+typ+"="+Assign(f.Column, "@p"+strconv.Itoa(len(vrs.Args))))
+		vrs.echo = append(vrs.echo, Project(f.Column, v))
+		if f.Output {
+			vrs.Outputs = append(vrs.Outputs, f)
+			vrs.Projection = append(vrs.Projection, Project(f.Column, v))
+			v += " OUTPUT"
+		}
+		vrs.Names = append(vrs.Names, v)
+		vrs.given, vrs.at = append(vrs.given, f), append(vrs.at, i)
+	}
+	if len(vrs.echo) == 0 {
+		vrs.echo = []string{"1"}
+	}
+	return vrs, nil
+}
+
+func (v Variables) Batch(result string) string {
+	return "DECLARE " + strings.Join(append(v.sets, "@r "+result), ",") + ";SELECT " + strings.Join(v.echo, ",") + ";"
+}
+
+func (v Variables) Arguments(rows *sql.Rows, n int) ([]any, error) {
+	if !rows.Next() {
+		return nil, errors.Join(rows.Err(), errNoRow(rows.Err()))
+	}
+	arguments := make([]any, n)
+	if len(v.given) > 0 {
+		row, err := Scan(rows, v.given)
+		if err != nil {
+			return nil, err
+		}
+		for i, j := range v.at {
+			arguments[j] = row[i]
+		}
+	}
+	if rows.Next() {
+		return nil, errValue
+	}
+	return arguments, rows.Err()
 }
 
 type queryer interface {
@@ -57,60 +121,33 @@ func Singleton(ctx context.Context, tx *sql.Tx, contract *difftest.Contract, c d
 }
 
 func oneValue(ctx context.Context, q queryer, contract *difftest.Contract, c difftest.Call, inline bool) (arguments []any, r difftest.Result, err error) {
-	var sets, echo, names []string
-	var args []any
-	var given []difftest.Field
-	var at []int
-	for i, f := range contract.Parameters {
-		if c.Omitted[i] {
-			names = append(names, "DEFAULT")
-			continue
-		}
-		typ, err := declare(f.Column)
-		if err != nil {
-			return nil, r, err
-		}
-		args = append(args, Bind(f.Column, c.Arguments[i]))
-		v := fmt.Sprintf("@x%d", i)
-		sets = append(sets, v+" "+typ+"="+Assign(f.Column, "@p"+strconv.Itoa(len(args))))
-		names, echo = append(names, v), append(echo, Project(f.Column, v))
-		given, at = append(given, f), append(at, i)
+	if contract.Procedure != nil {
+		return nil, r, errValue
+	}
+	v, err := Prepare(contract, c)
+	if err != nil {
+		return nil, r, err
 	}
 	typ, err := declare(contract.Returns.Column)
 	if err != nil {
 		return nil, r, err
 	}
-	batch := "DECLARE " + strings.Join(append(sets, "@r "+typ), ",") + ";"
-	if len(echo) == 0 {
-		echo = []string{"1"}
-	}
-	batch += "SELECT " + strings.Join(echo, ",") + ";"
-	call := catalog.QuoteSQLServer(contract.Schema) + "." + catalog.QuoteSQLServer(contract.Name) + "(" + strings.Join(names, ",") + ")"
+	batch := v.Batch(typ)
+	call := catalog.QuoteSQLServer(contract.Schema) + "." + catalog.QuoteSQLServer(contract.Name) + "(" + strings.Join(v.Names, ",") + ")"
 	if inline {
 		batch += "SELECT TOP (2) " + Project(contract.Returns.Column, catalog.QuoteSQLServer(contract.Returns.Column.Name)) + " FROM " + call
 	} else {
 		batch += "SET @r=" + call + ";SELECT " + Project(contract.Returns.Column, "@r")
 	}
-	rows, err := q.QueryContext(ctx, batch, args...)
+	rows, err := q.QueryContext(ctx, batch, v.Args...)
 	if err != nil {
 		return nil, r, err
 	}
 	defer rows.Close()
-	if !rows.Next() {
-		return nil, r, errors.Join(rows.Err(), errNoRow(rows.Err()))
-	}
-	arguments = make([]any, len(c.Arguments))
-	if len(given) > 0 {
-		row, err := Scan(rows, given)
-		if err != nil {
-			return nil, r, err
-		}
-		for i, j := range at {
-			arguments[j] = row[i]
-		}
-	}
-	if rows.Next() {
-		return nil, r, errValue
+	arguments, err = v.Arguments(rows, len(c.Arguments))
+	if err != nil {
+		// A call failure can arrive when the driver finishes the echo set.
+		return arguments, r, err
 	}
 	if !rows.NextResultSet() || !rows.Next() {
 		return arguments, r, errors.Join(rows.Err(), errNoRow(rows.Err()))
