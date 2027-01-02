@@ -796,3 +796,16 @@ func TestRecoveryAdvances(t *testing.T) {
 		}
 	}
 }
+
+func TestTemporalPeriods(t *testing.T) {
+	for _, period := range []string{"AS OF @s", "FROM @s TO @e", "BETWEEN @s AND @e", "CONTAINED IN (@s, @e)", "ALL"} {
+		o := build(t, sqlsyntax.SQLServer, "CREATE PROC p @s datetime2, @e datetime2 AS SELECT 1 FROM dbo.t FOR SYSTEM_TIME "+period+" AS h JOIN dbo.u ON u.a = h.a, dbo.v")
+		var names []string
+		for _, a := range o.Accesses {
+			names = append(names, strings.Join(a.Name, "."))
+		}
+		if o.Status != outline.Complete || !slices.Equal(names, []string{"dbo.t", "dbo.u", "dbo.v"}) || len(o.Calls) != 0 {
+			t.Errorf("%s: %s %v %+v %+v", period, o.Status, names, o.Calls, o.Problems)
+		}
+	}
+}

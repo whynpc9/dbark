@@ -191,8 +191,9 @@ func (b *builder) level(i, j int, e env, q *query) {
 			}
 		case "FROM":
 			i++
-			// EXTRACT(year FROM x) and IS DISTINCT FROM name no table.
-			if q.verb != "" && !(b.is(i-2, "DISTINCT") && b.is(i-3, "IS", "NOT")) {
+			// EXTRACT(year FROM x), IS DISTINCT FROM and FOR SYSTEM_TIME FROM
+			// name no table.
+			if q.verb != "" && !(b.is(i-2, "DISTINCT") && b.is(i-3, "IS", "NOT")) && !b.is(i-2, "SYSTEM_TIME") {
 				q.clause = "FROM"
 				i = b.source(i, j, e, q)
 			}
