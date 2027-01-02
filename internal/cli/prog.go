@@ -151,7 +151,8 @@ func (c *progCall) fail(err error, fallback int) int {
 		err  error
 		code int
 	}{
-		{deploy.ErrEmpty, Blocked}, {deploy.ErrDependency, Blocked}, {deploy.ErrNotReady, Blocked}, {deploy.ErrPrivilege, Blocked}, {deploy.ErrConflict, Unsafe}, {deploy.ErrAbsent, Recoverable},
+		{deploy.ErrEmpty, Blocked}, {deploy.ErrDependency, Blocked}, {deploy.ErrNotReady, Blocked}, {deploy.ErrPrivilege, Blocked},
+		{deploy.ErrConflict, Unsafe}, {deploy.ErrAbsent, Recoverable}, {deploy.ErrIncomplete, Blocked},
 		{workspace.ErrAmbiguous, Usage}, {workspace.ErrNotInspected, Blocked}, {workspace.ErrNotTriaged, Blocked}, {workspace.ErrNotBound, Blocked},
 		{workspace.ErrTooLarge, fallback},
 		{workspace.ErrNoWorkspace, Blocked}, {workspace.ErrStale, Blocked}, {workspace.ErrSensitivePermissions, Unsafe}, {progctx.ErrTooLarge, Blocked}, {inventory.ErrUnsupportedSource, Blocked},

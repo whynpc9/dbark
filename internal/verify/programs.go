@@ -15,7 +15,7 @@ import (
 // The separate deployment entry point needs freshly authorized statements.
 type programTarget interface {
 	BeginPrograms(context.Context, load.Binding, plan.Plan, capture.Manifest, *deploy.Proof, *deploy.Request, func(*deploy.Proof) error) (*deploy.Proof, error)
-	InstallPrograms(context.Context, load.Binding, plan.Plan, *deploy.Request, func() error) error
+	InstallPrograms(context.Context, load.Binding, plan.Plan, capture.Manifest, *deploy.Request, func() error) error
 }
 
 // AttachPrograms also lets cleanup check the exact live scope. No proof

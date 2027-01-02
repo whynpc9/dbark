@@ -19,8 +19,7 @@ CREATE FUNCTION "a""b"(i INT) RETURN INT AS BEGIN RETURN i; END;
 	u := deploy.Unit{Name: name, TargetSQLHash: artifact.SHA256([]byte(source))}
 	mark := strings.Repeat("a", 64)
 	stmt, hash, err := programSQL(u, []byte(source), mark)
-	if err != nil || !strings.HasPrefix(stmt, `CREATE FUNCTION "a""b" /*dbark_prog_`) || !strings.HasSuffix(stmt, `(i INT) RETURN INT AS BEGIN RETURN i; END;
-`) {
+	if err != nil || stmt != strings.Replace(source, "(i INT)", " /*dbark_prog_"+mark+"*/(i INT)", 1) {
 		t.Fatal("renderer changed the statement")
 	}
 	stored := strings.Replace(stmt, "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1)

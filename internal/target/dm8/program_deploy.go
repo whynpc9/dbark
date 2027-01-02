@@ -79,24 +79,25 @@ func (m *migration) BeginPrograms(ctx context.Context, b load.Binding, p plan.Pl
 			return nil, err
 		}
 		generationCheckpoint("after_prog_pending")
+		m.installing = true
 	} else {
 		if rows != 1 || proof == nil || proof.Plan.Hash != r.Plan.Hash {
 			return nil, artifact.ErrInvalid
 		}
 		m.programs = proof
 		m.installing = status == "VERIFYING"
-		// A READY or BLOCKED job must have finished the entire installation.
-		if _, err := m.inspectLedger(ctx, "DATA_LOADED", b, p, sealed); err != nil {
-			return nil, err
-		}
 		if status != "VERIFYING" {
+			// Never let an incomplete ledger authorize another CREATE
+			// after installation was reported as complete.
+			if err := m.requireProgramSteps(ctx); err != nil {
+				return nil, err
+			}
 			if err := m.setVerificationState(ctx, status, "VERIFYING"); err != nil {
 				return nil, err
 			}
 		}
 	}
 	m.programs = proof
-	m.installing = true
 	return proof, nil
 }
 
@@ -140,7 +141,7 @@ func (m *migration) programAccess(ctx context.Context) error {
 	var owner, schema string
 	var grants int
 	err := m.control.QueryRowContext(ctx, `SELECT USER,SYS_CONTEXT('USERENV','CURRENT_SCHEMA'),
-		(SELECT COUNT(*) FROM USER_TAB_PRIVS WHERE OWNER=USER AND PRIVILEGE IN ('EXECUTE','DEBUG')) FROM DUAL`).Scan(&owner, &schema, &grants)
+		(SELECT COUNT(*) FROM USER_TAB_PRIVS WHERE OWNER=USER) FROM DUAL`).Scan(&owner, &schema, &grants)
 	if err != nil {
 		return err
 	}
@@ -164,24 +165,21 @@ func (m *migration) programGuard(ctx context.Context) error {
 	return m.programAccess(ctx)
 }
 
-func (m *migration) InstallPrograms(ctx context.Context, b load.Binding, p plan.Plan, r *deploy.Request, freeze func() error) error {
-	if !m.installing || m.programs == nil || m.programs.Plan.Hash != r.Plan.Hash || m.owner != b.Identity {
+func (m *migration) InstallPrograms(ctx context.Context, b load.Binding, p plan.Plan, sealed capture.Manifest, r *deploy.Request, freeze func() error) error {
+	if m.programs == nil || m.programs.Plan.Hash != r.Plan.Hash || m.owner != b.Identity {
 		return artifact.ErrInvalid
 	}
+	// Both the target and the local reports are now non-ready. Recheck
+	// the complete inventory before even the first intent. A replacement
+	// after a previous success must leave that success revoked.
+	if _, err := m.inspectLedger(ctx, "DATA_LOADED", b, p, sealed); err != nil {
+		return err
+	}
 	for _, u := range r.Plan.Ordered() {
-		raw, err := r.Load(u)
-		if err != nil {
-			return err
-		}
-		s := m.programs.Statements[u.StableID]
-		stmt, digest, err := programSQL(u, raw, s.Mark)
-		if err != nil || s.SourceHash != digest {
-			return artifact.ErrInvalid
-		}
 		if err := freeze(); err != nil {
 			return err
 		}
-		id, err := m.installProgram(ctx, u, stmt, freeze)
+		id, err := m.installProgram(ctx, u, r, freeze)
 		if err != nil {
 			return err
 		}
@@ -200,7 +198,7 @@ func (m *migration) InstallPrograms(ctx context.Context, b load.Binding, p plan.
 // The intent is durable before DDL. On restart, an absent intent may be
 // executed, a matching live intent may be published, and nothing else may
 // be adopted or replaced. A missing EXPECTED object is always a conflict.
-func (m *migration) installProgram(ctx context.Context, u deploy.Unit, stmt string, freeze func() error) (int64, error) {
+func (m *migration) installProgram(ctx context.Context, u deploy.Unit, r *deploy.Request, freeze func() error) (int64, error) {
 	if err := m.programGuard(ctx); err != nil {
 		return 0, err
 	}
@@ -212,6 +210,9 @@ func (m *migration) installProgram(ctx context.Context, u deploy.Unit, stmt stri
 	if err != nil || step.state == "EXPECTED" {
 		return id, err
 	}
+	if !m.installing {
+		return 0, artifact.ErrInvalid
+	}
 	if step.state == "PENDING" {
 		if err := m.publishProgram(ctx, u, step, nil); err != nil {
 			return 0, err
@@ -220,6 +221,15 @@ func (m *migration) installProgram(ctx context.Context, u deploy.Unit, stmt stri
 	}
 	if id == 0 {
 		generationCheckpoint("before_prog_create_" + u.StableID)
+		raw, err := r.Load(u)
+		if err != nil {
+			return 0, err
+		}
+		s := m.programs.Statements[u.StableID]
+		stmt, digest, err := programSQL(u, raw, s.Mark)
+		if err != nil || s.SourceHash != digest {
+			return 0, artifact.ErrInvalid
+		}
 		if err := freeze(); err != nil {
 			return 0, err
 		}

@@ -28,6 +28,7 @@ var (
 	ErrEmpty      = errors.New("no approved programs to deploy")
 	ErrDependency = errors.New("a required routine is absent, unapproved or cyclic")
 	ErrConflict   = errors.New("conflicting: a target name or catalog entry does not belong to this deployment")
+	ErrIncomplete = errors.New("program deployment is incomplete. Resume prog deploy with the same plan before verification")
 	ErrNotReady   = errors.New("the run needs full verification and an exclusive target before deployment")
 	ErrPrivilege  = errors.New("the target account lacks permission to create a function")
 )

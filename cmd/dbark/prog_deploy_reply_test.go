@@ -81,6 +81,8 @@ func TestDeployProgramsLostReply(t *testing.T) {
 		t.Fatal("receipt accepted a replacement")
 	}
 	f.dm.AssertSQL(t, `DBARK_PROBE."fn_net"(3)=63`)
-	f.data.cli(t, 4, "verify", "--run-dir", "run")
+	f.assertNotReady(t)
+	f.expectState(t, netName, "approved", "blocked")
+	f.data.cli(t, 7, "verify", "--run-dir", "run")
 	f.assertNotReady(t)
 }

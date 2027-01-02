@@ -96,7 +96,7 @@ func Execute(ctx context.Context, dir string, run load.Run, c config.Config, src
 		if err := opts.Deployment.Started(); err != nil {
 			return report, err
 		}
-		if err := dst.(programTarget).InstallPrograms(ctx, binding, src.Plan, opts.Deployment, func() error { return src.CheckSource(ctx) }); err != nil {
+		if err := dst.(programTarget).InstallPrograms(ctx, binding, src.Plan, m, opts.Deployment, func() error { return src.CheckSource(ctx) }); err != nil {
 			report.Unverified = append(report.Unverified, "program_deployment_incomplete")
 			return report, errors.Join(err, report.publish(dir, c.Security.EncryptionKeyEnv))
 		}
@@ -137,6 +137,12 @@ func Execute(ctx context.Context, dir string, run load.Run, c config.Config, src
 	if opts.Deployment != nil {
 		if err := opts.Deployment.Check(); err != nil {
 			return report, err
+		}
+	}
+	if proof != nil {
+		current, err := deploy.Read(dir, c.Security.EncryptionKeyEnv, binding, src.Plan)
+		if err != nil || !reflect.DeepEqual(current, proof) {
+			return report, artifact.ErrInvalid
 		}
 	}
 	if err := dst.FinishVerification(ctx, status); err != nil {

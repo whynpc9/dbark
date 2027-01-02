@@ -78,6 +78,11 @@ func (m *migration) BeginVerification(ctx context.Context, r load.Binding) error
 		return err
 	}
 	m.owner = r.Identity
+	if m.programs != nil {
+		if err := m.requireProgramSteps(ctx); err != nil {
+			return err
+		}
+	}
 	if status == "VERIFYING" {
 		return nil
 	}
@@ -88,7 +93,14 @@ func (m *migration) FinishVerification(ctx context.Context, status string) error
 	if status != "READY_FOR_CUTOVER" && status != "BLOCKED" && status != "SAMPLED" {
 		return artifact.ErrInvalid
 	}
-	if err := privateAccess(ctx, m.control); err != nil {
+	if m.programs != nil {
+		if err := m.programGuard(ctx); err != nil {
+			return err
+		}
+		if _, err := m.programInventory(ctx); err != nil {
+			return err
+		}
+	} else if err := privateAccess(ctx, m.control); err != nil {
 		return err
 	}
 	return m.setVerificationState(ctx, "VERIFYING", status)

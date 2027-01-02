@@ -100,7 +100,10 @@ func (f *programFixture) checkAdmission(t *testing.T) {
 COMMIT;
 GRANT UPDATE ON DBARK_PROBE."Orders" TO DBARK_BUSINESS;`)
 	f.operator(t, 3, args...)
-	f.dm.Admin(t, `REVOKE UPDATE ON DBARK_PROBE."Orders" FROM DBARK_BUSINESS;`)
+	f.dm.Admin(t, `REVOKE UPDATE ON DBARK_PROBE."Orders" FROM DBARK_BUSINESS;
+GRANT SELECT ON DBARK_PROBE."Orders" TO DBARK_BUSINESS;`)
+	f.operator(t, 3, args...)
+	f.dm.Admin(t, `REVOKE SELECT ON DBARK_PROBE."Orders" FROM DBARK_BUSINESS;`)
 	if out := f.operator(t, 3, args...); !strings.Contains(out.Stderr, "permission") {
 		t.Fatal("creation privilege not checked")
 	}
@@ -120,10 +123,25 @@ GRANT UPDATE ON DBARK_PROBE."Orders" TO DBARK_BUSINESS;`)
 func (f *programFixture) interruptEachStep(t *testing.T) {
 	t.Helper()
 	f.pauseAt(t, "before_prog_pending", nil, -1)
+	// A normal verify must not consume the sole admission proof when
+	// preparation was interrupted before the first transaction.
+	f.data.cli(t, 3, "verify", "--run-dir", "run")
+	f.dm.AssertSQL(t, `(SELECT JOB_STATE FROM DBARK_PROBE.MIGRATION_JOBS)='READY_FOR_CUTOVER'
+		AND NOT EXISTS(SELECT 1 FROM DBARK_PROBE.DDL_STEPS WHERE STEP_STATE='PENDING')`)
 	f.pauseAt(t, "after_prog_pending", nil, -1)
+	f.data.cli(t, 3, "verify", "--run-dir", "run")
 	f.dm.AssertSQL(t, `(SELECT JOB_STATE FROM DBARK_PROBE.MIGRATION_JOBS)='VERIFYING'
 		AND (SELECT COUNT(*) FROM DBARK_PROBE.DDL_STEPS WHERE STEP_STATE='PENDING')=2`)
 	f.dm.Admin(t, `CREATE TABLE DBARK_BUSINESS.PROGRAM_IDS(NAME VARCHAR(128),INITIAL_ID BIGINT);`)
+	first := f.plan.DAG[0]
+	f.dm.Admin(t, `CREATE TABLE DBARK_BUSINESS.ORIGINAL_STEP AS SELECT EXPECTED_HASH FROM DBARK_PROBE.DDL_STEPS WHERE STEP_ID='`+first+`';
+UPDATE DBARK_PROBE.DDL_STEPS SET EXPECTED_HASH='`+strings.Repeat("0", 64)+`' WHERE STEP_ID='`+first+`';
+COMMIT;`)
+	f.operator(t, 7, f.deployment()...)
+	f.assertNotReady(t)
+	f.dm.AssertSQL(t, `NOT EXISTS(SELECT 1 FROM DBA_OBJECTS WHERE OWNER='DBARK_PROBE' AND OBJECT_TYPE='FUNCTION')`)
+	f.dm.Admin(t, `UPDATE DBARK_PROBE.DDL_STEPS SET EXPECTED_HASH=(SELECT EXPECTED_HASH FROM DBARK_BUSINESS.ORIGINAL_STEP) WHERE STEP_ID='`+first+`';
+COMMIT;`)
 	for i, u := range f.plan.Ordered() {
 		id := u.StableID
 		f.pauseAt(t, "before_prog_create_"+id, func() {

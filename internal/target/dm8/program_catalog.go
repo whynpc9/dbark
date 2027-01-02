@@ -44,7 +44,7 @@ func programSQL(u deploy.Unit, raw []byte, mark string) (string, string, error) 
 	if len(tail) == 0 || !strings.ContainsAny(tail[:1], "( \t\r\n/-") {
 		return "", "", artifact.ErrInvalid
 	}
-	sent := header + name + " /*dbark_prog_" + mark + "*/" + tail
+	sent := string(raw[:len(raw)-len(tail)]) + " /*dbark_prog_" + mark + "*/" + tail
 	return sent, artifact.SHA256([]byte(afterFunction(sent))), nil
 }
 
@@ -59,7 +59,7 @@ func (m *migration) programStep(ctx context.Context, id string) (programStep, er
 	err := m.control.QueryRowContext(ctx, `SELECT STEP_STATE,EXPECTED_HASH,PHYSICAL_ID FROM DDL_STEPS
 		WHERE RUN_ID=? AND STEP_ID=?`, m.owner.RunID, id).Scan(&s.state, &s.hash, &s.physical)
 	if errors.Is(err, sql.ErrNoRows) {
-		return s, artifact.ErrInvalid
+		return s, deploy.ErrIncomplete
 	}
 	if err != nil {
 		return s, errors.Join(load.ErrUnknown, err)
@@ -147,6 +147,22 @@ func (m *migration) absentPrograms(ctx context.Context, p deploy.Plan) error {
 }
 
 func (m *migration) UsePrograms(p *deploy.Proof) { m.programs = p }
+
+// A prepared proof may precede the first ledger transaction. A plain
+// verify must never revoke the data-only READY needed to resume it. Nor
+// may a previously finished installation be treated as a partial one.
+func (m *migration) requireProgramSteps(ctx context.Context) error {
+	for _, id := range m.programs.Plan.DAG {
+		step, err := m.programStep(ctx, id)
+		if err != nil {
+			return err
+		}
+		if step.state != "EXPECTED" {
+			return deploy.ErrIncomplete
+		}
+	}
+	return nil
+}
 
 // Only a resuming installer may observe a prefix of EXPECTED steps,
 // at most one INTENT, then PENDING. Ordinary verification and cleanup must

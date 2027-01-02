@@ -10,6 +10,7 @@ import (
 
 	"github.com/whynpc9/dbark/internal/capture"
 	"github.com/whynpc9/dbark/internal/load"
+	"github.com/whynpc9/dbark/internal/prog/deploy"
 	"github.com/whynpc9/dbark/internal/value"
 	"github.com/whynpc9/dbark/internal/verify"
 )
@@ -95,6 +96,15 @@ func verifyRun(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	switch {
 	case err == nil:
 		return OK
+	case errors.Is(err, deploy.ErrIncomplete):
+		fmt.Fprintln(stderr, deploy.ErrIncomplete)
+		return Blocked
+	case errors.Is(err, deploy.ErrNotReady):
+		fmt.Fprintln(stderr, deploy.ErrNotReady)
+		return Blocked
+	case errors.Is(err, deploy.ErrConflict):
+		fmt.Fprintln(stderr, deploy.ErrConflict)
+		return Unsafe
 	case errors.Is(err, verify.ErrMismatch), errors.Is(err, value.ErrValue), errors.Is(err, capture.ErrValue):
 		fmt.Fprintln(stderr, "verification failed; inspect verify.json")
 		return VerifyFailed
