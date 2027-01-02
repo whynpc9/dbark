@@ -1,6 +1,9 @@
 package main_test
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -271,6 +274,66 @@ func TestProgQueueHandsOutTheWorkInOrder(t *testing.T) {
 	if got := q.ask(t, 0, "next"); got.Name != "[dbo].[mid]" || got.State != "lint_ok" || got.Reason != "dependencies_changed" || got.Gate != "compile" ||
 		got.Continue != "dbark prog compile "+got.ID+" --config FILE --claim "+got.Claim {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestProgQueueConfirmsAgainstTheLatestCompile(t *testing.T) {
+	q := startQueue(t, testkit.Build(t, "dbark"), map[string][]string{"a": nil, "b": {"a"}})
+	root, err := workspace.Open(q.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if _, err := sandbox.Register(root, sandbox.Registration{ProfileID: root.ProfileID, Identity: sandbox.Identity{Namespace: "BOX", Settings: map[string]string{}}}); err != nil {
+		t.Fatal(err)
+	}
+	set, err := locks.Open(root.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer set.Close()
+	if err := set.Acquire(t.Context(), locks.Queue, locks.Exclusive, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Stop next between the initial survey and the locked confirmation.
+	// The other writer finishes a compile while next waits for the queue.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, string(q.agent.Binary), "prog", "next", "--dir", q.dir, "--json")
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			cancel()
+			cmd.Wait()
+		}
+	}()
+	if line, err := bufio.NewReader(stderr).ReadString('\n'); err != nil || !strings.Contains(line, "waiting for another dbark command") {
+		t.Fatalf("next did not wait: %q %v", line, err)
+	}
+	q.compiled(t, "a", "")
+	set.Release(locks.Queue)
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	var got queueAnswer
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if gate, more := workspace.Compiled.NextGate(); more {
+		if got.State != "compiled" || got.Gate != gate.Name {
+			t.Errorf("expected the gate after compile, got %s (%s)", got.Gate, got.Reason)
+		}
+	} else if got.Name != "[dbo].[b]" {
+		t.Errorf("expected the newly unblocked caller, got %s: %s (%s)", got.Status, got.Name, got.Reason)
 	}
 }
 

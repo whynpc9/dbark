@@ -47,6 +47,15 @@ type survey struct {
 	*queue.Queue
 }
 
+func (v *survey) loadRegistry() error {
+	registry, err := sandbox.Load(v.root)
+	if err != nil && !errors.Is(err, sandbox.ErrNotAdmitted) {
+		return err
+	}
+	v.registry = registry
+	return nil
+}
+
 // survey derives the state of every object from its files. The stored states
 // are not used, because an input may have changed since a command last ran.
 func (c *progCall) survey(root *workspace.Root) (*survey, error) {
@@ -58,7 +67,7 @@ func (c *progCall) survey(root *workspace.Root) (*survey, error) {
 	if v.builder, err = newContextBuilder(root); err != nil && !errors.Is(err, workspace.ErrNotBound) {
 		return nil, err
 	}
-	if v.registry, err = sandbox.Load(root); err != nil && !errors.Is(err, sandbox.ErrNotAdmitted) {
+	if err := v.loadRegistry(); err != nil {
 		return nil, err
 	}
 	items := root.Triage.Items
@@ -224,7 +233,11 @@ func progNext(c *progCall) int {
 		return c.fail(err, Unsafe)
 	}
 	busy := 0
-	for _, id := range v.In(queue.Ready) {
+	// Confirming a candidate may make a later caller ready in this pass.
+	for _, id := range v.All() {
+		if v.Place(id) != queue.Ready {
+			continue
+		}
 		if err := c.locks.Acquire(c.ctx, id, locks.Exclusive, 0, nil); err != nil {
 			var b *locks.BusyError
 			if !errors.As(err, &b) {
@@ -258,8 +271,12 @@ func progNext(c *progCall) int {
 	}{status, counts}, status+": "+countText(counts), code)
 }
 
-// confirm looks again at an object and at what it needs.
+// A compile may have finished since the survey. Under the workspace lock,
+// use a fresh registry for the candidate, its dependencies and the claim.
 func (v *survey) confirm(id string) error {
+	if err := v.loadRegistry(); err != nil {
+		return err
+	}
 	for _, id := range append([]string{id}, v.Entry(id).Needs...) {
 		if err := v.again(id); err != nil {
 			return err
