@@ -7,7 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/whynpc9/dbark/internal/catalog"
+	"github.com/whynpc9/dbark/internal/prog/difftest"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
+	"github.com/whynpc9/dbark/internal/prog/sqlcall"
 	"github.com/whynpc9/dbark/internal/prog/triage"
 	"github.com/whynpc9/dbark/internal/source"
 	"github.com/whynpc9/dbark/internal/testkit"
@@ -114,6 +117,7 @@ func TestTriggerSourceSettingsSQLServer(t *testing.T) {
 	if err := matches(ctx, lab, want); err != nil {
 		t.Fatal("identical twin", err)
 	}
+	t.Run("measured DML", func(t *testing.T) { checkTriggerDML(t, lab) })
 	mismatch := func() {
 		t.Helper()
 		if err := matches(ctx, lab, want); !errors.Is(err, ErrDefinition) {
@@ -142,5 +146,51 @@ func TestTriggerSourceSettingsSQLServer(t *testing.T) {
 	off, err := inventory.Inspect(ctx, original, "sqlserver", []string{"dbo"})
 	if err != nil || off.Environment.NestedTriggers || off.InventoryHash == r.InventoryHash || !slices.Contains(off.TriggerBlockers(root), "trigger_nesting_disabled") {
 		t.Error("server nesting setting not bound")
+	}
+}
+
+// Only the disposable twin executes DML. Prove that counts describe the
+// original statement even with a view, nested writes or recursion.
+func checkTriggerDML(t *testing.T, db *sql.DB) {
+	ctx := t.Context()
+	c, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal("twin connection")
+	}
+	defer c.Close()
+	if _, err := c.ExecContext(ctx, sqlcall.Settings+"; BEGIN TRANSACTION"); err != nil {
+		t.Fatal("settings")
+	}
+	defer c.ExecContext(ctx, "IF @@TRANCOUNT>0 ROLLBACK")
+	s := Session{conn: c}
+	field := func(name string, n int) difftest.Field {
+		return difftest.Field{Source: name, Column: catalog.Column{Name: name, Ordinal: n, Type: "int", MaxBytes: 4, Precision: 10, Nullable: true}}
+	}
+	tr := &difftest.Trigger{Parent: difftest.Table{StableID: "view", Schema: "dbo", Name: "LineView", Columns: []difftest.Field{field("id", 1), field("qty", 2)}}, Events: []string{"insert", "update"}}
+	run := func(d difftest.DML, want int64) {
+		t.Helper()
+		if n, err := s.triggerDML(ctx, tr, d); err != nil || n != want {
+			t.Fatal("unexpected DML result", n, errors.Is(err, difftest.ErrDML), errors.Is(err, source.ErrWarning))
+		}
+	}
+	run(difftest.DML{Op: "insert", Rows: [][]any{{int64(1), int64(2)}, {int64(2), nil}}, Affected: 2}, 2)
+	tr.Parent.Name = "Lines"
+	d := difftest.DML{Op: "update", Set: []difftest.Assignment{{Column: 1, Value: int64(8)}}, All: true, Affected: 99}
+	run(d, 2)
+	d.All = false
+	d.Where = []difftest.Assignment{{Column: 1, Value: nil}}
+	run(d, 0)
+	tr.Parent.Name = "Trace"
+	tr.Parent.Columns[1] = field("depth", 2)
+	run(difftest.DML{Op: "insert", Rows: [][]any{{int64(3), int64(1)}, {int64(4), int64(1)}}, Affected: 2}, 2)
+	var a, b, n int
+	if c.QueryRowContext(ctx, "SELECT (SELECT COUNT(*) FROM dbo.Events WHERE new_qty=8),(SELECT COUNT(*) FROM dbo.Stats),(SELECT COUNT(*) FROM dbo.Trace)").Scan(&a, &b, &n) != nil || a != 2 || b != 2 || n != 6 {
+		t.Fatal("missing effects")
+	}
+	tr.Parent.Name = "Lines"
+	tr.Parent.Columns[1] = field("qty", 2)
+	d.Set[0].Value = "not-an-int"
+	if _, err := s.triggerDML(ctx, tr, d); !errors.Is(err, difftest.ErrDML) {
+		t.Fatal("conversion treated as a trigger error")
 	}
 }
