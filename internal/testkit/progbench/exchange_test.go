@@ -60,6 +60,17 @@ func TestHandoffBoundary(t *testing.T) {
 	if err != nil || len(got["receipt"]) != 1 {
 		t.Fatal("feedback intake", err)
 	}
+	observer := Observer{FormatVersion: 1, Agent: "unit", Model: "test", Run: "unit-01", Isolated: true,
+		SkillsLoaded: true, InputHash: session.InputHash, Human: []string{}}
+	if err := Save(filepath.Join(dir, "observer.json"), observer); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.Intake(dir, session, false); err == nil {
+		t.Fatal("feedback after sealing")
+	}
+	if _, _, err := c.Intake(dir, session, true); err != nil {
+		t.Fatal("sealed session must accept private replay", err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "input", "TASK.md"), []byte("drift"), 0600); err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,7 @@
 package progbench
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -56,6 +57,10 @@ func (c Corpus) Intake(dir string, s Session, final bool) (Submissions, Observer
 		if err != nil {
 			return nil, obs, err
 		}
+	} else if _, err := os.Lstat(filepath.Join(dir, "observer.json")); !os.IsNotExist(err) {
+		// The independent observer seals the session before private replay.
+		// No feedback (or extension of the ledger) may follow that boundary.
+		return nil, obs, artifact.ErrInvalid
 	}
 	raw, err := ReadDrop(filepath.Join(dir, "submissions"))
 	if err != nil {

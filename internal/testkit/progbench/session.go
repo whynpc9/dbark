@@ -13,8 +13,12 @@ import (
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/profile"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/lint"
 	"github.com/whynpc9/dbark/internal/prog/progctx"
+	"github.com/whynpc9/dbark/internal/prog/review"
+	"github.com/whynpc9/dbark/internal/prog/sandbox"
+	"github.com/whynpc9/dbark/internal/prog/workspace"
 )
 
 // BuildTagged disables Go's VCS stamping. Record the checkout identity
@@ -61,6 +65,17 @@ func ReadEndpoint(file string) (Endpoint, error) {
 	return Endpoint{p.Profile.ID, env.ProductVersion, env.Mode, env.Driver}, nil
 }
 
+func protocols() map[string]int {
+	return map[string]int{
+		"prog_workspace": workspace.FormatVersion, "prog_context": progctx.FormatVersion,
+		"prog_lint": lint.ReportVersion, "prog_compile": sandbox.CompileVersion, "prog_sandbox": sandbox.RegistryVersion,
+		"prog_scalar_case": difftest.ScalarCaseVersion, "prog_procedure_case": difftest.ProcedureCaseVersion,
+		"prog_trigger_case": difftest.TriggerCaseVersion, "prog_test": difftest.ReportVersion,
+		"prog_disposition": disposition.FormatVersion, "prog_difference_catalog": disposition.CatalogVersion,
+		"prog_review": review.DocumentVersion,
+	}
+}
+
 func ReadBuild(root, executable, adapter, versionJSON string) (Build, error) {
 	var v struct {
 		Status, Version string
@@ -73,9 +88,13 @@ func ReadBuild(root, executable, adapter, versionJSON string) (Build, error) {
 	}
 	dialect, ok := lint.For(adapter)
 	if !ok || json.Unmarshal([]byte(versionJSON), &v) != nil || v.Status != "version" || v.Version == "" ||
-		!slices.Contains(v.Adapters, adapter) || v.Build.Go == "" || v.Protocols["prog_test"] != difftest.ReportVersion ||
-		v.Protocols["prog_context"] != progctx.FormatVersion {
+		!slices.Contains(v.Adapters, adapter) || v.Build.Go == "" || v.Build.OS == "" || v.Build.Arch == "" {
 		return Build{}, artifact.ErrInvalid
+	}
+	for name, version := range protocols() {
+		if v.Protocols[name] != version {
+			return Build{}, artifact.ErrInvalid
+		}
 	}
 	sha, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
 	revision := strings.TrimSpace(string(sha))
