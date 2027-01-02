@@ -707,6 +707,13 @@ func (b *builder) target(i, j int, e env, q *query, op string) int {
 		i++
 	}
 	a := Access{Mode: "write", Op: op}
+	if b.pg() && b.is(i-1, "ONLY") && b.is(i, "(") { // ONLY (t) is ONLY t
+		if parts, next := b.name(i+1, j); len(parts) > 0 && next == b.match[i] {
+			a.Kind, a.Name = b.relation(parts, i+1, e), parts
+			b.access(a, i+1, next, e)
+			return b.group(i, j)
+		}
+	}
 	if i >= j || b.is(i, "(") {
 		a.Reason = "derived_table"
 		b.access(a, i, i, e)

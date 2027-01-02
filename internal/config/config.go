@@ -26,6 +26,7 @@ type Config struct {
 	Verification  Verification `yaml:"verification"`
 	Limits        Limits       `yaml:"limits"`
 	Security      Security     `yaml:"security"`
+	Programs      *Programs    `yaml:"programs"`
 }
 
 type Source struct {
@@ -119,13 +120,22 @@ func defaults() Config {
 
 // Load accepts exactly one bounded YAML document. Parser errors can contain
 // credential literals, so no raw decoder or filesystem error crosses this API.
-func Load(path string) (Config, error) { return load(path, false) }
+func Load(path string) (Config, error) { return load(path, online) }
 
 // LoadOffline keeps the approved source scope but never resolves a source
 // secret on the import machine. Target credentials are checked as usual.
-func LoadOffline(path string) (Config, error) { return load(path, true) }
+func LoadOffline(path string) (Config, error) { return load(path, offline) }
 
-func load(path string, offline bool) (Config, error) {
+// access says which secrets a command may resolve.
+type access int
+
+const (
+	online  access = iota // source and target
+	offline               // target only
+	sandbox               // neither
+)
+
+func load(path string, secrets access) (Config, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return Config{}, errors.New("cannot open configuration")
@@ -147,7 +157,7 @@ func load(path string, offline bool) (Config, error) {
 	if dec.Decode(&c) != nil {
 		return Config{}, errors.New("invalid, unknown or duplicate configuration field")
 	}
-	if err := c.validate(filepath.Dir(path), offline); err != nil {
+	if err := c.validate(filepath.Dir(path), secrets); err != nil {
 		return Config{}, err
 	}
 	return c, nil
@@ -171,7 +181,7 @@ func validNodes(n *yaml.Node) bool {
 	return true
 }
 
-func (c *Config) validate(dir string, offline bool) error {
+func (c *Config) validate(dir string, secrets access) error {
 	if c.FormatVersion != 1 {
 		return errors.New("expected format_version 1")
 	}
@@ -201,15 +211,21 @@ func (c *Config) validate(dir string, offline bool) error {
 	if strings.TrimSpace(c.Target.Namespace) == "" {
 		return errors.New("missing target.namespace")
 	}
-	if offline {
-		if c.Source.Env != "" && (c.Source.File != "" || !envName.MatchString(c.Source.Env)) || strings.Contains(c.Source.File, "://") {
+	if secrets != online {
+		if c.Source.withhold() != nil {
 			return errCredential
 		}
-		c.Source.Credential = Credential{}
 	} else if err := c.Source.Credential.validate(dir); err != nil {
 		return err
 	}
-	if err := c.Target.Credential.validate(dir); err != nil {
+	if secrets == sandbox {
+		if c.Target.withhold() != nil {
+			return errCredential
+		}
+	} else if err := c.Target.Credential.validate(dir); err != nil {
+		return err
+	}
+	if err := c.Programs.validate(dir, c.Target.Namespace); err != nil {
 		return err
 	}
 	if err := c.Policy.loadOverrides(dir); err != nil {

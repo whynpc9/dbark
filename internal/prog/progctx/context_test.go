@@ -1,0 +1,108 @@
+package progctx
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/whynpc9/dbark/internal/catalog"
+	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/profile"
+	"github.com/whynpc9/dbark/internal/prog/inventory"
+)
+
+func input(t *testing.T) *Input {
+	t.Helper()
+	p, err := profile.Read("../../../evidence/programmability/dm8/profile.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	param := func(name, typ string, size int) inventory.Parameter {
+		return inventory.Parameter{Name: name, Type: typ, MaxBytes: size, Precision: 10, Mode: "in", Nullable: true}
+	}
+	ret := param("", "int", 4)
+	object := func(name, kind string) inventory.Object {
+		return inventory.Object{StableID: name, Name: name, QualifiedName: name, Kind: kind, Signature: &inventory.Signature{Returns: &ret}}
+	}
+	o := object("f", inventory.ScalarFunction)
+	o.Signature.Parameters = []inventory.Parameter{param("@Id", "int", 4)}
+	o.Dependencies = []inventory.Dependency{
+		{Schema: "dbo", Name: "t", Kind: "table", StableID: "t", State: inventory.Resolved, Uses: []string{"read"}},
+		{Schema: "dbo", Name: "g", Kind: "sql_scalar_function", StableID: "g", State: inventory.Resolved},
+		{Name: "objects", Kind: "view", State: inventory.System},
+	}
+	in := &Input{Object: o, Profile: p, LintRules: "r"}
+	in.Inventory.Objects = []inventory.Object{o, object("g", inventory.ScalarFunction), object("s", inventory.Synonym)}
+	in.Plan.Source.Kind, in.Plan.Target.Kind = "sqlserver", "dm8"
+	col := catalog.Column{Ordinal: 1, Name: "i", Type: "int", MaxBytes: 4, Precision: 10}
+	in.Plan.Objects = []plan.Entry{
+		{Object: catalog.Object{StableID: "f", Name: "f"}, Decision: plan.Blocked, Names: &plan.NameMap{Name: "f"}},
+		{Object: catalog.Object{StableID: "g", Name: "g"}, Decision: plan.Blocked, Names: &plan.NameMap{Name: `G"2`}},
+		{Object: catalog.Object{StableID: "t", Schema: "dbo", Name: "t", Kind: "table", Structure: catalog.Structure{Columns: []catalog.Column{col}, PrimaryKey: []string{"i"}}}, Decision: plan.Auto,
+			Names: &plan.NameMap{Name: "T2", Columns: []plan.ColumnName{{Name: "I2"}}}, Mappings: []plan.Mapping{{Target: "INT CHECK (x)"}}},
+	}
+	return in
+}
+
+func blockers(c Context) string {
+	var out []string
+	for _, b := range c.Blockers {
+		out = append(out, strings.TrimSpace(b.Reason+" "+b.Name))
+	}
+	return strings.Join(out, "; ")
+}
+
+func TestContextUsesPlannedNames(t *testing.T) {
+	in := input(t)
+	c, err := Build(*in)
+	if err != nil || len(c.Blockers) != 0 {
+		t.Fatal(err, c.Blockers)
+	}
+	got := fmt.Sprint(c.Target.Quoted, c.Target.Parameters[0].Name, c.Target.Parameters[0].Type, " ", c.Relations[0].Quoted, c.Relations[0].PrimaryKey, c.Relations[0].Columns[0].Name, c.Relations[0].Columns[0].Type, " ", c.Routines[0].Quoted)
+	if got != `"f"IDINT "T2"[I2]I2INT "G""2"` {
+		t.Fatal(got)
+	}
+	data, err := c.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, _ := Build(*input(t))
+	if text, _ := again.Encode(); string(text) != string(data) {
+		t.Fatal("not deterministic")
+	}
+	if _, err := Decode([]byte(strings.Replace(string(data), `"format_version": 1`, `"format_version": 2`, 1))); err == nil {
+		t.Fatal("accepted another version")
+	}
+	c.Platform.Functions = []string{strings.Repeat("x", MaxBytes)}
+	if _, err := c.Encode(); err != ErrTooLarge {
+		t.Fatal("no limit", err)
+	}
+}
+
+func TestUnresolvedInputsBlock(t *testing.T) {
+	for want, change := range map[string]func(*Input){
+		"name_not_planned f":                      func(in *Input) { in.Plan.Objects[0].Names = nil },
+		"name_not_planned g":                      func(in *Input) { in.Plan.Objects[1].Reasons = []string{"name_collision"} },
+		"table_not_approved [dbo].[t]":            func(in *Input) { in.Plan.Objects[2].Decision = plan.Blocked },
+		"dependency_kind_not_supported [dbo].[t]": func(in *Input) { in.Object.Dependencies[0].Kind = "view" },
+		"synonym_not_supported s":                 func(in *Input) { in.Object.Dependencies[1].StableID = "s" },
+		"type_not_mapped f @Id":                   func(in *Input) { in.Object.Signature.Parameters[0].Type = "sql_variant" },
+		"parameter_name f @ID": func(in *Input) {
+			p := in.Object.Signature.Parameters[0]
+			p.Name = "@ID"
+			in.Object.Signature.Parameters = append(in.Object.Signature.Parameters, p)
+		},
+		"target_name_collision [dbo].[t]": func(in *Input) { in.Plan.Objects[2].Names.Name = "F" },
+		"profile_restricted":              func(in *Input) { in.Profile = profile.Report{} },
+	} {
+		in := input(t)
+		change(in)
+		c, err := Build(*in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := blockers(c); got != want && (want != "profile_restricted" || !strings.HasPrefix(got, want)) {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
