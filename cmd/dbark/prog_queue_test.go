@@ -304,6 +304,26 @@ func TestProgQueueRechecksCompletedCallers(t *testing.T) {
 	if got := q.ask(t, 0, "next"); got.Status != "queue_done" {
 		t.Fatalf("expected a finished queue before recompilation, got %+v", got)
 	}
+	// The registry may still change during the final scan. With a compile
+	// in progress next must not declare the queue finished, even if the
+	// on-disk evidence still describes a fully compiled queue.
+	root, err := workspace.Open(q.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	set, err := locks.Open(root.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer set.Close()
+	if err := set.Acquire(t.Context(), locks.Sandbox, locks.Exclusive, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := q.ask(t, 4, "next", "--wait", "0s"); got.Status != "queue_waiting" {
+		t.Fatalf("reported a final result while a writer held the sandbox: %+v", got)
+	}
+	set.Release(locks.Sandbox)
 	got := q.nextAfter(t, func() { q.compiled(t, "a", "") })
 	if got.Status != "claimed" || got.Name != "[dbo].[b]" || got.State != "lint_ok" || got.Reason != "dependencies_changed" || got.Gate != "compile" {
 		t.Fatalf("expected to recompile the caller, got %+v", got)
@@ -537,6 +557,14 @@ security: {encryption_key_env: NONE}
 		}
 		if len(commands) == 0 {
 			q.ask(t, 0, "status", "--wait", "0")
+		}
+		if name == locks.Sandbox {
+			// Compiling elsewhere must not stop claims of independent work.
+			got := q.ask(t, 0, "next", "--wait", "0")
+			if got.Status != "claimed" || got.ID != id {
+				t.Fatalf("expected independent work during a compile: %+v", got)
+			}
+			q.ask(t, 0, "release", id, "--claim", got.Claim)
 		}
 		// A waiting command goes on as soon as the holder is killed.
 		if len(commands) > 0 && name != locks.Sandbox {

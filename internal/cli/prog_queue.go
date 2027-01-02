@@ -236,9 +236,16 @@ func progNext(c *progCall) int {
 	} else if id != "" {
 		return c.take(v, id, *name)
 	}
-	// A release or recompile while we waited may have made even a finished
-	// object ready. Before reporting an empty queue, re-derive every entry
-	// under the queue lock and try once more with the new registry.
+	// A release or recompile may have made even a finished object ready.
+	// A queue lock alone cannot keep the registry stable for the last scan.
+	// Never wait here: a sandbox writer can itself be waiting for the root.
+	if err := c.locks.Acquire(c.ctx, locks.Sandbox, locks.Shared, 0, nil); err != nil {
+		var busy *locks.BusyError
+		if errors.As(err, &busy) {
+			return c.queueResult(v, true)
+		}
+		return c.fail(err, Unsafe)
+	}
 	v, err = c.survey(root)
 	if err != nil {
 		return c.fail(err, Unsafe)
@@ -250,7 +257,11 @@ func progNext(c *progCall) int {
 	if id != "" {
 		return c.take(v, id, *name)
 	}
-	// Nothing to hand out. The exit code says whether waiting can help.
+	return c.queueResult(v, busy)
+}
+
+// Nothing to hand out. The exit code says whether waiting can help.
+func (c *progCall) queueResult(v *survey, busy bool) int {
 	counts := v.counts()
 	status, code := "queue_done", OK
 	switch {

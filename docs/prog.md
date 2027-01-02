@@ -135,7 +135,7 @@ dbark prog release 对象 --claim TOKEN                # 完成或放弃
 | 状态 | 退出码 | 含义 |
 | --- | --- | --- |
 | `queue_done` | 0 | 除已排除对象外，代理能做的都已完成 |
-| `queue_waiting` | 4 | 剩余对象在等待其他代理，稍后重试 |
+| `queue_waiting` | 4 | 其他代理正在工作，或沙箱登记仍可能变化，稍后重试 |
 | `queue_blocked` | 3 | 剩余对象需要操作员处理。有对象的文件被改动时退出 7 |
 
 ### 中断后继续
@@ -164,11 +164,12 @@ dbark prog next 对象
 | 范围 | 独占 | 共用 |
 | --- | --- | --- |
 | 根目录文件 | `inspect` 写入时、`triage`、`exclude` 确认后、`workspace init`、`sandbox init` | 其他命令 |
-| 沙箱 | `compile`、`sandbox init`、`sandbox cleanup` | |
+| 沙箱 | `compile`、`sandbox init`、`sandbox cleanup` | `next` 复核空队列时 |
 | 单个工作区 | `context`、`lint`、`compile`、`release`、领取时 | |
 
 - 锁被占用时，命令在 stderr 提示并等待，超过 `--wait` 后以 4 退出，状态为 `busy`，没有做任何改动。同一沙箱的编译依次进行，代理较多时请加大 `--wait`。
 - `status` 和 `next` 只读取其他工作区，不等待其中正在运行的命令。
+- `next` 首轮找到可领取的对象时无需等待沙箱。若无对象可领，它会尝试取得沙箱读锁并重新检查所有对象。编译或清理正在改写沙箱时，命令直接返回 `queue_waiting`。
 - `sandbox cleanup` 会删除所有代理的沙箱对象。请在没有人领取时运行。
 - 文件系统不支持文件锁，或锁不起作用时，命令以 3 退出，状态为 `locks_not_supported`，不会在无锁状态下继续。程序只能发现本机上失效的锁。共享目录能否在多台主机之间互斥取决于文件系统，没有实测，请优先使用本地磁盘。不要让 Windows 和 WSL 中的程序同时操作同一目录。
 - 一个沙箱只能登记给一个 `prog` 目录。锁不跨目录生效，两个目录共用沙箱时会因互不认识的对象而拒绝编译。

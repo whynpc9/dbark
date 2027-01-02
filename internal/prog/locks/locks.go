@@ -21,8 +21,8 @@ import (
 // a removed file could be locked by one process and recreated by another.
 const Dir = "locks"
 
-// Names of the shared resources. A command that needs several takes them in
-// this order, and workspaces, named by their stable_id, last.
+// Commands wait for these locks in order, with workspaces (named by stable_id)
+// last. The queue's final check can only try Sandbox with a zero timeout.
 const (
 	Sandbox = "sandbox"
 	gate    = "gate"
