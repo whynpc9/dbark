@@ -128,6 +128,12 @@ func TestDependenciesFollowAllTestObjects(t *testing.T) {
 	if digest() != want {
 		t.Error("order, self references or unrelated records changed the digest")
 	}
+	// Alias types are represented by their base type. A type has no
+	// sandbox record and must not hide a change to another dependency.
+	inv.Objects[3].Dependencies = append(inv.Objects[3].Dependencies, inventory.Dependency{StableID: "amount", Kind: "user_type", State: inventory.Resolved})
+	if digest() != want {
+		t.Error("a SQL Server alias type suppressed the dependency digest")
+	}
 	for _, id := range []string{"d", "table"} {
 		old := g.Objects[id]
 		g.Objects[id] = Record{PhysicalID: 2, Hash: "new"}

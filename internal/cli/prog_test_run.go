@@ -101,6 +101,10 @@ func progTest(c *progCall) int {
 		fmt.Fprintf(c.stderr, "the object is %s (%s). Run prog compile first\n", s.space.State, s.space.Reason)
 		return Blocked
 	}
+	if onTarget && s.inputs[workspace.InTestDependencies] == "" {
+		// Never record a passing test against an incomplete registry.
+		return c.fail(sandbox.ErrNotCompiled, Blocked)
+	}
 	// A diagnosis checks the text again as well, but records nothing. Text
 	// that is compiled by its evidence and fails now means forged evidence.
 	if *side == difftest.TargetOnly && s.check().Status != "lint_ok" {

@@ -351,7 +351,23 @@ func TestProgQueueRechecksCompletedCallers(t *testing.T) {
 }
 
 func TestProgQueueRechecksTransitiveTestDependencies(t *testing.T) {
-	q := startQueue(t, testkit.Build(t, "dbark"), map[string][]string{"a": {"b"}, "b": {"c"}, "c": nil, "unrelated": nil})
+	bin := testkit.Build(t, "dbark")
+	for _, alias := range []string{"none", "a", "b", "c"} {
+		t.Run("alias_on_"+alias, func(t *testing.T) {
+			q := startQueue(t, bin, map[string][]string{"a": {"b"}, "b": {"c"}, "c": nil, "unrelated": nil}, func(o *inventory.Object) {
+				if o.Name == alias {
+					key := catalog.Key{Schema: "dbo", Kind: "user_type", Name: "amount"}
+					o.Dependencies = append(o.Dependencies, inventory.Dependency{Schema: key.Schema, Name: key.Name, Kind: key.Kind,
+						StableID: key.ID(queueSource), State: inventory.Resolved, Uses: []string{"type"}, Catalog: true, Parsed: true})
+				}
+			})
+			q.checkChangedLeaf(t)
+		})
+	}
+}
+
+func (q *queueRun) checkChangedLeaf(t *testing.T) {
+	t.Helper()
 	q.tested(t, "c", "")
 	q.tested(t, "b", "", "c")
 	q.tested(t, "a", "", "b")
@@ -369,6 +385,17 @@ func TestProgQueueRechecksTransitiveTestDependencies(t *testing.T) {
 	}
 	if got := q.ask(t, 0, "next"); got.Name != "[dbo].[b]" || got.Gate != "compile" || got.Reason != "dependencies_changed" {
 		t.Fatalf("direct caller: %+v", got)
+	}
+
+	// A real sandbox object, unlike an alias, must have a confirmed record.
+	// Fail before using the sandbox account when a transitive record is gone.
+	if err := os.Remove(filepath.Join(q.dir, "sandbox/objects", queueObject("c").StableID+".json")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(q.agent.Dir, "sandbox.yaml"), []byte(sandboxOnly))
+	out := q.agent.CLI(t, "test", "dbo.a", "--config", "sandbox.yaml", "--side", "target")
+	if out.Code != 3 || !strings.Contains(out.Stderr, sandbox.ErrNotCompiled.Error()) {
+		t.Fatalf("missing indirect object: %+v", out)
 	}
 }
 

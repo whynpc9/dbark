@@ -247,7 +247,7 @@ func (g *Registry) TestDependencies(root inventory.Object, inv inventory.Invento
 		pending = pending[:len(pending)-1]
 		for _, d := range o.Dependencies {
 			id := d.StableID
-			if id == "" || seen[id] {
+			if !progctx.SandboxDependency(o.StableID, d) || seen[id] {
 				continue
 			}
 			seen[id] = true
