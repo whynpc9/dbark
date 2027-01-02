@@ -87,19 +87,23 @@ type Binding struct {
 }
 
 func (t Task) Match(b Binding, tableID, functionID string) bool {
-	if !digest.MatchString(b.StableID) || b.TableID != tableID || b.FunctionID != functionID {
+	if b.TableID != tableID || b.FunctionID != functionID {
 		return false
 	}
 	if t.Kind != "trigger" {
-		return tableID == "" && functionID == ""
+		return digest.MatchString(b.StableID) && tableID == "" && functionID == ""
 	}
-	if !digest.MatchString(tableID) || tableID == b.StableID {
+	return b.trigger(t.Function != "")
+}
+
+func (b Binding) trigger(separate bool) bool {
+	if !digest.MatchString(b.StableID) || !digest.MatchString(b.TableID) || b.TableID == b.StableID {
 		return false
 	}
-	if t.Function == "" {
-		return functionID == ""
+	if !separate {
+		return b.FunctionID == ""
 	}
-	return digest.MatchString(functionID) && functionID != b.StableID && functionID != tableID
+	return digest.MatchString(b.FunctionID) && b.FunctionID != b.StableID && b.FunctionID != b.TableID
 }
 
 // Entry.Name is schema + "." + Object.Name, including the catalog identity

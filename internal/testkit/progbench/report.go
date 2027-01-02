@@ -2,6 +2,7 @@ package progbench
 
 import (
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
@@ -72,7 +73,27 @@ func (c Corpus) Intake(dir string, s Session, final bool) (Submissions, Observer
 // iteration corrected it.
 func (s Session) Finish(dir string, rows []TaskScore, obs Observer) (Summary, error) {
 	if obs.InputHash == "" {
-		hash, err := artifact.Hash(rows)
+		// Even a caller that supplied private judgments by accident
+		// must not receive them in an artifact marked as feedback.
+		var public []TaskScore
+		for _, row := range rows {
+			if len(row.Attempts) == 0 {
+				continue
+			}
+			if !slices.Contains([]string{"tested", "failed"}, row.Status) || row.Reason != "" {
+				return Summary{}, artifact.ErrInvalid
+			}
+			for _, a := range row.Attempts {
+				if a.Hidden != nil || a.Verdict != "" {
+					return Summary{}, artifact.ErrInvalid
+				}
+			}
+			public = append(public, row)
+		}
+		if len(public) == 0 {
+			return Summary{}, artifact.ErrInvalid
+		}
+		hash, err := artifact.Hash(public)
 		if err != nil {
 			return Summary{}, err
 		}
@@ -81,7 +102,10 @@ func (s Session) Finish(dir string, rows []TaskScore, obs Observer) (Summary, er
 			FormatVersion int         `json:"format_version"`
 			Mode          string      `json:"mode"`
 			Tasks         []TaskScore `json:"tasks"`
-		}{FormatVersion, "feedback", rows})
+		}{FormatVersion, "feedback", public})
+	}
+	if obs.InputHash != s.InputHash || !obs.Isolated || !obs.SkillsLoaded {
+		return Summary{}, artifact.ErrInvalid
 	}
 	sum := Summarize(rows, obs)
 	result := Score{s, "agent", time.Now().UTC(), obs, sum, rows}

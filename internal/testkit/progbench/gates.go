@@ -2,6 +2,7 @@ package progbench
 
 import (
 	"encoding/json"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -24,6 +25,8 @@ type Gate struct {
 	Incomparable int       `json:"not_comparable,omitempty"`
 	SuiteHash    string    `json:"test_suite_hash,omitempty"`
 	ResultHash   string    `json:"test_result_hash,omitempty"`
+	ReviewHash   string    `json:"review_hash,omitempty"`
+	FiringHash   string    `json:"firing_sha256,omitempty"`
 }
 
 type Finding struct {
@@ -208,15 +211,17 @@ func Preserve(prior map[string]bool, r *difftest.Report) bool {
 	for _, c := range r.Cases {
 		next[c.CaseSHA256] = true
 	}
+	complete := true
 	for h := range prior {
 		if !next[h] {
-			return false
+			complete = false
+			break
 		}
 	}
-	for h := range next {
-		prior[h] = true
-	}
-	return true
+	// A rejected round still reached comparison. Those cases become
+	// mandatory too, even when a later round restores older ones.
+	maps.Copy(prior, next)
+	return complete
 }
 
 // Combined keeps the participant's exact SQL and disposition. Only the

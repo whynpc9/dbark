@@ -14,10 +14,11 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/prog/secretscan"
+	"github.com/whynpc9/dbark/internal/prog/workspace"
 )
 
 const (
-	maxFile     = 1 << 20
+	maxFile     = workspace.MaxTarget
 	maxBatch    = 64 << 20
 	maxAttempts = 10
 )
@@ -93,6 +94,15 @@ func (m Manifest) Split(files Files) (Submissions, error) {
 				m.NeedsTargetFunction(t) && len(snapshot["trigger_function/target.sql"]) == 0 {
 				return nil, artifact.ErrInvalid
 			}
+			// Reject batches that workspace.Tests would count as strangers
+			// before their suite digests can diverge.
+			tests, bytes := snapshot.Below("tests"), 0
+			for _, raw := range tests {
+				bytes += len(raw)
+			}
+			if len(tests) > 100 || bytes > 4<<20 {
+				return nil, artifact.ErrInvalid
+			}
 			out[t.ID] = append(out[t.ID], snapshot)
 			consumed += len(snapshot)
 		}
@@ -133,14 +143,15 @@ func (s Submissions) Freeze(dir string) error {
 // Observer is supplied by the coordinator after the blind session. None of
 // these statements can be inferred from target.sql or self-reported notes.
 type Observer struct {
-	FormatVersion int      `json:"format_version"`
-	Agent         string   `json:"agent"`
-	Model         string   `json:"model"`
-	Run           string   `json:"run"`
-	Isolated      bool     `json:"isolated"`
-	SkillsLoaded  bool     `json:"skills_loaded"`
-	InputHash     string   `json:"input_sha256"`
-	Human         []string `json:"human_interventions"`
+	FormatVersion int       `json:"format_version"`
+	Agent         string    `json:"agent"`
+	Model         string    `json:"model"`
+	Run           string    `json:"run"`
+	Isolated      bool      `json:"isolated"`
+	SkillsLoaded  bool      `json:"skills_loaded"`
+	InputHash     string    `json:"input_sha256"`
+	Human         []string  `json:"human_interventions"`
+	Requests      *[]string `json:"human_requests,omitempty"`
 }
 
 var label = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$`)
@@ -156,15 +167,21 @@ func (m Manifest) Observer(raw []byte, inputHash string) (Observer, error) {
 			return Observer{}, artifact.ErrInvalid
 		}
 	}
-	known := map[string]bool{}
-	for _, t := range m.Tasks {
-		known[t.ID] = true
+	sets := [][]string{obs.Human}
+	if obs.Requests != nil {
+		sets = append(sets, *obs.Requests)
 	}
-	for _, id := range obs.Human {
-		if !known[id] {
-			return Observer{}, artifact.ErrInvalid
+	for _, ids := range sets {
+		known := map[string]bool{}
+		for _, t := range m.Tasks {
+			known[t.ID] = true
 		}
-		delete(known, id)
+		for _, id := range ids {
+			if !known[id] {
+				return Observer{}, artifact.ErrInvalid
+			}
+			delete(known, id)
+		}
 	}
 	return obs, nil
 }

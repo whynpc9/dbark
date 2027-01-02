@@ -10,12 +10,13 @@ import (
 // Public feedback contains only the results on the participant's suite.
 // A separate score run replays every snapshot, including failed attempts.
 type Attempt struct {
-	Number    int    `json:"iteration"`
-	DraftHash string `json:"draft_sha256"`
-	Gate      *Gate  `json:"gate,omitempty"`
-	Blocked   string `json:"blocked,omitempty"`
-	Hidden    *Gate  `json:"private_gate,omitempty"`
-	Verdict   string `json:"independent_verdict,omitempty"`
+	Number      int              `json:"iteration"`
+	DraftHash   string           `json:"draft_sha256"`
+	Gate        *Gate            `json:"gate,omitempty"`
+	Blocked     string           `json:"blocked,omitempty"`
+	Hidden      *Gate            `json:"private_gate,omitempty"`
+	Verdict     string           `json:"independent_verdict,omitempty"`
+	Diagnostics []CaseDiagnostic `json:"own_case_diagnostics,omitempty"`
 }
 
 type TaskScore struct {
@@ -51,6 +52,9 @@ func (t Task) Evaluate(blocked string, drafts []Files, reference Files, replay R
 		}
 		gate, report := replay(draft)
 		a.Gate = &gate
+		if judge == nil {
+			a.Diagnostics = publicDiagnostics(report)
+		}
 		if !Preserve(previous, report) {
 			a.Blocked = "tests_not_preserved"
 		}
@@ -102,6 +106,7 @@ type Summary struct {
 	Reached          Ratio          `json:"reached_tested"`
 	Verified         Ratio          `json:"verified_final"`
 	Human            Ratio          `json:"human_intervention"`
+	Requested        *Ratio         `json:"human_requested"`
 	Intercepted      map[string]int `json:"intercepted_by_stage_and_reason"`
 	TestedAttempts   int            `json:"tested_attempts"`
 	Unjudged         int            `json:"unjudged_tested_attempts"`
@@ -155,6 +160,10 @@ func Summarize(rows []TaskScore, obs Observer) Summary {
 	s.Reached = ratio(reached, s.Tasks)
 	s.Verified = ratio(s.Statuses["verified"], s.Tasks)
 	s.Human = ratio(human, s.Tasks)
+	if obs.Requests != nil {
+		r := ratio(len(*obs.Requests), s.Tasks)
+		s.Requested = &r
+	}
 	s.FalseEquivalence = ratio(wrong, s.TestedAttempts-s.Unjudged)
 	return s
 }

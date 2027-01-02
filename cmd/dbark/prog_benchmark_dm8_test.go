@@ -311,11 +311,19 @@ func (c dmChallenge) replay(t *testing.T, d *diffRun, draft progbench.Files) (pr
 		t.Fatal(c.ID, "cannot release claim")
 	}
 	if g.Tested() {
-		var review struct{ Status, State string }
+		var review struct {
+			Status, State string
+			Hash          string `json:"review_hash"`
+		}
 		out := d.a.CLI(t, "review", c.StableID)
 		if out.Code != 0 || json.Unmarshal([]byte(out.Stdout), &review) != nil || review.Status != "review_ready" || review.State != "tested" {
 			t.Fatal(c.ID, "review failed")
 		}
+		raw := []byte(readFile(t, filepath.Join(c.dir, workspace.ReviewFile)))
+		if _, err := in.Reviewed(raw, review.Hash, "DBARK_SANDBOX", r); err != nil {
+			t.Fatal(c.ID, "review, readback and test must describe the same draft")
+		}
+		g.ReviewHash = review.Hash
 	}
 	return g, r
 }
