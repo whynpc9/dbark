@@ -92,6 +92,9 @@ func TestReviewWithholdsSensitiveDispositionText(t *testing.T) {
 			t.Fatal("review disclosed sensitive free text or omitted a risk identifier")
 		}
 	}
+	if !strings.Contains(string(md), "**目录外的新差异（novel）**") {
+		t.Fatal("novel differences require a prominent warning even with redactions")
+	}
 	if d.Disposition.Differences[0].Impact != marker || d.Disposition.Testing[0].Plan != marker {
 		t.Fatal("rendering mutated the signed proposal")
 	}

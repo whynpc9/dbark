@@ -410,4 +410,4 @@ Windows 和 macOS 的文件锁只经过交叉编译，没有运行。CLR 对象�
 
 部署实测覆盖交互批准、受限文件签名、登记与逐步 DDL 强杀、丢失创建回包、同名冲突、开放授权、目标数据变化及封存包复核。见[DM8 部署证据](../evidence/programmability/dm8/deploy.md)。
 
-`integration-prog-procedures` 验证过程调用、事务、逐项确认和 11 个可编译的错误译文。详见[实库变异与拒绝原因](../evidence/programmability/procedures.md)。
+`integration-prog-procedures` 验证过程调用、事务、逐项确认和 11 个可编译的错误译文。另用非空约束验证错误类别相同、事务状态不同时仍会被拦截。部署测试还核对同一目录编号下的两份独立决定、提交后重建夹具的审批回放、混合部署的依赖顺序、四次过程创建后中断恢复、无孪生库时明确批准“未经差分测试”以及独立切换清单。详见[存储过程实测记录](../evidence/programmability/procedures.md)。

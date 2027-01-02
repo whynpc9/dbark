@@ -56,7 +56,9 @@ CREATE PROCEDURE dbo.p_commit` + strings.ReplaceAll(commit, "Ledger", "Journal")
 			t.Fatal("pending manual risk hidden from status")
 		}
 		d := f.review(t, adjusted)
-		if d.Binding.VerificationMode != "pending" || !slices.Equal(d.Test.PendingStrategies, []string{"multiple_result_sets"}) {
+		md := readFile(t, filepath.Join(f.a.Workspace(t, adjusted), workspace.ReviewMD))
+		if d.Binding.VerificationMode != "pending" || !slices.Equal(d.Test.PendingStrategies, []string{"multiple_result_sets"}) ||
+			!strings.Contains(md, "尚未逐项确认的测试策略") || !strings.Contains(md, "**目录外的新差异（novel）**") {
 			t.Fatal("incomplete testing strategy missing from review")
 		}
 		f.operator(t, 7, f.signArgs(adjusted, d)...)
@@ -66,6 +68,9 @@ CREATE PROCEDURE dbo.p_commit` + strings.ReplaceAll(commit, "Ledger", "Journal")
 	if d.Binding.VerificationMode != disposition.Tested || len(d.Items) != 2 || !slices.Equal(d.Binding.ApprovedDifferences, []string{"novel"}) ||
 		d.Test.Cases[0].Difference == nil || d.Test.Cases[0].Difference.Approval == "" {
 		t.Fatal("review did not bind observed behavior and strategy")
+	}
+	if strings.Contains(readFile(t, filepath.Join(f.a.Workspace(t, adjusted), workspace.ReviewMD)), "尚未逐项确认的测试策略") {
+		t.Fatal("approved strategy still pending in the private review")
 	}
 	args := f.signArgs(adjusted, d)
 	f.operator(t, 3, args[:len(args)-2]...)

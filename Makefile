@@ -109,9 +109,9 @@ integration-prog-procedures:
 	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -timeout=10m -parallel=1 -v -run '^TestProcedureSQLServerDM8$$' ./cmd/dbark
 	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -timeout=10m -parallel=1 -v -run '^TestDeployPrograms(Procedures|UntestedWithoutTwin)$$' ./cmd/dbark
 
-# Real approval replay, program DDL crash recovery and full verification.
+# Five serial fixture pairs for approval replay, DDL recovery and full verification.
 integration-prog-deploy:
-	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -parallel=1 -timeout=12m -v -run 'TestDeployPrograms' ./cmd/dbark
+	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -parallel=1 -timeout=20m -v -run 'TestDeployPrograms' ./cmd/dbark
 
 # Dedicated source guards, and an approved SQL Server to DM8 test.
 .PHONY: integration-prog-readonly
