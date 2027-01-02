@@ -116,7 +116,7 @@ func ReadOwned(root *os.Root, name string) (text []byte, err error) {
 func openOnce[T any](root *os.Root, name, kind string, owned func(string) bool, data *T, text []byte) (_ *sealed, pending bool, _ error) {
 	s := &sealed{root: root, name: name}
 	if artifact.Decode(text, &s.manifest) != nil || s.FormatVersion < 1 || s.FormatVersion > FormatVersion || s.Kind != kind || s.Files == nil ||
-		s.Holder != nil && (s.FormatVersion < 2 || s.Holder.ClaimID == "") {
+		s.Holder != nil && (s.FormatVersion < 2 || name != MetaFile || !validClaimID(s.Holder.ClaimID)) {
 		return nil, pending, artifact.ErrInvalid
 	}
 	pending = len(s.Pending) > 0

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
@@ -27,7 +28,17 @@ func NewHolder(name, host string) (Holder, string) {
 	return Holder{ClaimID: ClaimID(token), Name: name, Host: host, ClaimedAt: time.Now().UTC().Truncate(time.Second)}, token
 }
 
-func ClaimID(token string) string { return artifact.SHA256([]byte("dbark claim " + token))[:16] }
+const claimIDLen = 16
+
+func ClaimID(token string) string {
+	return artifact.SHA256([]byte("dbark claim " + token))[:claimIDLen]
+}
+
+// Status includes the public ID in a suggested release command. Check the
+// exact alphabet even when reading a claim that another process wrote.
+func validClaimID(id string) bool {
+	return len(id) == claimIDLen && strings.Trim(id, "0123456789abcdef") == ""
+}
 
 // ClaimedError is the answer to everybody except the holder.
 type ClaimedError struct{ Holder Holder }
@@ -72,6 +83,9 @@ func (r *Root) Holder(id string) *Holder {
 func (w *Workspace) Claim(h Holder) error {
 	if w.seal.Holder != nil {
 		return &ClaimedError{*w.seal.Holder}
+	}
+	if !validClaimID(h.ClaimID) {
+		return artifact.ErrInvalid
 	}
 	return w.hold(&h)
 }

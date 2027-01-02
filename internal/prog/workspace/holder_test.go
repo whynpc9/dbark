@@ -76,6 +76,38 @@ func TestClaimIsNoInputOfAnything(t *testing.T) {
 	}
 }
 
+func TestRejectMalformedStoredClaimID(t *testing.T) {
+	r, o := start(t)
+	w, err := r.Workspace(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	h, _ := NewHolder("a", "host")
+	if err := w.Claim(h); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(r.Dir, o.StableID, MetaFile)
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"abc", "0123456789abcde ", "0123456789abcdef0", "0123456789abcdeg"} {
+		// Holder is deliberately outside the manifest hash. Its public ID
+		// still has to be a single, well-formed argument to prog release.
+		edited := strings.Replace(string(text), h.ClaimID, id, 1)
+		if err := os.WriteFile(path, []byte(edited), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := r.Workspace(o); !errors.Is(err, artifact.ErrInvalid) {
+			if got != nil {
+				got.Close()
+			}
+			t.Fatalf("accepted claim ID %q: %v", id, err)
+		}
+	}
+}
+
 // Version 1 had no holder. It is read as it is and stored as version 2 by
 // the next writer.
 func TestVersion1IsUpgradedByTheNextWrite(t *testing.T) {
