@@ -11,6 +11,7 @@ import (
 	"github.com/whynpc9/dbark/internal/prog/difftest"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
+	"github.com/whynpc9/dbark/internal/source"
 	"github.com/whynpc9/dbark/internal/testkit"
 )
 
@@ -43,27 +44,46 @@ func TestCasesLeaveNoTraceSQLServer(t *testing.T) {
 	}
 	t.Parallel()
 	server := testkit.StartDatabase(t, "sqlserver")
-	server.SQL(t, "CREATE DATABASE twin36\nGO\nUSE twin36\nGO\n"+sessionSource)
+	// Each database must supply its own trigger parent IDs. Changing just
+	// the source label on an inspected inventory leaves stale bindings.
+	open := func(name string) *sql.DB {
+		t.Helper()
+		server.SQL(t, "CREATE DATABASE "+name+"\nGO\nUSE "+name+"\nGO\n"+sessionSource)
+		db, err := source.Open(source.SQLServer, strings.Replace(server.DSN("sa", server.Password), "database=master", "database="+name, 1), server.CAFile)
+		if err != nil {
+			t.Fatal("could not open loopback fixture")
+		}
+		return db
+	}
 	ctx := t.Context()
-	db, err := sql.Open("sqlserver", strings.Replace(server.DSN("sa", server.Password), "database=master", "database=twin36", 1))
-	if err != nil {
+	original := open("original36")
+	t.Cleanup(func() { original.Close() })
+	seen, err := inventory.Inspect(ctx, original, "sqlserver", []string{"dbo"})
+	if err != nil || !seen.Complete {
+		t.Fatal("source inventory", err, seen.Gaps)
+	}
+	db := open("twin36")
+	s := &Session{db: db, root: &workspace.Root{Inventory: seen.Inventory}}
+	t.Cleanup(func() { s.Close() })
+	if s.reg.Source, _, err = identify(ctx, original); err != nil {
 		t.Fatal(err)
 	}
-	s := &Session{db: db, root: &workspace.Root{}}
-	t.Cleanup(func() { s.Close() })
 	if s.conn, err = db.Conn(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if s.reg.Twin, _, err = identify(ctx, s.conn); err != nil {
 		t.Fatal(err)
 	}
-	seen, err := inventory.Inspect(ctx, db, "sqlserver", []string{"dbo"})
-	if err != nil {
+	if err := s.check(ctx); err != nil {
 		t.Fatal(err)
 	}
 	s.expected = Expected{Inventory: seen.Inventory, Routines: seen.Objects}
-	s.expected.Inventory.Source = catalog.Source{Kind: "sqlserver", Schemas: []string{"dbo"}} // another server
-	live, err := catalog.InspectSQLServer(ctx, db, []string{"dbo"}, nil)
+	stale := s.expected
+	stale.Inventory.Source.Database = s.reg.Twin.Database
+	if err := matches(ctx, db, stale); !errors.Is(err, ErrDefinition) {
+		t.Fatal("accepted a trigger parent from the wrong database", err)
+	}
+	live, err := catalog.InspectSQLServer(ctx, original, []string{"dbo"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
