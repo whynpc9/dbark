@@ -33,6 +33,9 @@ var (
 type endpoint struct {
 	user, password, address string
 	gateway                 *tls.Config
+	// Only sessions that create programs set this. It records the warning
+	// of an object created with compilation errors instead of disconnecting.
+	compile *atomic.Bool
 }
 
 func parse(dsn, caFile string) (endpoint, error) {
@@ -141,6 +144,7 @@ type sessions struct {
 type fixture struct {
 	*sessions
 	ledger, data, locks, values, fixed, variable string
+	test                                         *programTest
 }
 
 func (f *sessions) pin(ctx context.Context, db *sql.DB) (*sql.Conn, int64, error) {

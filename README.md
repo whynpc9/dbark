@@ -248,6 +248,20 @@ bin/adapter-probe --target oceanbase_mysql --disposable-loopback --dsn-env OB_PR
 - OceanBase 使用 `oceanbase://dbark_probe%40租户名:密码@127.0.0.1:端口/dbark_probe`。登录名中的 `%40` 表示 `@`。直连可写 MySQL 用户租户，验证强一致读。默认关闭 `LOAD DATA` 和外部加载器。
 - 两者都需要原生 TLS、匹配回环 IP 的证书和显式端口。密码按 URL 编码，不接受额外参数。凭据只经引用传入。退出码 0 仅说明对应环境的探测通过，3 表示阻断。请检查各自的 `profile.json` 和 `evidence.json`，未实测的能力不能用于放行迁移。
 
+## 可编程能力与沙箱探测
+
+目标探测可以同时检查存储过程、函数和触发器能力，导出内置函数清单，并验证沙箱账号是否隔离。请先由 DBA 在同一个一次性实例上按[准备步骤](evidence/programmability/README.md#dba-准备)创建沙箱账号和业务账号，再增加两个凭据引用。以 OceanBase 为例：
+
+```sh
+bin/adapter-probe --target oceanbase_mysql --disposable-loopback --dsn-env OB_PROBE_DSN \
+  --sandbox-dsn-env OB_SANDBOX_DSN --business-dsn-env OB_BUSINESS_DSN --ca-file ob-ca.pem --out ./ob-report
+```
+
+- 两个引用必须同时提供，也可以用 `--sandbox-dsn-file` 和 `--business-dsn-file`。地址须与迁移账号相同。DM8 用户名为 `DBARK_SANDBOX` 和 `DBARK_BUSINESS`。金仓用户名为 `dbark_sandbox` 和 `dbark_business`，数据库仍是 `dbark_probe`。OceanBase 的用户名和数据库同名，用户名后加 `%40租户名`。
+- 结果中的 `programmability` 为 `verified` 或 `restricted`。提供了两个引用而结果为 `restricted` 时，即使表迁移契约通过，也以 3 退出，状态为 `target_programs_restricted`。原因见 `profile.json` 的 `programs.restrictions`。
+- 不提供这两个引用时，原有检查和退出码不变，档案标记为 `restricted`，只能用于表迁移，不能用于后续的程序编译和测试。已有的旧档案同样如此，无须重新生成即可继续迁移。
+- 函数清单保存在同目录的 `functions.json`，请与 `profile.json` 和 `evidence.json` 一起保留。[能力矩阵、判断方法和兼容规则](evidence/programmability/README.md)
+
 ## 视图转换与验收
 
 `policy.views` 使用 `view_subset_v1`。SQL Server → DM8 对单层普通视图按目录绑定名称、展开星号并检查运算类型，按依赖顺序渲染。需选用含 `view_subset_v1` 实测证据的 DM8 档案，并为装载账号授予 `CREATE VIEW`。装载首行前先在目标编译查询，基础表就绪后再建视图。默认 `verification.views` 为 `result_validated`。只验编译须在审批前显式设置为 `compiled`。

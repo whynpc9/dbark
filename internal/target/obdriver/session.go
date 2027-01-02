@@ -48,7 +48,8 @@ var version = regexp.MustCompile(`^[0-9.]+-OceanBase(_CE)?-v[0-9.]+$`)
 
 const Strong = "SELECT /*+ READ_CONSISTENCY(STRONG) */ "
 
-func Initialize(ctx context.Context, c *sql.Conn, user, tenant, database string) (Identity, error) {
+// Configure applies the session settings without reading any catalog.
+func Configure(ctx context.Context, c *sql.Conn) error {
 	// A full table verification can take much longer than the server's
 	// default ten seconds. Keep waits for conflicting transactions short.
 	for _, stmt := range []string{
@@ -58,8 +59,15 @@ func Initialize(ctx context.Context, c *sql.Conn, user, tenant, database string)
 		"SET SESSION ob_trx_timeout=86400000000", "SET SESSION ob_trx_lock_timeout=2200000",
 	} {
 		if _, err := c.ExecContext(ctx, stmt); err != nil {
-			return Identity{}, err
+			return err
 		}
+	}
+	return nil
+}
+
+func Initialize(ctx context.Context, c *sql.Conn, user, tenant, database string) (Identity, error) {
+	if err := Configure(ctx, c); err != nil {
+		return Identity{}, err
 	}
 	var id Identity
 	var login, db, name, role, status, kind, compat string
