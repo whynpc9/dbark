@@ -3,4 +3,8 @@ BEGIN
     UPDATE "StockBins" SET "qty" = "qty" + DELTA WHERE "rack_id" = RACK;
     AFFECTED := SQL%ROWCOUNT;
     SELECT "id" AS BIN_ID, "qty" AS ON_HAND FROM "StockBins" WHERE "rack_id" = RACK ORDER BY "id";
+EXCEPTION
+    WHEN OTHERS THEN
+        ROLLBACK;
+        RAISE;
 END;

@@ -1,0 +1,17 @@
+{
+  "mixed": {
+    "affected": [3],
+    "tables": {
+      "PriceList": [["5","95"],["6","95"],["7","95"]],
+      "PriceChanges": [["5","94","95"],["6","null","95"]]
+    }
+  },
+  "removed": {
+    "affected": [2],
+    "tables": {"PriceList": [["1","null"],["2","null"]], "PriceChanges": [["1","45","null"]]}
+  },
+  "absent": {
+    "affected": [0],
+    "tables": {"PriceList": [["8","1"]], "PriceChanges": []}
+  }
+}

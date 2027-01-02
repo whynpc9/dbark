@@ -1,0 +1,14 @@
+{
+  "bulk": {
+    "affected": [2],
+    "tables": {"ManifestItems": [["1","4"],["2","7"]], "ImportStats": [["1","5"],["2","9"]]}
+  },
+  "separate": {
+    "affected": [1,1],
+    "tables": {"ManifestItems": [["1","4"],["2","7"]], "ImportStats": [["1","6"],["2","9"]]}
+  },
+  "missing-counter": {
+    "affected": [1],
+    "tables": {"ManifestItems": [["5","0"]], "ImportStats": []}
+  }
+}

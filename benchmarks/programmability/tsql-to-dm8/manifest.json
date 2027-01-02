@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "corpus_version": 1,
+  "corpus_version": 2,
   "route": "tsql-to-dm8",
   "profile_id": "db980a09b988714c4f20f97074bd02372462c6338d935d82e06f424900a1d735",
   "tasks": [

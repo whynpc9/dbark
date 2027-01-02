@@ -1,4 +1,16 @@
 {
+  "overflow-in-batch": {
+    "error": "numeric_overflow", "transaction": "rolled_back",
+    "tables": {"StockBins": [["1","7","0","3"], ["3","7","0","2147483647"]]}
+  },
+  "null-delta": {
+    "error": "constraint_violation", "transaction": "rolled_back",
+    "tables": {"StockBins": [["2","4","0","5"], ["8","4","1","2"]]}
+  },
+  "locked-null-delta": {
+    "out": ["0"], "rowcount": 0, "columns": ["BIN_ID", "ON_HAND"], "rows": [["6","5"]],
+    "tables": {"StockBins": [["6","4","1","5"]]}
+  },
   "empty": {"out": ["0"], "rowcount": 0, "columns": ["BIN_ID", "ON_HAND"], "tables": {"StockBins": []}},
   "batch": {
     "out": ["2"], "rowcount": 2, "columns": ["BIN_ID", "ON_HAND"],

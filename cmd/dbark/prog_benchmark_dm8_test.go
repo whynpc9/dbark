@@ -3,6 +3,7 @@
 package main_test
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -60,34 +61,7 @@ func TestSkillBenchmarkSQLServerDM8(t *testing.T) {
 	if !slices.Contains([]string{"reference", "prepare", "feedback", "score"}, mode) || !filepath.IsAbs(dir) {
 		t.Fatal("use reference, prepare, feedback or score and an absolute private BENCH_DIR")
 	}
-	// Only operator-owned source and schema files enter the native client.
-	var ready, pending strings.Builder
-	dialect, _ := lint.For("dm8")
-	for _, task := range corpus.Tasks {
-		sql := &ready
-		if !slices.Contains(dialect.Kinds, dmKinds[task.Kind]) {
-			sql = &pending
-		}
-		for _, file := range []string{"schema.sql", "source.sql"} {
-			if b := corpus.Files[task.ID+"/"+file]; len(b) > 0 {
-				sql.Write(b)
-				sql.WriteString("\nGO\n")
-			}
-		}
-	}
-	d := startDiff(t, ready.String())
-	d.run(t, 0, d.config("twin", "init")...)
-	// Unsupported triggers block the data plan for their parent tables.
-	// Inspect these tasks separately on the same disposable source server.
-	if pending.Len() > 0 {
-		d.db.SQL(t, "CREATE DATABASE pending45\nGO\nUSE pending45\nGO\n"+pending.String())
-		op := d.agent
-		op.Prog = "pending"
-		op.Env = []string{strings.Replace(d.env[0], "database=prog35", "database=pending45", 1)}
-		if op.CLI(t, d.config("inspect")...).Code != 0 || op.CLI(t, "triage").Code != 0 {
-			t.Fatal("pending inventory failed")
-		}
-	}
+	d := startDMBenchmark(t, corpus)
 	version := d.bin.Run(t, "version", "--verbose")
 	build, err := progbench.ReadBuild("../..", string(d.bin), "dm8", version.Stdout)
 	if version.Code != 0 || err != nil {
@@ -211,9 +185,6 @@ func dmChallenges(t *testing.T, d *diffRun, corpus progbench.Corpus, source, tar
 		expected := dmKinds[task.Kind]
 		dir := filepath.Join(d.dir, d.a.Prog)
 		unsupported := !slices.Contains(dialect.Kinds, expected)
-		if unsupported {
-			dir = filepath.Join(d.dir, "pending")
-		}
 		if _, ok := catalogs[dir]; !ok {
 			catalogs[dir] = dmSource(t, dir, source)
 		}
@@ -266,6 +237,7 @@ func dmChallenges(t *testing.T, d *diffRun, corpus progbench.Corpus, source, tar
 // participant's snapshots or any evidence and registration files of dbark.
 func (c dmChallenge) replay(t *testing.T, d *diffRun, draft progbench.Files) (progbench.Gate, *difftest.Report) {
 	t.Helper()
+	trial := artifact.SHA256([]byte(rand.Text()))
 	if c.blocked != "" || len(c.manifest.Draft(c.Task, draft)) != len(draft) {
 		t.Fatal(c.ID, "not eligible for replay")
 	}
@@ -320,10 +292,17 @@ func (c dmChallenge) replay(t *testing.T, d *diffRun, draft progbench.Files) (pr
 			t.Fatal(c.ID, "review failed")
 		}
 		raw := []byte(readFile(t, filepath.Join(c.dir, workspace.ReviewFile)))
-		if _, err := in.Reviewed(raw, review.Hash, "DBARK_SANDBOX", r); err != nil {
+		member, err := in.Reviewed(raw, review.Hash, "DBARK_SANDBOX", r)
+		if err != nil {
 			t.Fatal(c.ID, "review, readback and test must describe the same draft")
 		}
 		g.ReviewHash = review.Hash
+		if c.Kind == "trigger" {
+			g.FiringHash, err = c.sealFiring(trial, member, draft, g, r)
+			if err != nil {
+				t.Fatal(c.ID, "trigger proof does not match current catalogs and DML")
+			}
+		}
 	}
 	return g, r
 }
@@ -332,16 +311,30 @@ func (c dmChallenge) controls(t *testing.T, d *diffRun, corpus progbench.Corpus,
 	t.Helper()
 	ref := c.manifest.Draft(c.Task, c.files.Below("reference"))
 	gate, report := c.replay(t, d, ref)
-	if !gate.Tested() || c.oracle(gate, report) != "equal" {
+	if !gate.Bound(c.Kind) || c.oracle(gate, report) != "equal" {
 		t.Fatal(c.ID, "invalid reference", gate.Stage, gate.Exit, gate.Reasons, gate.Findings)
 	}
 	t.Logf("%s: reference %d cases", c.ID, gate.Cases)
 	row.Status, row.Gate, row.Mutations = "verified", &gate, map[string]progbench.Gate{}
+	if split := c.files["negative/split-only.yaml"]; split != nil {
+		g, r := c.replay(t, d, progbench.Combined(ref, progbench.Files{"tests/split.yaml": split}))
+		if g.Stage != "test" || g.Exit != 6 || !slices.Equal(g.Reasons, []string{"multirow_dml_required"}) || r == nil ||
+			len(r.Cases) != 1 || r.Cases[0].Verdict != difftest.Equal || len(r.Cases[0].Executed) != 2 ||
+			r.Cases[0].Executed[0].Affected != 1 || r.Cases[0].Executed[1].Affected != 1 {
+			t.Fatal(c.ID, "split-only DML must be measured and rejected", g.Stage, g.Exit, g.Reasons)
+		}
+		row.Negative = map[string]progbench.Gate{"split-only.yaml": g}
+		t.Logf("%s: split-only rejected %v", c.ID, g.Reasons)
+	}
 	mutants := corpus.Mutations(c.Task)
 	for _, name := range slices.Sorted(maps.Keys(mutants)) {
 		g, r := c.replay(t, d, mutants[name])
 		if g.Stage != "test" || g.Exit != 6 || g.Different == 0 || c.oracle(g, r) != "differ" {
 			t.Fatal(c.ID, name, "invalid mutation result", g.Stage, g.Exit, g.Reasons, g.Findings)
+		}
+		want := map[string]string{"transaction-open.sql": "transaction_differs", "replaced-error.sql": "error_differs"}[name]
+		if want != "" && !slices.Contains(g.Reasons, want) {
+			t.Fatal(c.ID, name, "missing expected difference", want, g.Reasons)
 		}
 		t.Logf("%s: %s rejected %v", c.ID, name, g.Reasons)
 		row.Mutations[name] = g

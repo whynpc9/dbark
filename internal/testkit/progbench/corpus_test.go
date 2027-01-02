@@ -223,6 +223,9 @@ func TestDMCorpus(t *testing.T) {
 	classes := map[string]bool{}
 	for _, task := range c.Tasks {
 		classes[task.Kind+task.Difficulty] = true
+		if len(c.Files[task.ID+"/reference/expected.json"]) == 0 {
+			t.Errorf("%s: no independent expectations", task.ID)
+		}
 		if len(c.Mutations(task)) == 0 {
 			t.Errorf("%s: no controls", task.ID)
 		}

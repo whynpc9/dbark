@@ -1,0 +1,22 @@
+format_version: 2
+object: dbo.p_adjust_stock
+cases:
+  - name: overflow-in-batch
+    fixture:
+      dbo.StockBins:
+        - {id: 1, rack_id: 7, qty: 3, locked: 0}
+        - {id: 3, rack_id: 7, qty: 2147483647, locked: 0}
+    call: {arguments: {rack: 7, delta: 1, affected: null}}
+    observe: {tables: [dbo.StockBins], out_params: [affected], rowcount: {out_param: affected}, result_sets: [], error: true}
+  - name: null-delta
+    fixture:
+      dbo.StockBins:
+        - {id: 2, rack_id: 4, locked: 0, qty: 5}
+        - {id: 8, rack_id: 4, locked: 1, qty: 2}
+    call: {arguments: {rack: 4, delta: null, affected: 2}}
+    observe: {tables: [dbo.StockBins], out_params: [affected], rowcount: {out_param: affected}, result_sets: [], error: true}
+  - name: locked-null-delta
+    fixture:
+      dbo.StockBins: [{id: 6, rack_id: 4, locked: 1, qty: 5}]
+    call: {arguments: {rack: 4, delta: null, affected: 2}}
+    observe: {tables: [dbo.StockBins], out_params: [affected], rowcount: {out_param: affected}, result_sets: [ordered], error: true}

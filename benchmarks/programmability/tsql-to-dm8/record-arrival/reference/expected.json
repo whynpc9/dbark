@@ -1,0 +1,13 @@
+{
+  "first": {
+    "affected": [1],
+    "tables": {"Arrivals": [["7","2"]], "ArrivalLog": [["7","2"]]}
+  },
+  "together": {
+    "affected": [3],
+    "tables": {
+      "Arrivals": [["8","null"],["9","0"],["10","5"]],
+      "ArrivalLog": [["1","9"],["8","null"],["9","0"],["10","5"]]
+    }
+  }
+}
