@@ -1,7 +1,8 @@
 package verify
 
 import (
-	"github.com/whynpc9/dbark/internal/prog/disposition"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/whynpc9/dbark/internal/capture"
@@ -9,6 +10,7 @@ import (
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/prog/bundle"
 	"github.com/whynpc9/dbark/internal/prog/deploy"
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 )
 
 func TestPrerequisiteVerificationScope(t *testing.T) {
@@ -22,7 +24,10 @@ func TestPrerequisiteVerificationScope(t *testing.T) {
 		{StableID: "f", ReviewHash: "review-f", Conditions: g},
 		{StableID: "g", ReviewHash: "review-g", Conditions: g},
 	}}, Hash: "hash"}
-	for _, got := range []map[string]int64{nil, {"f": 1}, {"g": 2, "f": 0}, {"f": 1, "h": 2}, {"g": 2, "f": 1, "h": 3}} {
+	u := &p.Prerequisites.Units[0]
+	u.Conditions.Differences = []string{disposition.Novel}
+	u.Conditions.Decisions = []string{strings.Repeat("c", 64)}
+	for _, got := range []map[string]int64{nil, {"f": 1}, {"g": 1, "f": 1}, {"g": 2, "f": 0}, {"f": 1, "h": 2}, {"g": 2, "f": 1, "h": 3}} {
 		if matchedPrerequisites(p, Inventory{Prerequisites: got}) {
 			t.Fatal("unaccounted functions", got)
 		}
@@ -43,6 +48,14 @@ func TestPrerequisiteVerificationScope(t *testing.T) {
 		len(r.Prerequisites.CompiledOnly) != 0 || r.Prerequisites.Objects[1].Mode != disposition.Tested || r.Prerequisites.Objects[1].CatalogVersion != disposition.CatalogVersion {
 		t.Fatal("missing receipt")
 	}
+	if !slices.Equal(r.Prerequisites.Objects[0].Differences, []string{disposition.Novel}) {
+		t.Fatal("verified checklist lost an approved difference")
+	}
+	r.Prerequisites.Objects[0].Differences = []string{}
+	if r.compatibleWith(p) {
+		t.Fatal("silently omitted an approved difference")
+	}
+	r.Prerequisites = prerequisiteChecklist(p, true)
 	r.Prerequisites.ProgRunID = "foreign"
 	if r.compatibleWith(p) {
 		t.Fatal("checklist from a different program run")

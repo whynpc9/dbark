@@ -11,6 +11,7 @@ import (
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/prog/deploy"
+	"github.com/whynpc9/dbark/internal/prog/review"
 )
 
 // Before DDL_STEPS exists the local bootstrap journal owns these intents.
@@ -60,15 +61,19 @@ func (j *prerequisiteJournal) validPrefix(controlsStarted bool) bool {
 		return false
 	}
 	pending := false
+	ids := make(map[string]bool, len(j.Steps))
+	physical := make(map[int64]bool, len(j.Steps))
 	for _, p := range j.Steps {
-		if pending && p.State != "PENDING" {
+		if !review.Digest(p.ID) || !review.Digest(p.Hash) || ids[p.ID] || pending && p.State != "PENDING" {
 			return false
 		}
+		ids[p.ID] = true
 		switch p.State {
 		case "EXPECTED":
-			if p.Physical <= 0 {
+			if p.Physical <= 0 || physical[p.Physical] {
 				return false
 			}
+			physical[p.Physical] = true
 		case "PENDING", "INTENT":
 			if p.Physical != 0 || controlsStarted {
 				return false

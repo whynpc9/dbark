@@ -19,7 +19,11 @@ import (
 )
 
 func TestPrerequisiteJournal(t *testing.T) {
-	steps := []initialStep{{creation: creation{kind: "FUNCTION", id: "first", name: "f", hash: "a"}, function: &deploy.Unit{}}, {creation: creation{kind: "FUNCTION", id: "second", name: "g", hash: "b"}, function: &deploy.Unit{}}}
+	step := func(id, name string) initialStep {
+		c := creation{kind: "FUNCTION", id: artifact.SHA256([]byte(id)), name: name, hash: artifact.SHA256([]byte(name))}
+		return initialStep{creation: c, function: &deploy.Unit{}}
+	}
+	steps := []initialStep{step("first", "f"), step("second", "g")}
 	j := newPrerequisiteJournal(steps)
 	valid := func(want, controls bool) {
 		t.Helper()
@@ -41,14 +45,16 @@ func TestPrerequisiteJournal(t *testing.T) {
 	valid(false, true)
 	j.Steps[1].State = "EXPECTED"
 	valid(false, false)
+	j.Steps[1].Physical = 10
+	valid(false, true)
 	j.Steps[1].Physical = 20
 	valid(true, true)
 	slices.Reverse(j.Steps)
 	valid(false, true)
 	slices.Reverse(j.Steps)
-	j.Steps[0].Hash = "new"
+	j.Steps[0].Hash = steps[1].hash
 	valid(false, false)
-	j.Steps[0].Hash = "a"
+	j.Steps[0].Hash = steps[0].hash
 	j.Version++
 	valid(false, true)
 	if (*prerequisiteJournal)(nil).valid(steps, false) || !(*prerequisiteJournal)(nil).valid(nil, true) {
@@ -124,6 +130,20 @@ func TestPrerequisiteBootstrapBound(t *testing.T) {
 	save()
 	if _, err := readBootstrap(dir, id); err != nil {
 		t.Fatal("completed prefix refused")
+	}
+	original := j.Prerequisites.Steps[0]
+	for _, change := range []func(*functionProof){
+		func(p *functionProof) { p.ID = "" },
+		func(p *functionProof) { p.Hash = "not a digest" },
+		func(p *functionProof) { p.ID = j.Prerequisites.Steps[1].ID },
+		func(p *functionProof) { p.Physical = j.Prerequisites.Steps[1].Physical },
+	} {
+		change(&j.Prerequisites.Steps[0])
+		save()
+		if _, err := readBootstrap(dir, id); err == nil {
+			t.Fatal("malformed or duplicate step accepted without decrypted plan")
+		}
+		j.Prerequisites.Steps[0] = original
 	}
 	j.Prerequisites.Version++
 	save()

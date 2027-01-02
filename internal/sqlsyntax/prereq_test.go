@@ -31,6 +31,10 @@ func TestPrerequisiteGrammarIsOptIn(t *testing.T) {
 	if v.Query(sqlsyntax.SQLServer) != nil {
 		t.Fatal("downgraded call tokens accepted")
 	}
+	src.SQL = "CREATE VIEW compat.v AS SELECT compat.fn(id)+compat.other(id) AS i FROM compat.items"
+	if q := sqlsyntax.FreezeViewCalls(src).Query(sqlsyntax.SQLServer); q == nil || len(q.Calls()) != 2 {
+		t.Fatal("multiple siblings in a single expression were not preserved")
+	}
 	src.SQL = "CREATE VIEW dbo.v AS SELECT id FROM dbo.t /* dbo.ignored(id) */"
 	if !reflect.DeepEqual(sqlsyntax.FreezeViewCalls(src), sqlsyntax.FreezeView(src)) {
 		t.Fatal("ordinary view changed")

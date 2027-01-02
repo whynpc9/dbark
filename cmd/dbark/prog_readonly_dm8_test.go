@@ -73,6 +73,11 @@ type readonlyRun struct {
 // credentials. Only the setup connection changes the test database's mode.
 func startReadonly(t *testing.T) *readonlyRun {
 	t.Helper()
+	return startReadonlyData(t, false)
+}
+
+func startReadonlyData(t *testing.T, prereq bool) *readonlyRun {
+	t.Helper()
 	if os.Getenv("DBARK_INTEGRATION") != "1" || os.Getenv("DBARK_DM8_INTEGRATION") != "1" {
 		t.Skip("requires local SQL Server and DM8 fixtures")
 	}
@@ -80,12 +85,22 @@ func startReadonly(t *testing.T) *readonlyRun {
 	dm.PreparePrograms(t)
 	dsn, ca := dm.Gateway(t)
 	box, witness := dm.ProgramURLs(dsn)
-	d := &diffRun{dm: dm, progRun: startProgWith(t, testkit.BuildTagged(t, "dbark", "dm8"), dsn, ca, readonlySource, "")}
+	source := readonlySource
+	var objects []string
+	if prereq {
+		objects = []string{readonlyObject}
+		source += "ALTER TABLE dbo.canary40 ADD CONSTRAINT positive_id CHECK (dbo.pure40(id)>0)\nGO\n"
+	}
+	d := &diffRun{dm: dm, progRun: startProgData(t, testkit.BuildTagged(t, "dbark", "dm8"), dsn, ca, source, "", prereq)}
+	if prereq {
+		f := &programFixture{diffRun: d, data: &migration{bin: d.bin, db: d.db, dir: d.dir, env: d.env}}
+		f.approveDataPlan(t, 1, 5, true)
+	}
 	d.src = strings.TrimPrefix(d.env[0], "SRC35=")
 	d.env = append(d.env, "BOX35="+box, "WIT35="+witness)
 	d.run(t, 0, "inspect", "--config", "migration.yaml")
 	d.run(t, 0, "triage")
-	d.run(t, 0, d.initArgs()...)
+	d.run(t, 0, d.initArgs(objects...)...)
 	d.run(t, 0, "sandbox", "init", "--config", "migration.yaml")
 	d.db.SQL(t, "CREATE LOGIN reader40 WITH PASSWORD='"+d.db.Password+"'\nGO\n"+`
 USE prog35

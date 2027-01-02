@@ -19,11 +19,13 @@ dbark plan --config migration.yaml --inventory work/inventory.json --out work/ba
 ```sh
 dbark prog inspect --config migration.yaml
 dbark prog triage
-dbark prog workspace init --config migration.yaml \
+dbark prog workspace init dbo.fn_net --config migration.yaml \
   --plan work/base/plan.json --expected-plan-hash "$BASE_SHA256"
 dbark prog sandbox init --config migration.yaml
 dbark prog twin init --config migration.yaml
 ```
+
+上例假设只有 `dbo.fn_net` 需要提前部署。请替换成实际的函数，并列出其余所需函数和它们调用的用户函数。没有对象参数时，`workspace init` 会初始化所有可选对象。其他程序如果读写尚未获批的表，会单独报 `table_not_approved`。
 
 写入 `target.sql` 时，依据[达梦建表使用说明第 11 条](https://eco.dameng.com/document/dm/zh-cn/pm/definition-statement.html)和[存储函数语法与例 2](https://eco.dameng.com/document/dm/zh-cn/pm/dm8_sql-definition-deletion.html)选择声明。DEFAULT 需要在函数名之后、参数列表之前写 `FOR CALCULATE`。生成列需要在返回类型后写 `DETERMINISTIC`，且源端目录要能证明函数确定性。如果两处同时调用同一函数，就要同时满足这两个条件。只允许普通 `CREATE FUNCTION`。部署时仅插入运行归属注释，不会补写修饰符。
 

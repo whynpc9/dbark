@@ -47,6 +47,13 @@ func (m *migration) inspectView(ctx context.Context, p plan.Plan, entry plan.Ent
 		if slices.Contains(entry.Conversion.Dependencies, other.StableID) {
 			kind := strings.ToUpper(other.Kind)
 			if other.Kind == "sql_scalar_function" {
+				if p.Prerequisites == nil {
+					return out, nil
+				}
+				u, ok := p.Prerequisites.Find(other.StableID)
+				if !ok || u.Name != other.PhysicalName() || u.Kind != other.Kind {
+					return out, nil
+				}
 				kind = "FUNCTION"
 			}
 			want[objectKey{kind, other.PhysicalName()}] = true

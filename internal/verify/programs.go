@@ -16,13 +16,16 @@ func matchedPrerequisites(p plan.Plan, inventory Inventory) bool {
 	if p.Prerequisites == nil {
 		return len(inventory.Prerequisites) == 0
 	}
-	if len(inventory.Prerequisites) != len(p.Prerequisites.Units) {
+	if len(inventory.Prerequisites) == 0 || len(inventory.Prerequisites) != len(p.Prerequisites.Units) {
 		return false
 	}
+	physical := make(map[int64]bool, len(inventory.Prerequisites))
 	for _, u := range p.Prerequisites.Units {
-		if inventory.Prerequisites[u.StableID] <= 0 {
+		id := inventory.Prerequisites[u.StableID]
+		if id <= 0 || physical[id] {
 			return false
 		}
+		physical[id] = true
 	}
 	return true
 }

@@ -84,14 +84,22 @@ func draftPrereq(t *testing.T, objects ...catalog.Object) prereqCase {
 		t.Fatal("unreviewed call was not blocked", err)
 	}
 	h := func(s string) string { return artifact.SHA256([]byte(s)) }
-	f := prereqCase{inv, c, r, base, bundle.Specification{RunID: "test", BasePlanHash: base.PlanHash, InventoryHash: h("inventory"), TriageHash: h("triage"), ProfileHash: r.Profile.ID, TargetIdentity: h("target"), Namespace: c.Target.Namespace}, map[string][]byte{}}
+	f := prereqCase{inv, c, r, base, bundle.Specification{
+		RunID: "test", BasePlanHash: base.PlanHash, InventoryHash: h("inventory"), TriageHash: h("triage"),
+		ProfileHash: r.Profile.ID, TargetIdentity: h("target"), Namespace: c.Target.Namespace,
+	}, map[string][]byte{}}
 	for _, o := range base.Objects {
 		if o.Kind != "sql_scalar_function" {
 			continue
 		}
 		id := o.StableID
 		f.sql[id] = []byte("secret body " + id)
-		u := bundle.Function{Arity: 1, Deterministic: true, Conditions: disposition.Conditions{Mode: disposition.Tested, Catalog: disposition.CatalogVersion, Decisions: []string{}, Differences: []string{}}, TestSuiteHash: h("suite"), TestResultHash: h("result"), StableID: id, Kind: inventory.ScalarFunction, Name: o.PhysicalName(), Needs: []string{}, TargetSQLHash: artifact.SHA256(f.sql[id]), ReviewHash: h("review"), ApprovalHash: h("approval"), Signer: h("signer"), Approver: "operator", Method: "ed25519", ReadbackHash: h("readback")}
+		u := bundle.Function{
+			Arity: 1, Deterministic: true, StableID: id, Kind: inventory.ScalarFunction, Name: o.PhysicalName(), Needs: []string{},
+			Conditions:    disposition.Conditions{Mode: disposition.Tested, Catalog: disposition.CatalogVersion, Decisions: []string{}, Differences: []string{}},
+			TestSuiteHash: h("suite"), TestResultHash: h("result"), TargetSQLHash: artifact.SHA256(f.sql[id]),
+			ReviewHash: h("review"), ApprovalHash: h("approval"), Signer: h("signer"), Approver: "operator", Method: "ed25519", ReadbackHash: h("readback"),
+		}
 		for _, d := range o.Dependencies {
 			u.Needs = append(u.Needs, d.ObjectID)
 		}
@@ -210,7 +218,8 @@ func TestPrerequisiteRefusals(t *testing.T) {
 func TestOnlyResolvedUsesAuthorizePrerequisites(t *testing.T) {
 	fn := scalar("safe")
 	for _, dep := range []catalog.Dependency{{Kind: catalog.AmbiguousFunction, ObjectID: viewID(fn)}, {Kind: "expression"},
-		{Kind: "expression", ObjectID: viewID(fn), TargetColumn: 1}, uses(fn, 1), uses(scalar("other"), 0), {Kind: "foreign_key", ObjectID: viewID(fn)}} {
+		{Kind: "expression", ObjectID: viewID(fn), TargetColumn: 1}, uses(fn, 1), uses(scalar("other"), 0), {Kind: "foreign_key", ObjectID: viewID(fn)},
+		{Kind: "trigger_transition"}, {Kind: "trigger_transition", ObjectID: viewID(fn)}} {
 		call := checkCall(fn)
 		call.Dependencies = []catalog.Dependency{dep}
 		f := draftPrereq(t, basicTable("t"), fn, call)
@@ -309,6 +318,37 @@ func TestPrerequisiteGeneratedAndView(t *testing.T) {
 	p, err = f.build()
 	if err != nil || p.Executable || !slices.Contains(find(t, p, "t").Reasons, "column_2_function_not_deterministic") || find(t, p, "t").Bindings[0].Status != "missing_prerequisite" {
 		t.Fatal("volatile computed column accepted")
+	}
+}
+
+func TestPrerequisiteManualViewCannotDropCall(t *testing.T) {
+	fn, table := scalar("safe"), basicTable("t")
+	view := viewObject("v", "SELECT dbo.safe(i) AS i FROM dbo.t", table, fn)
+	def := sqlsyntax.FreezeViewCalls(sqlsyntax.Source{Dialect: sqlsyntax.SQLServer, SQL: "CREATE VIEW dbo.v AS SELECT dbo.safe(i) AS i FROM dbo.t"})
+	view.View = &def
+	f := draftPrereq(t, table, fn, view)
+	p, err := f.build()
+	if err != nil || !p.Executable || len(p.Views()) != 1 {
+		t.Fatal("automatic projection refused", err)
+	}
+	original := p.Views()[0]
+	f.cfg.Policy.ViewOverrides = []config.ViewOverride{{
+		SHA256: strings.Repeat("a", 64),
+		Approval: config.ViewApproval{
+			ID: original.StableID, SourceDigest: original.DefinitionDigest, Grammar: sqlsyntax.Grammar, Target: original.TargetName,
+			Dependencies: original.Conversion.Dependencies, Columns: original.Conversion.Columns,
+			Ref: "DBA-43", Reason: "replace call", TestRecord: "T-1",
+		},
+		Definition: sqlsyntax.FreezeView(sqlsyntax.Source{Dialect: sqlsyntax.PostgreSQL, SQL: `SELECT "i" FROM "MIGRATION_TARGET"."t"`}),
+	}}
+	base, err := plan.Build(f.inv, f.cfg, f.r)
+	if err != nil || base.Executable {
+		t.Fatal("manual override removed the need for a signed function")
+	}
+	f.spec.BasePlanHash = base.PlanHash
+	p, err = f.build()
+	if err != nil || p.Executable || !slices.Contains(find(t, p, "v").Reasons, "view_override_function_dependency") {
+		t.Fatal("manual override changed the approved call", err)
 	}
 }
 

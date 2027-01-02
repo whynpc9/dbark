@@ -12,12 +12,15 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
+	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/prog/bundle"
 	"github.com/whynpc9/dbark/internal/prog/deploy"
+	"github.com/whynpc9/dbark/internal/prog/difftest"
 	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
 	"github.com/whynpc9/dbark/internal/structure"
+	"github.com/whynpc9/dbark/internal/testkit"
 	"github.com/whynpc9/dbark/internal/verify"
 )
 
@@ -54,16 +57,133 @@ BEGIN
 END;
 `
 
+const prereqDisposition = `{"format_version":2,"strategy":"translate","reason":"checked integer contract","differences":[]}`
+
 func (f *programFixture) prerequisiteDraft(t *testing.T, object, body string) string {
 	t.Helper()
 	cases := []corpusCase{{"null", "call: {arguments: {x: null}}\ncovers: [$0]"}, {"positive", "call: {arguments: {x: 7}}\ncovers: [$1]"}, {"negative", "call: {arguments: {x: -1}}\ncovers: [$1]"}}
 	f.a.Write(t, object, "tests/cases.yaml", suiteText(object, f.branches(t, object), cases))
-	f.a.Write(t, object, "disposition.json", `{"format_version":2,"strategy":"translate","reason":"checked integer contract","differences":[]}`)
+	f.a.Write(t, object, "disposition.json", prereqDisposition)
 	f.a.Write(t, object, "notes.md", "self-reported-marker")
 	f.a.Write(t, object, "provenance.json", `{"format_version":1,"agent":"scripted","model":"none","skill_version":"fixture","iterations":1}`)
 	f.compile(t, object, body)
 	f.test(t, 0, object)
 	return f.review(t, object).ReviewHash
+}
+
+// Keep one real measured exception through test, item consent, release
+// signing, packaging and plan reconstruction. It must never look like
+// an unconditional equality, even if the table contains no negative key.
+func (f *programFixture) prerequisiteDifference(t *testing.T) string {
+	t.Helper()
+	body := strings.Replace(prereqSQL, "RETURN X;", "IF X < 0 THEN RETURN 0; END IF; RETURN X;", 1)
+	f.compile(t, netName, body)
+	f.test(t, 6, netName)
+	root := f.a.Workspace(t, netName)
+	raw, err := artifact.ReadPrivate(root, workspace.ResultFile("test"), 32<<20)
+	var r difftest.Report
+	if err != nil || artifact.Decode(raw, &r) != nil {
+		t.Fatal("missing private difference report")
+	}
+	i := slices.IndexFunc(r.Cases, func(c difftest.CaseResult) bool { return c.Name == "negative" })
+	if i < 0 || r.Cases[i].Difference == nil || r.Cases[i].Difference.Observation != difftest.Return {
+		t.Fatal("missing measured scalar difference")
+	}
+	f.a.Write(t, netName, "disposition.json", `{"format_version":2,"strategy":"translate","reason":"checked integer contract",
+		"differences":[{"id":"novel","description":"map negative keys","reason":"fixture","impact":"negative keys",
+		"case":"negative","observation":"return","difference_hash":"`+r.Cases[i].Difference.Hash+`"}]}`)
+	f.compile(t, netName, body)
+	f.test(t, 6, netName)
+	confirmConsent(t, f.diffRun, netName, 0, "[dbo].[fn_net]\n", "--difference", "negative")
+	f.test(t, 0, netName)
+	d := f.review(t, netName)
+	if len(d.Items) != 1 || !slices.Equal(d.Binding.ApprovedDifferences, []string{disposition.Novel}) {
+		t.Fatal("missing per-case release decision")
+	}
+	args := f.signArgs(netName, d)
+	f.operator(t, 3, args[:len(args)-2]...)
+	f.operator(t, 7, "bundle", "--prereq", "--trusted-signer", f.signer)
+	f.operator(t, 0, args...)
+	return f.run(t, 0, "bundle", "--prereq", "--trusted-signer", f.signer)["prereq_hash"].(string)
+}
+
+func prerequisitePlanArgs(dir, expected, signer string) []string {
+	return []string{"plan", "--config", "migration.yaml", "--inventory", "inv.json", "--out", dir, "--prereq", "prog/prog-plan.json", "--expected-prereq-hash", expected, "--trusted-signer", signer}
+}
+
+func (f *programFixture) rejectPrerequisiteChanges(t *testing.T, b bundle.Prerequisites, raw string) {
+	t.Helper()
+	m, h, base := f.data, b.Hash, b.BasePlanHash
+	m.cli(t, 2, "plan", "--config", "migration.yaml", "--inventory", "inv.json", "--out", "unconfirmed", "--prereq", "prog/prog-plan.json")
+	m.cli(t, 2, "plan", "--config", "migration.yaml", "--inventory", "inv.json", "--out", "detached", "--expected-prereq-hash", h)
+	for label, yaml := range map[string]string{
+		"profile":   strings.Replace(m.yaml, "/evidence/programmability/dm8/", "/evidence/dm8/gateway/", 1),
+		"namespace": strings.Replace(m.yaml, "namespace: DBARK_PROBE", "namespace: DBARK_ANOTHER", 1),
+		"exclusion": strings.Replace(m.yaml, "review independently", "different approval", 1),
+	} {
+		if yaml == m.yaml {
+			t.Fatal("fixture did not change", label)
+		}
+		writeFile(t, m.file("migration.yaml"), []byte(yaml))
+		m.cli(t, 7, prerequisitePlanArgs(label, h, f.signer)...)
+	}
+	writeFile(t, m.file("migration.yaml"), []byte(m.yaml))
+	testReport := filepath.Join(f.a.Workspace(t, netName), workspace.ResultFile("test"))
+	if err := os.Rename(testReport, m.file("withheld-test")); err != nil {
+		t.Fatal(err)
+	}
+	f.operator(t, 7, "bundle", "--prereq", "--trusted-signer", f.signer)
+	m.cli(t, 7, prerequisitePlanArgs("report-missing", h, f.signer)...)
+	if err := os.Rename(m.file("withheld-test"), testReport); err != nil {
+		t.Fatal(err)
+	}
+	approval := filepath.Join(f.a.Workspace(t, netName), workspace.ResultFile("approve"))
+	if err := os.Rename(approval, m.file("withheld")); err != nil {
+		t.Fatal(err)
+	}
+	m.cli(t, 7, prerequisitePlanArgs("approval-missing", h, f.signer)...)
+	if err := os.Rename(m.file("withheld"), approval); err != nil {
+		t.Fatal(err)
+	}
+	restoreApproval := appendTo(t, approval, " ")
+	m.cli(t, 7, prerequisitePlanArgs("approval-modified", h, f.signer)...)
+	restoreApproval()
+	m.cli(t, 7, prerequisitePlanArgs("untrusted", h, strings.Repeat("0", 64))...)
+	m.cli(t, 7, prerequisitePlanArgs("wrong", base, f.signer)...)
+	restore := appendTo(t, m.file("prog/prog-plan.json"), " ")
+	m.cli(t, 7, prerequisitePlanArgs("modified", h, f.signer)...)
+	restore()
+	// Even an authenticated file and a matching caller-supplied digest
+	// cannot substitute another program run for the actual approvals.
+	t.Run("other_program_run", func(t *testing.T) {
+		for _, entry := range m.env {
+			if secret, ok := strings.CutPrefix(entry, "KEY35="); ok {
+				t.Setenv("PREREQ_TEST_KEY", secret)
+			}
+		}
+		spec := b.Specification
+		spec.RunID += "-other"
+		other, err := bundle.New(spec, "PREREQ_TEST_KEY")
+		if err != nil {
+			t.Fatal("cannot prepare alternate manifest")
+		}
+		data, err := other.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		root, err := workspace.Open(m.file("prog"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer root.Close()
+		if err := root.SaveBundle(data); err != nil {
+			t.Fatal(err)
+		}
+		m.cli(t, 7, prerequisitePlanArgs("foreign", other.Hash, f.signer)...)
+		if err := root.SaveBundle([]byte(raw)); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestPrereqSQLServerDM8(t *testing.T) {
@@ -111,11 +231,9 @@ func TestPrereqSQLServerDM8(t *testing.T) {
 	pack := func() string {
 		return f.run(t, 0, "bundle", "--prereq", "--trusted-signer", f.signer)["prereq_hash"].(string)
 	}
-	args := func(dir, expected, signer string) []string {
-		return []string{"plan", "--config", "migration.yaml", "--inventory", "inv.json", "--out", dir, "--prereq", "prog/prog-plan.json", "--expected-prereq-hash", expected, "--trusted-signer", signer}
-	}
+	m.cli(t, 7, prerequisitePlanArgs("missing-bundle", base, f.signer)...)
 	plain := pack()
-	m.cli(t, 3, args("plain", plain, f.signer)...)
+	m.cli(t, 3, prerequisitePlanArgs("plain", plain, f.signer)...)
 	var unsatisfied plan.Plan
 	if artifact.Decode([]byte(readFile(t, m.file("plain/plan.json"))), &unsatisfied) != nil || unsatisfied.Executable || !slices.ContainsFunc(unsatisfied.Objects, func(o plan.Entry) bool {
 		return o.Name == "default_quota" && slices.Contains(o.Reasons, "dm8_default_requires_for_calculate") && slices.ContainsFunc(o.Bindings, func(b plan.Binding) bool { return b.ObjectID == id && b.Status == "missing_prerequisite" })
@@ -129,6 +247,22 @@ func TestPrereqSQLServerDM8(t *testing.T) {
 			}
 		}
 	}
+	scoped := f.prerequisiteDifference(t)
+	m.cli(t, 0, prerequisitePlanArgs("scoped", scoped, f.signer)...)
+	var scopedPlan plan.Plan
+	if artifact.Decode([]byte(readFile(t, m.file("scoped/plan.json"))), &scopedPlan) != nil || !scopedPlan.Executable ||
+		scopedPlan.Prerequisites == nil || len(scopedPlan.Prerequisites.Units) != 1 {
+		t.Fatal("missing scoped prerequisite")
+	}
+	g := scopedPlan.Prerequisites.Units[0].Conditions
+	if !g.Valid() || g.Mode != disposition.Tested || !slices.Equal(g.Differences, []string{disposition.Novel}) || len(g.Decisions) != 1 {
+		t.Fatal("approved exception was lost in the data contract")
+	}
+	restoreConsent := appendTo(t, filepath.Join(f.a.Workspace(t, netName), workspace.ConsentFile), " ")
+	m.cli(t, 7, prerequisitePlanArgs("tampered-consent", scoped, f.signer)...)
+	restoreConsent()
+	// The final migration uses an independently tested exact translation.
+	f.a.Write(t, netName, "disposition.json", prereqDisposition)
 	f.compile(t, netName, prereqSQL)
 	f.test(t, 0, netName)
 	approve(netName, f.review(t, netName).ReviewHash)
@@ -136,89 +270,35 @@ func TestPrereqSQLServerDM8(t *testing.T) {
 	raw := readFile(t, m.file("prog/prog-plan.json"))
 	m.safe(t, raw)
 	var b bundle.Prerequisites
-	if artifact.Decode([]byte(raw), &b) != nil || b.Hash != h || plain == h || !slices.Equal(b.DAG, []string{id}) || len(b.Units) != 1 || b.Units[0].Conditions.Mode != disposition.Tested || !b.Units[0].Conditions.Valid() || !b.Units[0].Deterministic || !b.Units[0].ForCalculate || b.BasePlanHash != base || pack() != h || raw != readFile(t, m.file("prog/prog-plan.json")) {
+	if artifact.Decode([]byte(raw), &b) != nil || b.Hash != h || plain == h || scoped == h || b.BasePlanHash != base ||
+		!slices.Equal(b.DAG, []string{id}) || len(b.Units) != 1 || pack() != h || raw != readFile(t, m.file("prog/prog-plan.json")) {
 		t.Fatal("unstable or overbroad prerequisites")
 	}
-	m.cli(t, 2, "plan", "--config", "migration.yaml", "--inventory", "inv.json", "--out", "unconfirmed", "--prereq", "prog/prog-plan.json")
-	m.cli(t, 2, "plan", "--config", "migration.yaml", "--inventory", "inv.json", "--out", "detached", "--expected-prereq-hash", h)
-	for label, yaml := range map[string]string{
-		"profile":   strings.Replace(m.yaml, "/evidence/programmability/dm8/", "/evidence/dm8/gateway/", 1),
-		"namespace": strings.Replace(m.yaml, "namespace: DBARK_PROBE", "namespace: DBARK_ANOTHER", 1),
-		"exclusion": strings.Replace(m.yaml, "review independently", "different approval", 1),
-	} {
-		if yaml == m.yaml {
-			t.Fatal("fixture did not change", label)
-		}
-		writeFile(t, m.file("migration.yaml"), []byte(yaml))
-		m.cli(t, 7, args(label, h, f.signer)...)
+	u := b.Units[0]
+	if !u.Conditions.Valid() || u.Conditions.Mode != disposition.Tested || !u.Deterministic || !u.ForCalculate ||
+		len(u.Conditions.Differences)+len(u.Conditions.Decisions) != 0 {
+		t.Fatal("final declaration or test decisions changed")
 	}
-	writeFile(t, m.file("migration.yaml"), []byte(m.yaml))
-	approval := filepath.Join(f.a.Workspace(t, netName), workspace.ResultFile("approve"))
-	if err := os.Rename(approval, m.file("withheld")); err != nil {
-		t.Fatal(err)
-	}
-	m.cli(t, 7, args("approval-missing", h, f.signer)...)
-	if err := os.Rename(m.file("withheld"), approval); err != nil {
-		t.Fatal(err)
-	}
-	restoreApproval := appendTo(t, approval, " ")
-	m.cli(t, 7, args("approval-modified", h, f.signer)...)
-	restoreApproval()
-	m.cli(t, 7, args("untrusted", h, strings.Repeat("0", 64))...)
-	m.cli(t, 7, args("wrong", base, f.signer)...)
-	restore := appendTo(t, m.file("prog/prog-plan.json"), " ")
-	m.cli(t, 7, args("modified", h, f.signer)...)
-	restore()
-	// Even an authenticated file and a matching caller-supplied digest
-	// cannot substitute another program run for the actual approvals.
-	t.Run("other_program_run", func(t *testing.T) {
-		for _, entry := range m.env {
-			if secret, ok := strings.CutPrefix(entry, "KEY35="); ok {
-				t.Setenv("PREREQ_TEST_KEY", secret)
-			}
-		}
-		spec := b.Specification
-		spec.RunID += "-other"
-		other, err := bundle.New(spec, "PREREQ_TEST_KEY")
-		if err != nil {
-			t.Fatal("cannot prepare alternate manifest")
-		}
-		data, err := other.Encode()
-		if err != nil {
-			t.Fatal(err)
-		}
-		root, err := workspace.Open(m.file("prog"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer root.Close()
-		if err := root.SaveBundle(data); err != nil {
-			t.Fatal(err)
-		}
-		m.cli(t, 7, args("foreign", other.Hash, f.signer)...)
-		if err := root.SaveBundle([]byte(raw)); err != nil {
-			t.Fatal(err)
-		}
-	})
-	m.cli(t, 0, args("first", h, f.signer)...)
+	f.rejectPrerequisiteChanges(t, b, raw)
+	m.cli(t, 0, prerequisitePlanArgs("first", h, f.signer)...)
 	var first plan.Plan
 	if artifact.Decode([]byte(readFile(t, m.file("first/plan.json"))), &first) != nil || !first.Executable {
 		t.Fatal("invalid first approved contract")
 	}
 	changed := strings.Replace(prereqSQL, "RETURN X;", "RETURN X + 0;", 1)
 	f.a.Write(t, netName, "target.sql", changed)
-	m.cli(t, 7, args("stale", h, f.signer)...)
+	m.cli(t, 7, prerequisitePlanArgs("stale", h, f.signer)...)
 	f.compile(t, netName, changed)
 	f.test(t, 0, netName)
 	approve(netName, f.review(t, netName).ReviewHash)
-	m.cli(t, 7, args("stale-approval", h, f.signer)...)
+	m.cli(t, 7, prerequisitePlanArgs("stale-approval", h, f.signer)...)
 	previous := h
 	h = pack()
 	if previous == h {
 		t.Fatal("changed approved content did not invalidate the manifest")
 	}
-	m.cli(t, 7, args("old-digest", previous, f.signer)...)
-	m.cli(t, 0, args("final", h, f.signer)...)
+	m.cli(t, 7, prerequisitePlanArgs("old-digest", previous, f.signer)...)
+	m.cli(t, 0, prerequisitePlanArgs("final", h, f.signer)...)
 	m.plan = plan.Plan{}
 	if artifact.Decode([]byte(readFile(t, m.file("final/plan.json"))), &m.plan) != nil || m.plan.Prerequisites == nil || m.plan.Prerequisites.Hash != h || m.plan.PlanHash == base || m.plan.PlanHash == first.PlanHash || !m.plan.Executable {
 		t.Fatal("unbound plan")
@@ -295,6 +375,60 @@ INSERT INTO DBARK_PROBE."Orders" ("id","amount","rate","quota") VALUES(22,1,0,NU
 COMMIT;`)
 	f.dm.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE."Orders" WHERE ("id" IN (20,21) AND "quota"=17) OR ("id"=22 AND "quota" IS NULL))=3`)
 	t.Log("omission, explicit DEFAULT and NULL preserved their distinct semantics")
+	// The same column shape is no proof that the approved call survived.
+	recapture := func(path string, code int) {
+		t.Helper()
+		m.cli(t, code, "capture", "--plan", "plan/plan.json", "--expected-plan-hash", m.plan.PlanHash, "--freeze-evidence", "freeze.json", "--out", path)
+	}
+	recapture("unchanged.json", 0)
+	m.db.SQL(t, `USE prog35
+GO
+ALTER VIEW dbo.v_net AS SELECT dbo.fn_total(id) AS net FROM dbo.Orders`)
+	recapture("drift.json", 7)
+}
+
+func TestPrereqPriorExclusionsSQLServerDM8(t *testing.T) {
+	prev := os.Getenv("DBARK_VERIFY_V8_ROOT")
+	if prev == "" || os.Getenv("DBARK_INTEGRATION") != "1" || os.Getenv("DBARK_DM8_INTEGRATION") != "1" {
+		t.Skip("set DBARK_VERIFY_V8_ROOT to a build from 48393ec")
+	}
+	dest := testkit.StartDM8(t)
+	dsn, ca := dest.Gateway(t)
+	m := priorFunctionExclusions(t, prev, dsn, ca)
+	ambiguous := map[string]bool{}
+	for _, o := range m.plan.Objects {
+		if o.Kind != "view" || o.Decision != plan.Excluded || o.Exclusion == nil || !o.Exclusion.Approved {
+			continue
+		}
+		for _, d := range o.Dependencies {
+			if d.Kind == catalog.AmbiguousFunction && d.ObjectID != "" {
+				ambiguous[d.ObjectID] = true
+			}
+		}
+	}
+	if m.plan.FormatVersion != plan.ViewVersion || m.plan.Prerequisites != nil || len(ambiguous) != 2 {
+		t.Fatal("missing authentic v10 exclusion of ambiguous calls")
+	}
+	m.capture(t, "capture.json", 0)
+	m.cli(t, 0, m.applyArgs("run")...)
+	m.planForResume(t)
+	m.bin = testkit.BuildTagged(t, "dbark", "dm8")
+	// New inspections retain these calls, but the old run must use v5.
+	m.cli(t, 0, "inspect", "--config", "migration.yaml", "--out", "current.json")
+	if inv, err := catalog.Read(m.file("current.json")); err != nil || inv.FormatVersion != catalog.PrereqVersion || inv.InventoryHash == m.plan.InventoryHash {
+		for _, o := range inv.Objects {
+			if o.View != nil && o.View.Failure != nil {
+				t.Log("view refusal", o.View.Failure.Reason)
+			}
+		}
+		t.Fatal("current inspection did not preserve the function calls", inv.FormatVersion, err)
+	}
+	m.cli(t, 0, "status", "--run-dir", "run")
+	m.cli(t, 0, "resume", "--run-dir", "run")
+	if r := m.verify(t, 0); r.Prerequisites != nil || r.FormatVersion != verify.FormatVersion || !r.Coverage.ExactTargetScope {
+		t.Fatal("old data scope changed on verification")
+	}
+	dest.AssertSQL(t, `NOT EXISTS(SELECT 1 FROM DBA_OBJECTS WHERE OWNER='DBARK_PROBE' AND OBJECT_TYPE IN ('FUNCTION','VIEW'))`)
 }
 
 func TestPrereqOfflineSQLServerDM8(t *testing.T) {

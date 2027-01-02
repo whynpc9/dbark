@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/progctx"
 )
 
@@ -63,7 +64,8 @@ type DM8Declaration struct {
 
 func PrerequisiteDeclaration(in Input) (DM8Declaration, bool) {
 	var d DM8Declaration
-	if in.Context.LintRules != DM8PrereqRules || len(parseDeclaration(in, nil, &d)) != 0 {
+	if in.Context.LintRules != DM8PrereqRules || in.Context.Target.Kind != inventory.ScalarFunction ||
+		in.Functions == nil || len(in.Context.Blockers) != 0 || len(parseDeclaration(in, nil, &d)) != 0 {
 		return DM8Declaration{}, false
 	}
 	return d, true
