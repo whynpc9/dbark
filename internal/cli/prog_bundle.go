@@ -28,6 +28,25 @@ func (c *progCall) signerFlags() *review.Trust {
 	return t
 }
 
+type untestedSummary struct {
+	CompiledOnly int    `json:"compiled_only"`
+	Warning      string `json:"warning,omitempty"`
+}
+
+func summarizeUntested(p deploy.Plan) (untestedSummary, string) {
+	var summary untestedSummary
+	for _, u := range p.Units {
+		if u.Conditions.Mode == disposition.CompiledOnly {
+			summary.CompiledOnly++
+		}
+	}
+	if summary.CompiledOnly == 0 {
+		return summary, ""
+	}
+	summary.Warning = disposition.Untested
+	return summary, fmt.Sprintf(". %d compiled_only (%s)", summary.CompiledOnly, summary.Warning)
+}
+
 func progBundle(c *progCall) int {
 	path := c.flags.String("config", "migration.yaml", "operator configuration")
 	trust := c.signerFlags()
@@ -59,15 +78,17 @@ func progBundle(c *progCall) int {
 	if err != nil {
 		return c.fail(err, Unsafe)
 	}
+	summary, notice := summarizeUntested(p)
 	return c.emit(struct {
+		untestedSummary
 		Status string   `json:"status"`
 		File   string   `json:"file"`
 		Hash   string   `json:"prog_plan_hash"`
 		Plan   string   `json:"plan_hash"`
 		Count  int      `json:"units"`
 		DAG    []string `json:"dag"`
-	}{"bundled", workspace.BundleFile, p.Hash, p.PlanHash, len(p.Units), p.DAG},
-		fmt.Sprintf("%d approved units, %s, prog plan hash %s", len(p.Units), workspace.BundleFile, p.Hash), OK)
+	}{summary, "bundled", workspace.BundleFile, p.Hash, p.PlanHash, len(p.Units), p.DAG},
+		fmt.Sprintf("%d approved units, %s, prog plan hash %s", len(p.Units), workspace.BundleFile, p.Hash)+notice, OK)
 }
 
 // Build from the live workspaces on both paths. Never select a subset on

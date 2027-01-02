@@ -23,24 +23,25 @@ const (
 )
 
 type statusItem struct {
-	Mode           string            `json:"verification_mode,omitempty"`
-	Warning        string            `json:"warning,omitempty"`
-	CatalogVersion int               `json:"catalog_version,omitempty"`
-	StableID       string            `json:"stable_id"`
-	Name           string            `json:"qualified_name"`
-	Kind           string            `json:"kind"`
-	Verdict        triage.Verdict    `json:"verdict"`
-	Order          int               `json:"order"`
-	State          workspace.State   `json:"state"`
-	Reason         string            `json:"reason"`
-	Queue          queue.Place       `json:"queue"`
-	Gate           string            `json:"next_gate,omitempty"`
-	Waiting        []string          `json:"waiting_for,omitempty"` // stable ids
-	Blockers       []progctx.Blocker `json:"blockers,omitempty"`
-	ClaimID        string            `json:"claim_id,omitempty"`
-	Final          string            `json:"final_status"`
-	Differences    []string          `json:"approved_differences"`
-	Pending        []string          `json:"pending"`
+	PendingStrategies []string          `json:"pending_testing_strategies,omitempty"`
+	Mode              string            `json:"verification_mode,omitempty"`
+	Warning           string            `json:"warning,omitempty"`
+	CatalogVersion    int               `json:"catalog_version,omitempty"`
+	StableID          string            `json:"stable_id"`
+	Name              string            `json:"qualified_name"`
+	Kind              string            `json:"kind"`
+	Verdict           triage.Verdict    `json:"verdict"`
+	Order             int               `json:"order"`
+	State             workspace.State   `json:"state"`
+	Reason            string            `json:"reason"`
+	Queue             queue.Place       `json:"queue"`
+	Gate              string            `json:"next_gate,omitempty"`
+	Waiting           []string          `json:"waiting_for,omitempty"` // stable ids
+	Blockers          []progctx.Blocker `json:"blockers,omitempty"`
+	ClaimID           string            `json:"claim_id,omitempty"`
+	Final             string            `json:"final_status"`
+	Differences       []string          `json:"approved_differences"`
+	Pending           []string          `json:"pending"`
 }
 
 func (c *progCall) item(v *survey, id string) statusItem {
@@ -59,6 +60,10 @@ func (c *progCall) item(v *survey, id string) statusItem {
 		i.Waiting = v.Unmet(id)
 		i.Waiting = i.Waiting[:min(len(i.Waiting), maxListed)]
 	}
+	if e.State == workspace.Compiled && e.Conditions.Mode == disposition.CompiledOnly {
+		i.Gate = "approve"
+	}
+	i.PendingStrategies = e.PendingStrategies
 	i.Blockers = e.Blockers[:min(len(e.Blockers), maxListed)]
 	return i
 }
@@ -196,13 +201,9 @@ func progStatus(c *progCall) int {
 	for _, id := range listed[:min(len(listed), *limit)] {
 		item := c.item(v, id)
 		r.Items = append(r.Items, item)
-		if item.State == workspace.Compiled && item.Reason == "test_not_run" && v.builder != nil {
-			if s, err := v.builder.peek(v.registry, v.twin, id); err == nil {
-				if grant, err := s.releaseConditions(true); err == nil && grant.Mode == disposition.CompiledOnly {
-					r.Untested = append(r.Untested, untestedConsent{id, item.Name, grant.Warning, grant.Decisions[0]})
-				}
-				s.Close()
-			}
+		g := v.Entry(id).Conditions
+		if item.State == workspace.Compiled && g.Mode == disposition.CompiledOnly && g.Valid() {
+			r.Untested = append(r.Untested, untestedConsent{id, item.Name, g.Warning, g.Decisions[0]})
 		}
 	}
 	r.Omitted = len(listed) - len(r.Items)

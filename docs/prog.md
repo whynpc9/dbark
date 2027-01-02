@@ -1,6 +1,6 @@
 # 程序迁移工作流 `dbark prog`
 
-对应 [#35](https://github.com/whynpc9/dbark/issues/35)、[#36](https://github.com/whynpc9/dbark/issues/36)、[#38](https://github.com/whynpc9/dbark/issues/38)、[#41](https://github.com/whynpc9/dbark/issues/41) 和 [#42](https://github.com/whynpc9/dbark/issues/42)，总体设计见 [#32](https://github.com/whynpc9/dbark/issues/32)。`dbark prog` 不翻译 SQL。它盘点源端程序、给编码代理准备资料，再检查代理写出的目标 SQL 能否在隔离沙箱里编译成预期的对象，以及它的结果是否与源端相同。
+对应 [#35](https://github.com/whynpc9/dbark/issues/35)、[#36](https://github.com/whynpc9/dbark/issues/36)、[#37](https://github.com/whynpc9/dbark/issues/37)、[#38](https://github.com/whynpc9/dbark/issues/38)、[#40](https://github.com/whynpc9/dbark/issues/40)、[#41](https://github.com/whynpc9/dbark/issues/41) 和 [#42](https://github.com/whynpc9/dbark/issues/42)，总体设计见 [#32](https://github.com/whynpc9/dbark/issues/32)。`dbark prog` 不翻译 SQL。它盘点源端程序、给编码代理准备资料，再检查代理写出的目标 SQL 能否在隔离沙箱里编译成预期的对象，以及它的结果是否与源端相同。
 
 当前支持 **SQL Server 标量函数和部分存储过程 → DM8**。编译、测试、逐项确认和发布批准各有独立证据。参见[过程差分测试](prog-procedures.md)和[审阅、批准与部署](prog-deploy.md)。
 
@@ -13,7 +13,7 @@
 
 ## 操作步骤
 
-前提：已有可读取的 [SQL Server → DM8 迁移计划](sqlserver-dm8-pilot.md)，并使用[含程序能力的 DM8 档案](../evidence/programmability/README.md)。计划中的程序对象本来就不可执行，所以起草时可以使用整体受阻的计划。打包和部署必须使用可执行的全量计划，另行部署的函数须在数据计划中逐项批准排除。程序引用的每张表必须在计划中为可自动迁移，名称和列类型都取自这份计划。
+前提：已有可读取的 [SQL Server → DM8 迁移计划](sqlserver-dm8-pilot.md)，并使用[含程序能力的 DM8 档案](../evidence/programmability/README.md)。计划中的程序对象本来就不可执行，所以起草时可以使用整体受阻的计划。打包和部署必须使用可执行的全量计划，另行部署的函数和过程须在数据计划中逐项批准排除。程序引用的每张表必须在计划中为可自动迁移，名称和列类型都取自这份计划。
 
 ```yaml
 programs:
@@ -141,7 +141,7 @@ prog/
 | `lint` | 源定义、结构、上下文、`target.sql`、`disposition.json`、档案编号、规则版本 |
 | `compile` | 以上全部，加沙箱登记、沙箱中的对象、它所依赖的沙箱对象 |
 | `test` | 以上全部，加 `tests/` 的全部文件、测试规则版本、执行侧、对应的测试库登记或只读授权摘要、`waivers.json`、`consents.json` 和间接依赖 |
-| `approve` | 以上全部，加双侧测试结果摘要、审批规则、差异目录版本。单侧诊断与代理自报不参与 |
+| `approve` | 已测试路径绑定上述输入和双侧结果。另行批准的仅编译路径绑定编译证明且不得有测试证据。两者都绑定验证模式、逐项确认、审批规则和目录版本 |
 | `deploy`、`verify` | 以上全部，加签名批准记录。部署还须核对程序计划、数据运行和目标账本 |
 
 重新编译被调用的函数后，调用者退回 `lint_ok`，须再次编译。源对象变化后工作区标记 `source_changed`，重新执行 `inspect`、`triage` 和 `workspace init` 才能继续，代理写的文件保留不动。`notes.md` 和 `provenance.json` 不影响状态。
@@ -165,7 +165,7 @@ dbark prog release 对象 --claim TOKEN                # 完成或放弃
 - 依赖了已排除对象的调用者仍为 `blocked`，不会被领取。排除意味着目标端没有这个对象，调用它的代码无法编译。请一并排除调用者，或修改源端后重新盘点。
 - `manual_only` 对象不会自动分配。操作员决定交给代理时，先初始化它的工作区，再用 `next 对象` 指定领取。已完成的对象也可以这样重新领取。
 - `TOKEN` 只在领取时显示一次。其他代理对已领取的对象运行 `lint`、`compile` 或 `test` 时退出 3，并看到持有者的名称、主机和时间。`context` 和 `status` 不受限制。编译或测试调用者时只读取被调用的对象，不需要它的 `TOKEN`，它正被别人领取也不影响。
-- 达到 `tested` 才算完成。只到 `compiled` 就释放的对象仍是 `ready`，会再次被领取。需要人工 `waive` 才能通过的对象也是如此，请先保持领取并联系操作员。`waive` 是人的决定，不检查领取。
+- 通常达到 `tested` 才算代理完成工作。仅编译就释放的对象仍可被再次领取。人工已单独确认“未经差分测试”且等待发布批准的对象，以及仍需批准测试策略的 `manual_only` 对象，列为 `human`，不会自动分配。需要人工 `waive` 才能通过的对象也是如此，请先保持领取并联系操作员。`waive` 是人的决定，不检查领取。
 - 无人领取的对象可以不带 `--claim` 直接操作，单人使用时不必领取。
 
 `next` 没有对象可给时，退出码说明是否值得等待：
@@ -353,7 +353,7 @@ dbark prog test 对象 --config migration.yaml --side source
 - `compile` 只比较参数默认值的有无。取值由省略该参数的用例检查。
 - 过程只在已登记的独立测试库与沙箱中运行，范围和未支持项见[过程测试](prog-procedures.md)。
 - 单侧诊断不比较结果，不能代替完整测试。
-- 沙箱编译和测试调用者时，被调用的函数只要求 `compiled`。打包部署要求全部程序依赖都在包内并且已经批准。
+- 沙箱编译和测试调用者时，被调用的函数只要求 `compiled`。打包部署要求全部程序依赖都在包内并且已经批准。按已测试路径发布的调用者不能依赖仅编译的对象。
 - DM8 只在能确定用例不会执行某处时钟调用时排除它。支持对未改写的显式参数做 `IS NULL`、`IS NOT NULL` 以及与非负整数常量的相等或不等判断，包括分支提前返回。省略的参数、其他条件和被调用函数里的时钟均按可能执行处理，部分正确译文也可能被拦截。可以改用明确的输入时间，或将需要时钟的路径放在简单的条件内。
 - DM8 的 `CHAR` 列仍按字符补齐，但程序中的 `CHAR` 变量按字节补齐。
 - 上下文超过 256 KiB 时拒绝生成，`target.sql` 上限为 1 MiB。
@@ -362,17 +362,25 @@ dbark prog test 对象 --config migration.yaml --side source
 
 ## 版本与兼容
 
-`dbark version --verbose` 列出各格式版本。工作区 `prog_workspace` 为 5，上下文 `prog_context` 为 3，状态输出 `prog_status` 为 2。清单、分诊、排除、真实样本载荷、检查报告、编译报告、沙箱登记、测试用例、豁免和测试库登记均为 1。分诊和扫描规则为 `prog_triage_v1`、`prog_secret_scan_v1`。测试规则为 `prog_difftest_v2`，只读规则为 `prog_readonly_v3`。
+`dbark version --verbose` 列出各格式版本。程序协议按阶段演进。表迁移的计划、哈希、档案和配置格式不随本次更新改变。
 
-- 只读规则 v3 允许不读取表或视图的 SQL Server 局部变量赋值，拒绝在入口函数或任何被调函数中读取 `@@` 全局变量。v1 和 v2 的授权须重新签发，相关测试和审批须重做。孪生库路径不受影响。
+| 工件 | 当前版本 | 兼容处理 |
+| --- | --- | --- |
+| 工作区 `prog_workspace` | 6 | 增加受保护的逐项决定。可读 1 至 5，下一次写入升级，同时保留领取、隐私元数据和仍有效的文件。无扫描记录时重新扫描源文件。旧程序拒绝版本 6。 |
+| 上下文 `prog_context` | 4 | 新增目录、过程签名与表写入信息。保留版本 3 的 `VARCHAR(3n)` 字节长度规则。旧上下文重新生成，按输入变化重走检查。 |
+| 沙箱登记、编译报告 | 2 | 可读取版本 1 的注册与对象记录。新登记和新增对象使用版本 2。编译报告须重新生成，不能用旧报告批准。 |
+| `prog_disposition`、`prog_difference_catalog` | 2 | 只兼容版本 1 中 `translate` 或 `reimplement` 且显式 `differences: []` 的草案。保留输入文件的原始摘要。新提议须填写理由和逐项范围。旧目录不能授权新差异。 |
+| 用例、逐项决定 | 过程 2，标量 1，`prog_consents` 1 | 按对象类型读取对应格式。逐项决定只对原策略、用例、目录和观察摘要有效。 |
+| `prog_test`、`prog_diagnosis`、`prog_status`、`prog_review`、`prog_approval` | 3 | 旧测试、审阅和批准须重做。保留执行侧及逐对象只读授权，增加过程观察、验证方式与逐项决定。批准签名域同步升级。 |
+| `prog_plan`、`prog_deployment`、`prog_report` | 2 | 绑定验证方式和逐项决定，切换清单增加 `compiled_only`。重新打包后再开始新部署。旧的在途程序部署须用原版本和原证明完成，不得替换账本或混用步骤摘要。 |
+| 数据复核 `verify` | 9 | 外层未变，新写入的可选 `programmability` 使用版本 2。按原兼容条件读取既有纯数据报告，版本 8 及更早的报告不允许带程序结论。含版本 1 程序清单的旧报告和旧证明须由原版本继续复核。 |
+| 其他 | 1 | 盘点、分诊、排除、样本、检查报告、来源自报、豁免、测试库登记和 `prog_readonly_approval` 保持原版本。 |
 
-- 工作区版本 2 增加领取记录 `holder`，版本 3 增加 `privacy` 与受控的 `samples/`。版本 4 增加审阅、批准、打包、部署和复核文件。版本 5 增加执行侧和逐对象只读授权。可读取版本 1 至 4，旧版无扫描记录时从源文件重新扫描。下一条写入命令升级清单并保留领取及仍有效的证据。旧版程序拒绝版本 5。
-- 处置声明开始参与判断，DM8 检查规则升为 `prog_lint_dm8_v3`。请重新运行检查、编译和双侧测试。状态输出版本 2 在队列中增加程序最终状态和未决项。
-- `prog_test`、`prog_diagnosis`、`prog_review`、`prog_approval` 升为 2，`prog_readonly_approval` 为 1。旧测试缺少执行侧的门禁输入，须重新双侧测试、审阅和批准。已有部署批准失效时按撤销规则从起草阶段重新检查。
-- `prog_provenance`、`prog_disposition`、`prog_difference_catalog`、`prog_plan`、`prog_deployment` 和 `prog_report` 均从版本 1 开始。未知字段、未知版本或未获批准的差异均不予采信。
-- 数据运行的 `verify` 升为 9，增加可选 `programmability`。已有数据计划和运行格式不变。继续按原兼容条件读取版本 8 及更早的复核报告，它们不能包含程序复核结论。旧版程序不能读取版本 9 或继续处理新增程序的运行。
-- **上下文**：版本 2 新增 `secret_scan` 与 `fixtures`。版本 3 把字符参数由 `VARCHAR(n CHAR)` 改为 `VARCHAR(3n)`，因为 DM8 程序中按字节计长，原来的类型会拒绝中文。已有工作区会在下一条命令中改写 `context.json`，状态退回并注明 `context_changed`，译文中的参数类型须相应修改。
-- 测试规则 `prog_difftest_v2` 逐用例检查目标端的时间依赖，并把间接调用的例程和访问的表纳入测试证据。仅测试规则变化时，原有的 `tested` 退回 `compiled`。如果检查规则也有变化，须从 `lint` 重新开始。已批准对象的任一审批输入变化都会使批准失效，状态退回 `drafting`。
+DM8 检查规则为 `prog_lint_dm8_v4`，测试规则为 `prog_difftest_v3`。保留逐用例目标时钟判断、间接例程与表依赖、单侧诊断和报告大小检查。分诊和扫描规则仍为 `prog_triage_v1`、`prog_secret_scan_v1`。只读规则为 `prog_readonly_v3`，见[逐对象授权说明](prog-readonly.md)。
+
+只读规则 v3 允许不读取表或视图的 SQL Server 局部变量赋值，拒绝在入口函数或任何被调函数中读取 `@@` 全局变量。v1 和 v2 的授权须重新签发，相关测试和审批须重做。只读规则变化不影响孪生库路径。
+
+仅测试规则变化时，原有的 `tested` 退回 `compiled`。本次上下文和检查规则也有变化，须从 `lint` 重新开始。已批准对象的任一审批输入变化都会使批准失效，状态退回 `drafting`。未知字段、未知版本和未获批准的差异不能进入部署。
 
 规则版本是各阶段的输入，规则变化会让已有状态退回。修改判断逻辑时必须同时更新规则版本。
 

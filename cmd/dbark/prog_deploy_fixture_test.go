@@ -42,10 +42,17 @@ func programSetup(t *testing.T) *programFixture {
 func programSetupSource(t *testing.T, definitions string) *programFixture {
 	t.Helper()
 	source, _, _ := strings.Cut(definitions, "CREATE PROCEDURE dbo.p_remote")
-	return programSetupObjects(t, source, 1, 5, netName, totalName)
+	return programSetupObjects(t, programSetupSpec{source: source, tables: 1, exclusions: 5, twin: true, objects: []string{netName, totalName}})
 }
 
-func programSetupObjects(t *testing.T, source string, tables, exclusions int, objects ...string) *programFixture {
+type programSetupSpec struct {
+	source             string
+	tables, exclusions int
+	twin               bool
+	objects            []string
+}
+
+func programSetupObjects(t *testing.T, spec programSetupSpec) *programFixture {
 	t.Helper()
 	if os.Getenv("DBARK_INTEGRATION") != "1" || os.Getenv("DBARK_DM8_INTEGRATION") != "1" {
 		t.Skip("run make integration-prog-deploy")
@@ -59,17 +66,23 @@ func programSetupObjects(t *testing.T, source string, tables, exclusions int, ob
 	t.Cleanup(proxy.Close)
 	dsn, ca, route := dm.GatewayWithProxy(t, proxy)
 	box, witness := dm.ProgramURLs(dsn)
-	source += `CREATE PROCEDURE dbo.p_move AS SELECT id FROM dbo.Orders
+	source := spec.source + `CREATE PROCEDURE dbo.p_move AS SELECT id FROM dbo.Orders
 GO
 CREATE PROCEDURE dbo.p_unused AS SELECT id FROM dbo.Orders
 GO
 INSERT dbo.Orders VALUES(7,80.0,0.25),(9,14,0)
 GO
 `
-	p := startProgWith(t, testkit.BuildTagged(t, "dbark", "dm8"), dsn, ca, source, twinAccount)
+	var accounts, twin string
+	if spec.twin {
+		accounts = twinAccount
+	}
+	p := startProgWith(t, testkit.BuildTagged(t, "dbark", "dm8"), dsn, ca, source, accounts)
 	d := &diffRun{dm: dm, progRun: p}
-	d.restore(t, "twin35")
-	twin := strings.Replace(strings.TrimPrefix(p.env[0], "SRC35="), "database=prog35", "database=twin35", 1)
+	if spec.twin {
+		d.restore(t, "twin35")
+		twin = strings.Replace(strings.TrimPrefix(p.env[0], "SRC35="), "database=prog35", "database=twin35", 1)
+	}
 	secret := make([]byte, 32)
 	rand.Read(secret)
 	p.env = append(p.env, "BOX35="+box, "WIT35="+witness, "TWIN35="+twin, "KEY35="+base64.StdEncoding.EncodeToString(secret))
@@ -91,14 +104,16 @@ GO
 	f.key = filepath.Join(credentials, "test.seed")
 	f.signer = artifact.SHA256(pub)
 	writeFile(t, f.key, []byte(base64.StdEncoding.EncodeToString(key.Seed())+"\n"))
-	f.approveDataPlan(t, tables, exclusions)
+	f.approveDataPlan(t, spec.tables, spec.exclusions)
 	f.run(t, 0, "inspect", "--config", "migration.yaml")
 	f.run(t, 0, "triage")
 	f.terminal(t, 0, "to confirm: ", "[dbo].[p_move]", "exclude", "dbo.p_move", "--reason", "external logic", "--move-to-app", "billing")
 	f.terminal(t, 0, "to confirm: ", "[dbo].[p_unused]", "exclude", "dbo.p_unused", "--reason", "unused in fixture")
-	f.run(t, 0, f.initArgs(objects...)...)
+	f.run(t, 0, f.initArgs(spec.objects...)...)
 	f.run(t, 0, f.config("sandbox", "init")...)
-	f.run(t, 0, f.config("twin", "init")...)
+	if spec.twin {
+		f.run(t, 0, f.config("twin", "init")...)
+	}
 	return f
 }
 

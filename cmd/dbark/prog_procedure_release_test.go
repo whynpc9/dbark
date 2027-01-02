@@ -31,7 +31,7 @@ func TestDeployProgramsProcedures(t *testing.T) {
 	adjust = strings.Replace(adjust, "Events (code int NULL)", "Events (id int NOT NULL PRIMARY KEY, code int NULL)", 1)
 	_, tail, _ := strings.Cut(procedureSource, "CREATE PROCEDURE dbo.p_commit")
 	commit, _, _ := strings.Cut(tail, "CREATE PROCEDURE dbo.p_count")
-	schema := base + adjust + `CREATE TABLE dbo.Journal (id int NOT NULL PRIMARY KEY, qty int NOT NULL)
+	schema := base + adjust + divisionSource + `CREATE TABLE dbo.Journal (id int NOT NULL PRIMARY KEY, qty int NOT NULL)
 GO
 CREATE PROCEDURE dbo.p_summary AS
 BEGIN
@@ -39,16 +39,22 @@ BEGIN
 END
 GO
 CREATE PROCEDURE dbo.p_commit` + strings.ReplaceAll(commit, "Ledger", "Journal")
-	f := programSetupObjects(t, schema, 4, 6, netName, adjusted, committed, only)
+	f := programSetupObjects(t, programSetupSpec{source: schema, tables: 4, exclusions: 7, twin: true, objects: []string{netName, adjusted, committed, only, divisionName}})
 	f.private = append(f.private, "PRIVATE_IMPACT_38")
 	f.data.private = f.private
 
+	t.Log("two independently approved differences under one catalog entry")
+	f.approveDivision(t)
 	t.Log("manual procedure, exact exception and independent testing strategy")
 	adjustCases := procedureSuite(t, f.diffRun, adjusted, procCases[0].cases)
 	adjustCases = strings.Replace(adjustCases, "[{code: 2}, {code: null}, {code: 2}, {code: 1}]",
 		"[{id: 1, code: 2}, {id: 2, code: null}, {id: 3, code: 2}, {id: 4, code: 1}]", 1)
 	f.a.Write(t, adjusted, "tests/cases.yaml", adjustCases)
 	scopedProcedureReview(t, f.diffRun, func() {
+		item := f.run(t, 0, "status", adjusted)["items"].([]any)[0].(map[string]any)
+		if item["queue"] != "human" || item["pending_testing_strategies"] == nil || item["final_status"] != deploy.Blocked {
+			t.Fatal("pending manual risk hidden from status")
+		}
 		d := f.review(t, adjusted)
 		if d.Binding.VerificationMode != "pending" || !slices.Equal(d.Test.PendingStrategies, []string{"multiple_result_sets"}) {
 			t.Fatal("incomplete testing strategy missing from review")
@@ -116,11 +122,14 @@ CREATE PROCEDURE dbo.p_commit` + strings.ReplaceAll(commit, "Ledger", "Journal")
 		f.dm.AssertSQL(t, `EXISTS(SELECT 1 FROM DBA_OBJECTS WHERE OWNER='DBARK_PROBE' AND OBJECT_NAME='`+u.Name+`' AND OBJECT_TYPE='PROCEDURE' AND STATUS='VALID')
 			AND EXISTS (SELECT 1 FROM DBARK_PROBE.DDL_STEPS WHERE STEP_ID='`+u.StableID+`' AND STEP_STATE='INTENT' AND PHYSICAL_ID IS NULL)`)
 	}
-	f.operator(t, 0, f.deployment()...)
+	if v := f.run(t, 0, f.deployment()...); v["compiled_only"] != float64(1) || v["warning"] != disposition.Untested {
+		t.Fatal("missing deployment warning")
+	}
 	f.dm.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE.DDL_STEPS S JOIN DBA_OBJECTS O ON O.OWNER='DBARK_PROBE' AND O.OBJECT_ID=S.PHYSICAL_ID
-		WHERE S.STEP_STATE='EXPECTED' AND O.OBJECT_TYPE='PROCEDURE' AND O.STATUS='VALID')=3`)
+		WHERE S.STEP_STATE='EXPECTED' AND O.OBJECT_TYPE='PROCEDURE' AND O.STATUS='VALID')=4`)
 	f.expectState(t, adjusted, "verified_after_deploy", deploy.Verified)
 	f.expectState(t, committed, "verified_after_deploy", deploy.Verified)
+	f.expectState(t, divisionName, "verified_after_deploy", deploy.Verified)
 	f.expectState(t, only, "verified_after_deploy", disposition.CompiledOnly)
 	f.checkProcedureReports(t)
 }
@@ -135,7 +144,10 @@ func (f *programFixture) signArgs(object string, d review.Document) []string {
 
 func (f *programFixture) approveUntested(t *testing.T, obj string) {
 	t.Helper()
-	f.run(t, 0, "review", obj, "--compiled-only")
+	v := f.run(t, 0, "review", obj, "--compiled-only")
+	if v["verification_mode"] != disposition.CompiledOnly || v["warning"] != disposition.Untested {
+		t.Fatal("missing review warning")
+	}
 	var d review.Document
 	root := f.a.Workspace(t, obj)
 	raw, err := artifact.ReadPrivate(root, workspace.ReviewFile, 32<<20)
@@ -149,7 +161,10 @@ func (f *programFixture) approveUntested(t *testing.T, obj string) {
 	f.operator(t, 2, append(args, "--compiled-only", "--production-readonly")...)
 	f.operator(t, 3, append(args[:len(args)-2:len(args)-2], "--compiled-only")...)
 	f.terminal(t, 2, "Type the exact item: ", d.Name+"\n", "approve", obj, "--approver", "operator", "--compiled-only")
-	f.operator(t, 0, append(args, "--compiled-only")...)
+	v = f.run(t, 0, append(args, "--compiled-only")...)
+	if v["verification_mode"] != disposition.CompiledOnly || v["warning"] != disposition.Untested {
+		t.Fatal("missing approval warning")
+	}
 	if _, err := os.Stat(filepath.Join(root, workspace.ResultFile("test"))); !os.IsNotExist(err) {
 		t.Fatal("compiled_only created test evidence")
 	}
@@ -159,10 +174,13 @@ func (f *programFixture) approveUntested(t *testing.T, obj string) {
 func (f *programFixture) procedureBundle(t *testing.T) {
 	t.Helper()
 	v := f.run(t, 0, "bundle", "--trusted-signer", f.signer)
+	if v["compiled_only"] != float64(1) || v["warning"] != disposition.Untested {
+		t.Fatal("missing bundle warning")
+	}
 	raw := []byte(readFile(t, f.data.file("prog/prog-plan.json")))
 	f.data.safe(t, string(raw))
 	p := &f.plan
-	if artifact.Decode(raw, p) != nil || p.Hash != v["prog_plan_hash"] || p.PlanHash != f.hash || p.Check(raw, p.Hash) != nil || len(p.Units) != 4 {
+	if artifact.Decode(raw, p) != nil || p.Hash != v["prog_plan_hash"] || p.PlanHash != f.hash || p.Check(raw, p.Hash) != nil || len(p.Units) != 5 {
 		t.Fatal("invalid deployment plan")
 	}
 	var leaf string
@@ -171,7 +189,8 @@ func (f *programFixture) procedureBundle(t *testing.T) {
 			leaf = u.StableID
 		}
 		if !u.Conditions.Valid() || u.Name == "p_summary" && (leaf == "" || !slices.Equal(u.Needs, []string{leaf}) || u.Conditions.Mode != disposition.CompiledOnly) ||
-			u.Name == "p_adjust" && !slices.Equal(u.Conditions.Differences, []string{"novel"}) {
+			u.Name == "p_adjust" && !slices.Equal(u.Conditions.Differences, []string{"novel"}) ||
+			u.Name == "p_divide" && (!slices.Equal(u.Conditions.Differences, []string{"integer_division"}) || len(u.Conditions.Decisions) != 2) {
 			t.Fatal("stale decision or missing deployment dependency")
 		}
 	}
@@ -210,4 +229,59 @@ func (f *programFixture) checkProcedureReports(t *testing.T) {
 	}
 	check(f.data.verify(t, 0))
 	f.data.cli(t, 0, "cleanup", "--dry-run", "--include-verify-details", "--run-dir", "run")
+}
+
+// No source twin exists in this run. The approval process receives the
+// sandbox and signing authority only, with all other endpoints absent.
+func TestDeployProgramsUntestedWithoutTwin(t *testing.T) {
+	const object, name = "dbo.p_clear", "[dbo].[p_clear]"
+	base, _, _ := strings.Cut(progSource, "CREATE FUNCTION dbo.fn_net")
+	source := base + `CREATE PROCEDURE dbo.p_clear AS BEGIN DELETE FROM dbo.Orders; END
+GO
+`
+	f := programSetupObjects(t, programSetupSpec{source: source, tables: 1, exclusions: 3, objects: []string{object}})
+	f.compile(t, object, `CREATE PROCEDURE "p_clear" AS BEGIN DELETE FROM "Orders"; END;`)
+	if _, err := os.Stat(filepath.Join(f.dir, "prog", workspace.TwinDir, "registration.json")); !os.IsNotExist(err) {
+		t.Fatal("unexpected twin registration")
+	}
+	before := f.env
+	f.env = append(slices.Clone(before), "SRC35=", "DST35=", "TWIN35=", "WIT35=")
+	confirmConsent(t, f.diffRun, object, 0, disposition.Untested+" "+name+"\n", "--compiled-only")
+	item := f.run(t, 0, "status", object)["items"].([]any)[0].(map[string]any)
+	if item["state"] != "compiled" || item["queue"] != "human" || item["next_gate"] != "approve" {
+		t.Fatal("untested decision exposed to automatic dispatch")
+	}
+	v := f.run(t, 0, "review", object, "--compiled-only")
+	h, _ := v["review_hash"].(string)
+	if !review.Digest(h) || v["warning"] != disposition.Untested {
+		t.Fatal("missing untested review")
+	}
+	f.terminal(t, 0, "Type the exact item: ", disposition.Untested+"\n"+name+"\n"+h,
+		"approve", object, "--approver", "operator", "--compiled-only")
+	f.expectState(t, object, "approved", deploy.Blocked)
+	f.run(t, 0, "bundle")
+	data := []byte(readFile(t, f.data.file("prog/prog-plan.json")))
+	if artifact.Decode(data, &f.plan) != nil || len(f.plan.Units) != 1 || f.plan.Units[0].Method != review.Interactive ||
+		f.plan.Units[0].Conditions.Warning != disposition.Untested || f.plan.Units[0].ReviewHash != h {
+		t.Fatal("untested TTY approval missing from bundle")
+	}
+	f.env = before
+	f.loadData(t)
+	f.data.verify(t, 0)
+	f.dm.Admin(t, grantPrograms)
+	f.operator(t, 0, f.deployment()...)
+	f.expectState(t, object, "verified_after_deploy", disposition.CompiledOnly)
+	// The procedure would remove all rows if approval or deployment were
+	// to invoke it. Independent full verification must still match.
+	f.dm.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE."Orders")=2
+		AND EXISTS(SELECT 1 FROM DBA_OBJECTS WHERE OWNER='DBARK_PROBE' AND OBJECT_NAME='p_clear' AND OBJECT_TYPE='PROCEDURE' AND STATUS='VALID')`)
+	r := f.data.verify(t, 0)
+	if r.Programmability == nil || len(r.Programmability.CompiledOnly) != 1 || r.Programmability.CompiledOnly[0].Final != disposition.CompiledOnly {
+		t.Fatal("untested decision lost in independent verification")
+	}
+	if _, err := os.Stat(filepath.Join(f.a.Workspace(t, object), workspace.ResultFile("test"))); !os.IsNotExist(err) {
+		t.Fatal("untested procedure acquired a test report")
+	}
+	f.a.Write(t, object, "tests/cases.yaml", "format_version: 2\n")
+	f.expectState(t, object, "drafting", deploy.Blocked)
 }

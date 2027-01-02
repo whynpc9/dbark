@@ -176,7 +176,7 @@ func (s *subject) compiledOnlyScope(p disposition.Plan) (string, bool) {
 	_, ran := s.space.Evidence["test"]
 	if !s.space.State.Reached(workspace.Compiled) || ran || s.inputs[workspace.InTests] != "" || s.inputs[workspace.InResult] != "" ||
 		s.inputs[workspace.InReadonlyApproval] != "" || s.inputs[workspace.InWaivers] != "" || len(p.Differences) != 0 || len(p.Testing) != 0 ||
-		s.inputs[workspace.InObject] == "" || s.inputs[workspace.InDependencies] == "" {
+		s.inputs[workspace.InObject] == "" || s.inputs[workspace.InDependencies] == "" || s.inputs[workspace.InTestDependencies] == "" {
 		return "", false
 	}
 	raw, err := s.space.Read(workspace.ResultFile("compile"))

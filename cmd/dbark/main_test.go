@@ -35,7 +35,7 @@ func TestCLI(t *testing.T) {
 		}
 		for name, version := range map[string]int{
 			"prog_workspace": 6, "prog_context": 4, "prog_status": 3, "prog_diagnosis": 3, "prog_samples": 1,
-			"prog_sandbox": 2, "prog_compile": 2, "prog_consents": 1,
+			"prog_sandbox": 2, "prog_compile": 2, "prog_consents": 1, "prog_scalar_case": 1, "prog_case": 2,
 			"prog_test": 3, "prog_readonly_approval": 1,
 			"prog_review": 3, "prog_approval": 3, "prog_provenance": 1, "prog_disposition": 2, "prog_difference_catalog": 2,
 			"prog_plan": 2, "prog_deployment": 2, "prog_report": 2,

@@ -103,9 +103,9 @@ integration-prog-privacy:
 integration-prog-test:
 	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -timeout=10m -v -run 'TestDifftest|TestCasesLeaveNoTrace' ./internal/prog/twin ./cmd/dbark
 
-# Procedures share a single SQL Server twin and a DM8 sandbox.
+# Run procedure mutations, mixed deployment and explicit no-twin release in series.
 integration-prog-procedures:
-	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -timeout=10m -parallel=1 -v -run '^TestProcedureSQLServerDM8$$' ./cmd/dbark
+	DBARK_INTEGRATION=1 DBARK_DM8_INTEGRATION=1 go test -tags=dm8 -mod=readonly -count=1 -timeout=10m -parallel=1 -v -run '^(TestProcedureSQLServerDM8|TestDeployProgramsProcedures|TestDeployProgramsUntestedWithoutTwin)$$' ./cmd/dbark
 
 # Real approval replay, program DDL crash recovery and full verification.
 integration-prog-deploy:

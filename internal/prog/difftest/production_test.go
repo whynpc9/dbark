@@ -1,6 +1,7 @@
 package difftest
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -86,5 +87,34 @@ func TestProductionProvenanceAndProtectedValues(t *testing.T) {
 	}
 	if _, err := c.Diagnose(t.Context(), s, TargetOnly, guarded{f, approval}); err == nil || f.calls != 0 {
 		t.Fatal("production target diagnosis")
+	}
+}
+
+type beginGuard struct {
+	guarded
+	begun bool
+}
+
+func (g *beginGuard) Begin(context.Context) error {
+	g.begun = true
+	return nil
+}
+
+func TestProtectedSourceRefusesAnyProcedureOrTableBeforeOpening(t *testing.T) {
+	for _, procedure := range []bool{false, true} {
+		c := contract()
+		c.Tables = []Table{{StableID: "relation"}}
+		if procedure {
+			c.Tables = nil
+			c.Procedure = &Procedure{}
+		}
+		s := Suite{Cases: []Case{{Name: "never", Omitted: make([]bool, len(c.Parameters))}}}
+		src := &beginGuard{guarded: guarded{&fake{ways: 1}, artifact.SHA256([]byte("decision"))}}
+		if _, err := c.Run(t.Context(), s, nil, src, &fake{}); err == nil || src.begun || src.calls != 0 {
+			t.Fatal("production execution attempted")
+		}
+		if _, err := c.Diagnose(t.Context(), s, SourceOnly, src); err == nil || src.begun || src.calls != 0 {
+			t.Fatal("production diagnosis attempted")
+		}
 	}
 }

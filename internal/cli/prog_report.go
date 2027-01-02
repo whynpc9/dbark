@@ -9,6 +9,7 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/prog/deploy"
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/queue"
 	"github.com/whynpc9/dbark/internal/prog/review"
@@ -51,6 +52,10 @@ func programOutcome(e queue.Entry) deploy.Object {
 	switch {
 	case e.Invalid:
 		o.Final, o.Pending = deploy.Blocked, []string{"invalid_files"}
+	case e.State == workspace.Compiled && e.Conditions.Mode == disposition.CompiledOnly:
+		o.Pending = []string{"compiled_only_approval_pending"}
+	case e.State == workspace.Tested && len(e.PendingStrategies) > 0:
+		o.Pending = []string{"testing_strategy_pending"}
 	case e.State == workspace.VerifiedAfterDeploy:
 		o.AfterVerification()
 	case e.State == workspace.Deployed:

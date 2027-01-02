@@ -61,11 +61,11 @@ cases:
 
 ## 处置与差异
 
-`dbark prog differences --json` 列出 SQL Server 到 DM8 的第 1 版行为差异目录。目录列出了风险和应验证的行为，不能用来推断某次迁移已经等价。无 `disposition.json` 时默认直接翻译。提供了文件就必须写完整，禁止未知字段和重复键。
+`dbark prog differences --json` 列出 SQL Server 到 DM8 的第 2 版行为差异目录。目录列出了风险和应验证的行为，不能用来推断某次迁移已经等价。无 `disposition.json` 时默认直接翻译。提供了文件就必须写完整，禁止未知字段和重复键。
 
 ```json
 {
-  "format_version": 1,
+  "format_version": 2,
   "strategy": "translate",
   "reason": "保留原过程接口",
   "differences": [],
@@ -115,4 +115,39 @@ dbark prog consent dbo.p_count --compiled-only --approver DBA --reason '未具�
 
 过程通过双端测试且没有待确认的策略时，`prog test --json` 才会返回 `release_conditions`。其中 `verification_mode` 为 `tested`，`catalog_version` 标识目录语义，`approved_difference_ids` 列出实际匹配的差异编号，`item_approval_hashes` 逐项绑定对应的人工决定。两个用例引用同一编号时编号只列一次，但各自需要独立确认。仅编译的路径须显式选择 `compiled_only`，还须核对单独的确认摘要及“未经差分测试”提示。
 
-发布前须重新核对当前证据、目录和每项决定。单侧诊断、队列的完成状态、逐项确认和 `release_conditions` 都不能授权部署。当前分支尚未接入 [#37](https://github.com/whynpc9/dbark/issues/37) 的发布审批、部署和最终切换清单，不能据此上线。
+审阅与发布仍需独立的[审批人和部署人](prog-deploy.md)。单侧诊断、队列的完成状态、`prog consent` 和 `release_conditions` 都不能授权部署。
+
+### 已测试过程
+
+```sh
+dbark prog review dbo.p_adjust --json
+dbark prog approve dbo.p_adjust --approver DBA --config migration.yaml
+```
+
+审阅包在私有工作区的 `results/review.md` 和 `results/review.json`。核对每个行为差异的作用范围、测试策略、逐项决定和覆盖缺口。缺少决定时，普通审阅可列出未决项，验证方式为 `pending`，拒绝签发批准。交互批准时，按提示逐项输入对应的用例名或风险编号，再核对对象名和完整审阅摘要。
+
+使用受限签名文件时，审批人还须从已经独立核对的审阅包中逐项取出 `item_approvals[].approval_hash`。以下示例有一项行为差异和一项测试策略，分别确认。漏项、重复或用另一份决定替换均会失败。
+
+```sh
+dbark prog approve dbo.p_adjust --approver DBA --config migration.yaml \
+  --signing-key /private/approvals/reviewer.seed \
+  --expected-review-hash "$REVIEW_SHA256" \
+  --approve-item "$DIFFERENCE_SHA256" --approve-item "$STRATEGY_SHA256"
+```
+
+批准会在原测试库和沙箱重跑完整测试，核对结果摘要、目录及每份决定。提交型过程在回放中可能再次重建表。仅在可信回放确实观察到重建、两类物理依赖摘要同时更新、所有其他审批输入和回读均一致时，才允许重新绑定。审批记录同时签署当前证据与 `rebuild` 中的原审阅摘要、原直接及间接依赖摘要。程序计划仍引用人实际核对过的原审阅摘要。其他使用同一组表的对象需重查，不能沿用重建前的授权。
+
+### 仅编译过程
+
+先按上文执行 `prog consent --compiled-only`。须在审阅和发布批准中再次明确选择此路径。
+
+```sh
+dbark prog review dbo.p_count --compiled-only --json
+dbark prog approve dbo.p_count --compiled-only --approver DBA --config migration.yaml
+```
+
+审阅包显示 **未经差分测试**。交互批准必须再次输入该措辞。使用受限签名文件时，仍须指定 `--compiled-only` 和该决定对应的 `--approve-item`。系统只连接沙箱核对登记、代码、编译、实体与依赖，不执行过程，不连接源端，不生成测试报告。`--production-readonly` 不适用于过程，也不能与 `--compiled-only` 组合。
+
+### 切换前
+
+按[打包、部署和中断恢复](prog-deploy.md#打包与部署)执行。部署只创建过程，不调用过程。`prog report` 与独立 `verify.json` 使用相同的 `programmability` 清单。已测试对象须在部署和独立复核都成功后才可列为 `migrated_verified`，并附实际批准的差异编号。仅编译对象的最终状态始终不能升级为 `migrated_verified`，部署及复核完成后另列于 `programmability.compiled_only`。`verified_after_deploy` 表示部署和目录已核实，不代表所有对象都经过差分测试。

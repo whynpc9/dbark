@@ -65,13 +65,13 @@ func (d Diagnosis) Complete() bool { return d.Status == "diagnosed" }
 // rollback of a full test. Accepted waivers belong to a verdict, so they have
 // no say here.
 func (c *Contract) Diagnose(ctx context.Context, s Suite, name string, side Side) (Diagnosis, error) {
-	d := Diagnosis{FormatVersion: DiagnosisVersion, Kind: "single_side_diagnosis", Status: "diagnosis_incomplete", Rules: Rules, StableID: c.StableID, Side: name,
-		SourceSHA256: c.Outline.SourceSHA256, SuiteHash: s.Hash, Withheld: c.Private, Cases: []Diagnosed{}, Findings: s.Findings, Coverage: c.coverage(s.Cases, nil)}
-	d.Coverage.Basis = SingleSide
 	protect, _ := side.(protectedSource)
 	if protect != nil && (name != SourceOnly || c.Procedure != nil || len(c.Tables) != 0 || protect.ReadonlyApprovalHash() == "") {
 		return Diagnosis{}, artifact.ErrInvalid
 	}
+	d := Diagnosis{FormatVersion: DiagnosisVersion, Kind: "single_side_diagnosis", Status: "diagnosis_incomplete", Rules: Rules, StableID: c.StableID, Side: name,
+		SourceSHA256: c.Outline.SourceSHA256, SuiteHash: s.Hash, Withheld: c.Private, Cases: []Diagnosed{}, Findings: s.Findings, Coverage: c.coverage(s.Cases, nil)}
+	d.Coverage.Basis = SingleSide
 	if name == SourceOnly {
 		d.SourceSide, d.Twin = SourceTwin, c.Twin
 		if protect != nil {

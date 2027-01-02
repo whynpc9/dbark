@@ -20,6 +20,20 @@ import (
 	"github.com/whynpc9/dbark/internal/prog/workspace"
 )
 
+// Keep the untested warning visible even when an operator reads only
+// command output, without exposing any part of the private review.
+type verificationMode struct {
+	Mode    string `json:"verification_mode"`
+	Warning string `json:"warning,omitempty"`
+}
+
+func (v verificationMode) String() string {
+	if v.Warning != "" {
+		return v.Mode + " (" + v.Warning + ")"
+	}
+	return v.Mode
+}
+
 func progReview(c *progCall) int {
 	untested := c.flags.Bool("compiled-only", false, "review an explicitly accepted untested compile (未经差分测试)")
 	if !c.parse(1, 1) {
@@ -41,15 +55,17 @@ func progReview(c *progCall) int {
 	if err != nil {
 		return c.fail(err, Unsafe)
 	}
+	mode := verificationMode{d.Binding.VerificationMode, d.Binding.Warning}
 	return c.emit(struct {
 		stateResult
+		verificationMode
 		Hash     string `json:"review_hash"`
 		JSON     string `json:"json_file"`
 		Markdown string `json:"markdown_file"`
 		Origin   string `json:"provenance"`
 		Format   string `json:"provenance_format"`
-	}{s.state("review_ready"), d.ReviewHash, workspace.ReviewFile, workspace.ReviewMD, d.Audit.Origin, d.Audit.Format},
-		fmt.Sprintf("%s %s, review hash %s", workspace.ReviewFile, workspace.ReviewMD, d.ReviewHash), OK)
+	}{s.state("review_ready"), mode, d.ReviewHash, workspace.ReviewFile, workspace.ReviewMD, d.Audit.Origin, d.Audit.Format},
+		fmt.Sprintf("%s %s, %s, review hash %s", workspace.ReviewFile, workspace.ReviewMD, mode, d.ReviewHash), OK)
 }
 
 // Only review reads the agent's audit files. An approval never depends on
@@ -263,6 +279,8 @@ func (s *subject) checkReview(d review.Document) (review.Document, error) {
 func (s *subject) releaseable(d review.Document) error {
 	g := d.Binding.Conditions()
 	if !g.Valid() || len(s.context.Blockers) != 0 ||
+		!review.Digest(s.inputs[workspace.InObject]) || !review.Digest(s.inputs[workspace.InDependencies]) ||
+		!review.Digest(s.inputs[workspace.InTestDependencies]) ||
 		s.space.Verdict.Verdict != triage.Eligible && s.space.Verdict.Verdict != triage.ManualOnly ||
 		!s.root.Inventory.Complete || s.registry == nil ||
 		s.registry.Migration != d.Namespace || s.registry.ProfileID != s.root.ProfileID ||

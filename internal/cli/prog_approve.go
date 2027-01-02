@@ -127,14 +127,16 @@ func progApprove(c *progCall) int {
 	if err != nil {
 		return c.fail(err, Unsafe)
 	}
+	mode := verificationMode{r.VerificationMode, r.Warning}
 	return c.emit(struct {
 		stateResult
+		verificationMode
 		Hash   string `json:"review_hash"`
 		Signer string `json:"signer_sha256"`
 		Method string `json:"method"`
 		File   string `json:"approval_file"`
-	}{s.state("approved"), d.ReviewHash, r.SignerID(), method, workspace.ResultFile("approve")},
-		fmt.Sprintf("approved %s, signer %s", s.space.StableID, r.SignerID()), OK)
+	}{s.state("approved"), mode, d.ReviewHash, r.SignerID(), method, workspace.ResultFile("approve")},
+		fmt.Sprintf("approved %s, %s, signer %s", s.space.StableID, mode, r.SignerID()), OK)
 }
 
 func (c *progCall) approvalInput(expected string, production, untested bool) (*subject, review.Document, int) {
