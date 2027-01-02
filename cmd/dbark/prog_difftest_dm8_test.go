@@ -140,7 +140,7 @@ func suiteText(object string, ids []string, cases []corpusCase, without ...strin
 }
 
 // Every wrong translation compiles, and none of them reaches tested.
-func TestProgCorpusSQLServerDM8(t *testing.T) {
+func TestDifftestCorpusSQLServerDM8(t *testing.T) {
 	source := corpusTables
 	for _, o := range corpus {
 		source += o.source + "\nGO\n"
@@ -297,7 +297,7 @@ func (d *diffRun) header(t *testing.T, object string) string {
 
 // Values of every type survive both servers, and nothing but the registered
 // twin, the compiled texts and a person's decision lets a suite pass.
-func TestProgTestGatesSQLServerDM8(t *testing.T) {
+func TestDifftestGatesSQLServerDM8(t *testing.T) {
 	d := startDiff(t, ageSource+typesSource()+`CREATE TABLE dbo.Filled (id int NOT NULL PRIMARY KEY)
 GO
 INSERT dbo.Filled VALUES (1)

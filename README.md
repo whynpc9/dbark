@@ -264,7 +264,7 @@ bin/adapter-probe --target oceanbase_mysql --disposable-loopback --dsn-env OB_PR
 
 ## 程序迁移工作流
 
-`dbark prog` 盘点 SQL Server 的存储过程、函数和触发器，判断哪些可以交给编码代理，并检查代理写出的目标 SQL。当前只有标量函数能走到 DM8 沙箱编译。多个代理可以用 `prog next` 分头领取对象，中断后用 `prog status` 接着做。编译通过不代表结果与源端一致，结果测试、审批和部署尚未实现。[步骤、文件格式与限制](docs/prog.md)
+`dbark prog` 盘点 SQL Server 的存储过程、函数和触发器，判断哪些可以交给编码代理，并检查代理写出的目标 SQL。当前只有标量函数能走到 DM8 沙箱编译，并与操作员提供的源端测试库逐用例对比结果。多个代理可以用 `prog next` 分头领取对象，中断后用 `prog status` 接着做。审批和部署尚未实现。[步骤、文件格式与限制](docs/prog.md)
 
 ## 视图转换与验收
 
@@ -337,6 +337,7 @@ make integration-views       # 视图绑定、人工覆盖、预检、发布恢�
 make integration-prog        # 程序盘点、分诊、静态检查、沙箱编译与清理
 make integration-prog-queue  # 两个代理共用一个沙箱时的领取、等待与崩溃恢复
 make integration-prog-privacy # 程序密钥扫描、敏感工作区加密样本与越界语料沙箱拒绝
+make integration-prog-test   # 标量函数差分测试、错误译文语料和测试门禁
 make integration-structure   # 整数键、约束、生成列、外键恢复与结构篡改
 make integration-generators  # 自增值、序列预留、续接中断和首次插入
 make integration-ownership   # 控制器失锁、所有权和 DDL 中断恢复
