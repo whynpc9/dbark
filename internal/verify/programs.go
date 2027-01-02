@@ -44,7 +44,7 @@ func begin(ctx context.Context, dir, env string, run load.Run, b load.Binding, p
 		return stored, dst.BeginVerification(ctx, b)
 	}
 	target, ok := dst.(programTarget)
-	if !ok || request.Plan.Validate(b, p) != nil || stored != nil && request.Plan.Hash != stored.Plan.Hash || request.Load == nil || request.Observed == nil || request.Check == nil {
+	if !ok || request.Plan.Validate(b, p) != nil || stored != nil && request.Plan.Hash != stored.Plan.Hash || request.Load == nil || request.Started == nil || request.Observed == nil || request.Check == nil {
 		return nil, artifact.ErrInvalid
 	}
 	if err := request.Check(); err != nil {

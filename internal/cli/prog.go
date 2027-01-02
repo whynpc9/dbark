@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/prog/deploy"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/lint"
@@ -41,6 +42,9 @@ var progCommands = map[string]struct {
 	"compile":          {"OBJECT --config FILE", progCompile},
 	"approve":          {"OBJECT --approver NAME [--config FILE] [--signing-key FILE --expected-review-hash SHA256]", progApprove},
 	"review":           {"OBJECT", progReview},
+	"bundle":           {"[--config FILE] [--trusted-signer SHA256 ...]", progBundle},
+	"deploy":           {"--run-dir DIR --expected-prog-plan-hash SHA256 [--trusted-signer SHA256 ...] [--config FILE] [--package DIR | --plan FILE --capture FILE --freeze-evidence FILE]", progDeploy},
+	"report":           {"", progReport},
 	"test":             {"OBJECT --config FILE [--side source|target|both]", progTest},
 	"waive":            {"OBJECT (--branch ID | --nondeterministic CASE) --reason TEXT", progWaive},
 	"twin init":        {"--config FILE", progTwinInit},
@@ -51,7 +55,7 @@ var progCommands = map[string]struct {
 	"status":           {"[OBJECT ...] [--limit N]", progStatus},
 }
 
-const progUsage = "usage: dbark prog inspect | triage | exclude | workspace init | workspace sample | context | lint | compile | test | review | approve | waive | twin init | sandbox init | sandbox cleanup | next | release | status [--dir DIR] [--wait DURATION] [--json]"
+const progUsage = "usage: dbark prog inspect | triage | exclude | workspace init | workspace sample | context | lint | compile | test | review | approve | bundle | deploy | report | waive | twin init | sandbox init | sandbox cleanup | next | release | status [--dir DIR] [--wait DURATION] [--json]"
 
 // progCall is one invocation: its streams, common flags and object names.
 type progCall struct {
@@ -114,7 +118,12 @@ func (c *progCall) parse(min, max int) bool {
 }
 
 func (c *progCall) misuse() int {
-	fmt.Fprintf(c.stderr, "usage: dbark prog %s %s [--claim TOKEN] [--wait DURATION] [--dir DIR] [--json]\n", c.name, c.usage)
+	claim := " [--claim TOKEN]"
+	switch c.name {
+	case "approve", "bundle", "deploy", "report":
+		claim = ""
+	}
+	fmt.Fprintf(c.stderr, "usage: dbark prog %s %s%s [--wait DURATION] [--dir DIR] [--json]\n", c.name, c.usage, claim)
 	return Usage
 }
 
@@ -142,6 +151,7 @@ func (c *progCall) fail(err error, fallback int) int {
 		err  error
 		code int
 	}{
+		{deploy.ErrEmpty, Blocked}, {deploy.ErrDependency, Blocked}, {deploy.ErrNotReady, Blocked}, {deploy.ErrPrivilege, Blocked}, {deploy.ErrConflict, Unsafe}, {deploy.ErrAbsent, Recoverable},
 		{workspace.ErrAmbiguous, Usage}, {workspace.ErrNotInspected, Blocked}, {workspace.ErrNotTriaged, Blocked}, {workspace.ErrNotBound, Blocked},
 		{workspace.ErrTooLarge, fallback},
 		{workspace.ErrNoWorkspace, Blocked}, {workspace.ErrStale, Blocked}, {workspace.ErrSensitivePermissions, Unsafe}, {progctx.ErrTooLarge, Blocked}, {inventory.ErrUnsupportedSource, Blocked},

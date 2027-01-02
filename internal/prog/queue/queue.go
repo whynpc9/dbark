@@ -39,6 +39,8 @@ type Entry struct {
 	Reason    string
 	Blockers  []progctx.Blocker
 	Holder    *workspace.Holder
+	// Optional decision and deployment references for the cutover listing.
+	ReviewHash, DeploymentRun, DeploymentPlan string
 }
 
 type Queue struct {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/config"
+	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/review"
 	"github.com/whynpc9/dbark/internal/prog/sandbox"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
@@ -22,13 +23,16 @@ func progApprove(c *progCall) int {
 	name := c.flags.String("approver", "", "approver identity")
 	keyFile := c.flags.String("signing-key", "", "absolute path of the private signing seed")
 	expected := c.flags.String("expected-review-hash", "", "independently reviewed digest")
-	if !c.parse(1, 1) || *path == "" || !review.Name(*name) || (*keyFile != "" || *expected != "") && !review.Digest(*expected) {
+	if !c.parse(1, 1) || c.claim != "" || *path == "" || !review.Name(*name) || (*keyFile != "" || *expected != "") && !review.Digest(*expected) {
 		return c.misuse()
 	}
 	prompt, ok := c.stderr.(*os.File)
 	if *keyFile == "" && (!ok || c.stdin == nil || !term.IsTerminal(c.stdin.Fd()) || !term.IsTerminal(prompt.Fd())) {
 		fmt.Fprintln(c.stderr, "approval needs a terminal or a restricted signing key and the reviewed digest")
 		return Usage
+	}
+	if err := c.lock(locks.Sandbox, locks.Exclusive); err != nil {
+		return c.fail(err, Unsafe)
 	}
 	s, err := c.open(c.objects[0])
 	if err != nil {

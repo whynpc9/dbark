@@ -20,6 +20,8 @@ import (
 
 // Files at the top of the prog directory.
 const (
+	BundleFile    = "prog-plan.json"
+	ReportFile    = "prog-report.json"
 	RootFile      = "prog.json"
 	InventoryFile = "prog-inventory.json"
 	TriageFile    = "prog-triage.json"
@@ -37,7 +39,7 @@ const (
 var profileFiles = []string{ProfileFile, "profile/evidence.json", "profile/functions.json"}
 
 func rootOwned(file string) bool {
-	return slices.Contains([]string{InventoryFile, TriageFile, ExclusionFile, PlanFile, DDLFile}, file) || slices.Contains(profileFiles, file)
+	return slices.Contains([]string{InventoryFile, TriageFile, ExclusionFile, PlanFile, DDLFile, BundleFile, ReportFile}, file) || slices.Contains(profileFiles, file)
 }
 
 var (

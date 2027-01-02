@@ -238,7 +238,7 @@ func (s *sealed) noStrangers(owned func(string) bool) error {
 }
 
 // reservedNames must keep their spelling in every directory.
-var reservedNames = []string{RootFile, MetaFile, InventoryFile, TriageFile, ExclusionFile, PlanFile, DDLFile, ProfileFile, "plan", "profile", "sandbox", "twin",
+var reservedNames = []string{RootFile, BundleFile, ReportFile, MetaFile, InventoryFile, TriageFile, ExclusionFile, PlanFile, DDLFile, ProfileFile, "plan", "profile", "sandbox", "twin",
 	SourceFile, OutlineFile, ContextFile, WaiverFile, TargetFile, DispositionFile, NotesFile, ProvenanceFile, "tests", "results", "samples"}
 
 // ownedDirs hold nothing but files written by dbark.

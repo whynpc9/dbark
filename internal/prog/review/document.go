@@ -50,8 +50,12 @@ func SelfReport(notes, raw []byte) Audit {
 // Safety carries locations only, never matched text. The source scanner can
 // populate this alongside the context without changing the decision format.
 type Safety struct {
-	Sensitive bool           `json:"sensitive"`
-	Findings  []lint.Finding `json:"secret_findings"`
+	Sensitive      bool           `json:"sensitive"`
+	FixtureMode    string         `json:"fixture_mode"`
+	ScanStatus     string         `json:"secret_scan_status"`
+	SampleApproval string         `json:"sample_approval"`
+	Notices        []string       `json:"notices"`
+	Findings       []lint.Finding `json:"secret_findings"`
 }
 
 type Document struct {
@@ -88,6 +92,9 @@ func (d *Document) Summarize() error {
 	}
 	if a := d.Context.Target.Returns; a != nil {
 		d.Risks = append(d.Risks, a.Behavior...)
+	}
+	if d.Safety.ScanStatus == "not_run" {
+		d.Risks = append(d.Risks, "secret_scan_not_run")
 	}
 	if d.Safety.Sensitive {
 		d.Risks = append(d.Risks, "sensitive_workspace")

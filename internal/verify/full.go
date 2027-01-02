@@ -93,6 +93,9 @@ func Execute(ctx context.Context, dir string, run load.Run, c config.Config, src
 		return Report{}, err
 	}
 	if opts.Deployment != nil {
+		if err := opts.Deployment.Started(); err != nil {
+			return report, err
+		}
 		if err := dst.(programTarget).InstallPrograms(ctx, binding, src.Plan, opts.Deployment, func() error { return src.CheckSource(ctx) }); err != nil {
 			report.Unverified = append(report.Unverified, "program_deployment_incomplete")
 			return report, errors.Join(err, report.publish(dir, c.Security.EncryptionKeyEnv))

@@ -24,6 +24,7 @@ type Request struct {
 	Plan     Plan
 	Load     func(Unit) ([]byte, error)
 	Check    func() error
+	Started  func() error
 	Observed func(Unit, int64) error
 }
 

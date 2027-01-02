@@ -1,0 +1,173 @@
+package cli
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/whynpc9/dbark/internal/artifact"
+	"github.com/whynpc9/dbark/internal/config"
+	"github.com/whynpc9/dbark/internal/prog/deploy"
+	"github.com/whynpc9/dbark/internal/prog/locks"
+	"github.com/whynpc9/dbark/internal/prog/queue"
+	"github.com/whynpc9/dbark/internal/prog/review"
+	"github.com/whynpc9/dbark/internal/prog/sandbox"
+	"github.com/whynpc9/dbark/internal/prog/triage"
+	"github.com/whynpc9/dbark/internal/prog/workspace"
+)
+
+func (c *progCall) signerFlags() *review.Trust {
+	t := &review.Trust{}
+	c.flags.Func("trusted-signer", "SHA-256 of a trusted Ed25519 public key, repeatable", func(v string) error {
+		if !review.Digest(v) {
+			return artifact.ErrInvalid
+		}
+		t.Signers = append(t.Signers, v)
+		return nil
+	})
+	return t
+}
+
+func progBundle(c *progCall) int {
+	path := c.flags.String("config", "migration.yaml", "operator configuration")
+	trust := c.signerFlags()
+	if !c.parse(0, 0) || c.claim != "" || *path == "" {
+		return c.misuse()
+	}
+	cfg, err := config.LoadOffline(*path)
+	if err != nil {
+		fmt.Fprintln(c.stderr, err)
+		return Usage
+	}
+	trust.KeyEnv = cfg.Security.EncryptionKeyEnv
+	root, err := c.openRoot(locks.Exclusive)
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	defer root.Close()
+	p, err := c.assemble(root, *trust)
+	if err == nil && (p.Namespace != cfg.Target.Namespace || cfg.Target.Kind != "dm8") {
+		err = artifact.ErrInvalid
+	}
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	raw, err := p.Encode()
+	if err == nil {
+		err = root.SaveBundle(raw)
+	}
+	if err != nil {
+		return c.fail(err, Unsafe)
+	}
+	return c.emit(struct {
+		Status string   `json:"status"`
+		File   string   `json:"file"`
+		Hash   string   `json:"prog_plan_hash"`
+		Plan   string   `json:"plan_hash"`
+		Count  int      `json:"units"`
+		DAG    []string `json:"dag"`
+	}{"bundled", workspace.BundleFile, p.Hash, p.PlanHash, len(p.Units), p.DAG},
+		fmt.Sprintf("%d approved units, %s, prog plan hash %s", len(p.Units), workspace.BundleFile, p.Hash), OK)
+}
+
+// Build from the live workspaces on both paths. Never select a subset on
+// the authority of the plan file supplied to deploy.
+func (c *progCall) assemble(root *workspace.Root, trust review.Trust) (deploy.Plan, error) {
+	v, err := c.survey(root)
+	if err != nil {
+		return deploy.Plan{}, err
+	}
+	if v.builder == nil {
+		return deploy.Plan{}, workspace.ErrNotBound
+	}
+	if v.registry == nil {
+		return deploy.Plan{}, sandbox.ErrNotAdmitted
+	}
+	if !root.Inventory.Complete || len(v.In(queue.Invalid)) != 0 {
+		return deploy.Plan{}, artifact.ErrInvalid
+	}
+	id := v.registry.Identity
+	target, err := artifact.Hash([]string{id.Kind, id.Database, id.Permanent, id.Incarnation})
+	if err != nil {
+		return deploy.Plan{}, err
+	}
+	contract := deploy.Contract{FormatVersion: deploy.PlanVersion, Phase: deploy.AfterFull, RunID: root.RunID,
+		PlanHash: root.PlanHash, InventoryHash: root.Triage.InventoryHash, TriageHash: root.Triage.TriageHash,
+		ProfileHash: root.ProfileID, Namespace: v.registry.Migration, TargetIdentity: target}
+	for _, item := range root.Triage.Items {
+		e := v.Entry(item.StableID)
+		o := programObject(item)
+		if e.Workspace && e.Verdict == triage.Eligible && (e.State.Reached(workspace.Approved) || e.State == workspace.Drafting && e.Holder == nil) {
+			s, err := c.openIn(v.builder, item.StableID)
+			if err != nil {
+				return deploy.Plan{}, err
+			}
+			if s.space.State.Reached(workspace.Approved) {
+				u, err := s.approvedUnit(&trust)
+				if err != nil {
+					s.Close()
+					return deploy.Plan{}, err
+				}
+				o.ReviewHash = u.ReviewHash
+				o.Pending = []string{"deployment_pending"}
+				contract.Units = append(contract.Units, u)
+			}
+			s.Close()
+		}
+		contract.Objects = append(contract.Objects, o)
+	}
+	return deploy.Build(contract, v.builder.plan)
+}
+
+func programObject(item triage.Item) deploy.Object {
+	o := deploy.Object{StableID: item.StableID, Kind: item.Kind, Final: deploy.Blocked, Differences: []string{}, Pending: []string{"approval_pending"}}
+	switch item.Verdict {
+	case triage.Excluded:
+		o.Pending = []string{}
+		o.Final = deploy.Excluded
+		if slices.Contains(item.Reasons, "move_to_app") {
+			o.Final = deploy.Moved
+		}
+	case triage.Blocked, triage.ManualOnly:
+		o.Pending = []string{string(item.Verdict)}
+	}
+	return o
+}
+
+// An offline status can validate the signature but cannot establish its
+// trust anchor. Bundle and deploy always supply the independent allowlist.
+func (s *subject) approvedUnit(trust *review.Trust) (deploy.Unit, error) {
+	var u deploy.Unit
+	var r review.Record
+	if !s.space.State.Reached(workspace.Approved) || s.space.Result("approve", &r) != nil {
+		return u, artifact.ErrInvalid
+	}
+	d, err := s.reviewDocument(false)
+	if err != nil || s.tested(d) != nil {
+		return u, artifact.ErrInvalid
+	}
+	if trust == nil {
+		err = r.Check(d.Binding)
+	} else {
+		err = trust.Verify(r, d.Binding)
+	}
+	if err != nil {
+		return u, err
+	}
+	back := *d.Compile.Readback
+	back.Dependencies = slices.Clone(back.Dependencies)
+	for i, dep := range back.Dependencies {
+		if dep.Namespace != s.registry.Identity.Namespace {
+			return u, artifact.ErrInvalid
+		}
+		back.Dependencies[i].Namespace = s.registry.Migration
+	}
+	h, err := sandbox.ReadbackHash(back)
+	if err != nil {
+		return u, err
+	}
+	needs := append([]string{}, s.space.Verdict.Needs...)
+	slices.Sort(needs)
+	return deploy.Unit{StableID: r.StableID, Kind: s.space.Kind, Name: d.Context.Target.Name, Needs: needs,
+		TargetSQLHash: r.TargetSQLHash, ReviewHash: d.ReviewHash, ApprovalHash: s.inputs[workspace.InApproval],
+		Signer: r.SignerID(), Approver: r.Approver, Method: r.Method, ReadbackHash: h}, nil
+}

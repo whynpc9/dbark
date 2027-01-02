@@ -52,7 +52,7 @@ func progReview(c *progCall) int {
 // whether those files exist, parse, or have changed since the review.
 func (s *subject) reviewDocument(audit bool) (review.Document, error) {
 	d := review.Document{Name: s.space.QualifiedName, Namespace: s.builder.plan.Target.Namespace, Context: s.context,
-		Target: string(s.target), Tests: map[string]string{}, Waivers: difftest.Waivers{}, Safety: review.Safety{Findings: []lint.Finding{}}}
+		Target: string(s.target), Tests: map[string]string{}, Waivers: difftest.Waivers{}, Safety: s.reviewSafety()}
 	if s.oversize {
 		return d, workspace.ErrTooLarge
 	}
@@ -103,6 +103,13 @@ func (s *subject) reviewDocument(audit bool) (review.Document, error) {
 		err = d.Summarize()
 	}
 	return d, err
+}
+
+// Keep review privacy separate from the contents of fixtures. Only
+// summaries and locations belong here, never samples or scanner matches.
+func (s *subject) reviewSafety() review.Safety {
+	return review.Safety{FixtureMode: "synthetic", ScanStatus: "not_run", SampleApproval: "none", Findings: []lint.Finding{},
+		Notices: []string{"未运行凭据扫描。请人工检查源码、用例和诊断信息，勿将审阅包交给未获授权的人员。"}}
 }
 
 // Only display reports for the current inputs. Stale successes must never
@@ -202,7 +209,7 @@ func (s *subject) tested(d review.Document) error {
 		d.Compile.Readback == nil || !d.Compile.Readback.Valid ||
 		!sandbox.Matches(s.context, s.registry.Identity.Namespace, *d.Compile.Readback) ||
 		d.Test == nil || !d.Test.Passed() || len(d.Test.Findings) > 0 || len(d.Test.Reasons) > 0 ||
-		d.Test.Coverage.Basis != difftest.Declared || d.Test.Coverage.Status != "complete" || len(d.Test.Coverage.Uncovered) > 0 ||
+		d.Test.Coverage.Basis != difftest.Declared || d.Test.Coverage.Status != "complete" && d.Test.Coverage.Status != "waived" || len(d.Test.Coverage.Uncovered) > 0 ||
 		len(d.Test.Cases) == 0 || d.Test.Counts[string(difftest.Equal)] != len(d.Test.Cases) ||
 		slices.ContainsFunc(d.Test.Cases, func(k difftest.CaseResult) bool { return k.Verdict != difftest.Equal }) {
 		return artifact.ErrInvalid
