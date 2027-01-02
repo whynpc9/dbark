@@ -25,25 +25,26 @@ type local struct {
 }
 
 type parser struct {
-	in     Input
-	toks   []token
-	i      int
-	found  []Finding
-	scopes []map[string]local
-	query  *query
-	pend   []pending // names waiting for the end of the outermost query
-	loops  int
-	nest   int
-	catch  int         // inside an exception handler
-	clocks *clockPaths // optional analysis for differential tests
-	guard  *clockGuard // conditions required to reach the current statement
+	transitions triggerScope
+	in          Input
+	toks        []token
+	i           int
+	found       []Finding
+	scopes      []map[string]local
+	query       *query
+	pend        []pending // names waiting for the end of the outermost query
+	loops       int
+	nest        int
+	catch       int         // inside an exception handler
+	clocks      *clockPaths // optional analysis for differential tests
+	guard       *clockGuard // conditions required to reach the current statement
 }
 
 func dm8Lint(in Input) []Finding { return dm8Parse(in, nil) }
 
 func dm8Parse(in Input, clocks *clockPaths) (out []Finding) {
-	l := &lexer{s: string(in.SQL)}
 	p := &parser{in: in, clocks: clocks}
+	l := &lexer{s: string(in.SQL), trigger: p.trigger()}
 	defer func() {
 		if v := recover(); v != nil {
 			if _, ok := v.(stop); !ok {
@@ -158,6 +159,8 @@ func (p *parser) file() {
 	kind := "FUNCTION"
 	if p.procedure() {
 		kind = "PROCEDURE"
+	} else if p.trigger() {
+		kind = "TRIGGER"
 	}
 	first := p.peek()
 	if first.kind == eof {
@@ -196,6 +199,10 @@ func (p *parser) routineBody() {
 		p.report(name, "unplanned_object", "the planned name is "+target.Quoted)
 	}
 	p.scopes = []map[string]local{{}}
+	if p.trigger() {
+		p.triggerBody()
+		return
+	}
 	p.parameters(target)
 	if !p.procedure() {
 		if !p.accept("RETURN", "RETURNS") {
@@ -548,11 +555,15 @@ func (p *parser) skip() {
 
 func (p *parser) statement() bool {
 	t := p.peek()
+	if (p.trigger() || p.procedure()) && t.is("INSERT", "UPDATE", "DELETE") {
+		p.write()
+		return false
+	}
+	if p.trigger() && t.is("RETURN") {
+		p.fail(t, "trigger_return", "a trigger cannot return a value")
+	}
 	if p.procedure() {
 		switch {
-		case t.is("INSERT", "UPDATE", "DELETE"):
-			p.write()
-			return false
 		case t.is("COMMIT", "ROLLBACK"):
 			p.next()
 			p.expect(";")
