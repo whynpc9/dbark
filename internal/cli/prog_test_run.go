@@ -55,7 +55,7 @@ const both = "both"
 // Only the operator's explicit route can obtain a production source.
 // One-sided tests never resolve the other side's credentials.
 func progTest(c *progCall) int {
-	path := c.flags.String("config", "", "migration YAML with a programs section")
+	path := c.flags.String("config", "", "migration YAML with credentials for the selected test sides")
 	side := c.flags.String("side", both, "source or target runs one side as a diagnosis, which never counts as a test")
 	production := c.flags.Bool("production-readonly", false, "use this object's approved read-only production source")
 	if !c.parse(1, 1) || *path == "" {
