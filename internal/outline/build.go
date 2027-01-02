@@ -276,8 +276,15 @@ func (b *builder) pair(i, j int) {
 	}
 }
 
-// group returns the index behind the parenthesis that opens at i.
-func (b *builder) group(i, j int) int { return min(b.match[i]+1, j) }
+// group returns the index behind the parenthesis that opens at i. It never
+// moves back, and never looks at a parenthesis outside the analyzed range,
+// which has no match yet.
+func (b *builder) group(i, j int) int {
+	if i >= j {
+		return i
+	}
+	return max(min(b.match[i]+1, j), i+1)
+}
 
 // analyze records everything inside one statement or expression.
 func (b *builder) analyze(i, j int, e env, verb string) {

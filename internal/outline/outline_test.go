@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/whynpc9/dbark/internal/outline"
 	"github.com/whynpc9/dbark/internal/sqlsyntax"
@@ -548,6 +549,8 @@ func FuzzBuild(f *testing.F) {
 	}
 	f.Add("CREATE PROC p AS BEGIN TRY IF 1=1 EXEC(@a) ELSE END TRY BEGIN CATCH")
 	f.Add("CREATE FUNCTION f() RETURNS int AS 'BEGIN IF a THEN PERFORM g(''x''); END IF; END' LANGUAGE plpgsql")
+	f.Add("CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql AS $$ BEGIN ELSE AS; (SELECT 1); ELSE EXPLAIN (a) DELETE FROM t WITH; (b); END $$")
+	f.Add("CREATE PROC p AS BEGIN ELSE INSERT INTO t OUTPUT a INTO b; (SELECT 1) OPTION; (c) END")
 	f.Fuzz(func(t *testing.T, sql string) {
 		if len(sql) > 8192 {
 			t.Skip()
@@ -771,5 +774,25 @@ func TestNothingIsSkipped(t *testing.T) {
 	o = pg("GET DIAGNOSTICS a[s.slot()] = ROW_COUNT;")
 	if o.Status != outline.Partial || o.Problems[0].Reason != "not_analyzed" {
 		t.Errorf("net: %+v", o)
+	}
+}
+
+// Recovery from broken text must neither loop nor leave its range.
+func TestRecoveryAdvances(t *testing.T) {
+	for _, body := range []string{
+		"BEGIN ELSE AS; (SELECT 1); END", "BEGIN ELSE WITH; (SELECT 1); END", "BEGIN PERFORM 1 FROM t AS; (SELECT 1); END",
+		"BEGIN ELSE x::; (SELECT 1); END", "BEGIN ELSE INSERT INTO t; (SELECT 1); END", "BEGIN ELSE EXPLAIN; (SELECT 1); END",
+	} {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			outline.Build(outline.Source{Dialect: sqlsyntax.PostgreSQL, SQL: "CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql AS $$ " + body + " $$;"})
+			outline.Build(outline.Source{Dialect: sqlsyntax.SQLServer, SQL: "CREATE PROC p AS " + body})
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("no progress on ", body)
+		}
 	}
 }

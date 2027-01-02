@@ -90,7 +90,11 @@ func (b *builder) level(i, j int, e env, q *query) {
 		b.seen[i-1] = true
 	}
 	first, brackets := i, 0
-	for i < j {
+	for last := i - 1; i < j; {
+		i = max(i, last+1) // always advance, whatever the input
+		if last = i; i >= j {
+			break
+		}
 		t := b.toks[i]
 		b.seen[i] = true
 		if t.Kind == sqlsyntax.TokenQuoted || t.Kind == sqlsyntax.TokenVariable || t.Kind == sqlsyntax.TokenWord && t.Key == "" {
