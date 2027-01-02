@@ -87,7 +87,11 @@ observe: {tables: [dbo.Lines, dbo.Events, dbo.Totals], error: true}`},
 		{"none", `fixture: {dbo.Lines: [{id: 1, qty: 2}], dbo.Totals: [{id: 1, n: 4}]}
 call: {dml: {op: update, table: dbo.Lines, set: {qty: 8}, where: {qty: null}, affected: 0}}
 observe: {tables: true, error: true}`},
-	}, [][3]string{{"miss_row", "ROW BEGIN", `ROW WHEN (NEW."id"=1) BEGIN`}, {"swap_old", `:OLD."qty"`, `:NEW."qty"`}}},
+	}, [][3]string{
+		{"miss_row", "ROW BEGIN", `ROW WHEN (NEW."id"=1) BEGIN`},
+		{"swap_old", `:OLD."qty"`, `:NEW."qty"`},
+		{"raise", "ROW BEGIN", `ROW BEGIN IF :NEW."id"=2 THEN RAISE_APPLICATION_ERROR(-20001,'NEVER_LOG_39'); END IF;`},
+	}},
 	{"dbo.tr_statement", `CREATE TRIGGER "tr_statement" AFTER INSERT OR DELETE ON "Imports" FOR EACH STATEMENT BEGIN
  UPDATE "Counters" SET "n"="n"+1 WHERE "id"=1;
 END;`, []corpusCase{
@@ -160,27 +164,77 @@ func (f *programFixture) triggerScenario(t *testing.T, z triggerScenario) {
 	obj := z.name
 	t.Log("compile and measure", obj)
 	text := strings.Replace(suiteText(obj, f.branches(t, obj), z.cases), "format_version: 1", "format_version: 3", 1)
-	f.a.Write(t, obj, "tests/cases.yaml", text)
-	for _, m := range z.mutants {
+	for i, m := range z.mutants {
 		rewrite := strings.Replace(z.target, m[1], m[2], 1)
 		if rewrite == z.target {
 			t.Fatal("empty mutation")
 		}
 		f.compile(t, obj, rewrite)
-		got := f.test(t, 6, obj)
-		if !slices.ContainsFunc(got.Cases, func(k struct{ Name, Verdict, Reason string }) bool { return k.Verdict == "differ" }) {
-			t.Fatal("mutation was not distinguished", m[0])
+		if i == 0 {
+			if obj == "dbo.tr_count" {
+				f.operator(t, 7, "review", obj, "--compiled-only")
+				confirmConsent(t, f.diffRun, obj, 3, "未经差分测试 [dbo].[tr_count]\n", "--compiled-only")
+			}
+			f.a.Write(t, obj, "tests/cases.yaml", text)
 		}
-		t.Log("killed", m[0])
+		got := f.test(t, 6, obj)
+		want := "table_state_differs"
+		if m[0] == "raise" {
+			want = "target_raised_error"
+		}
+		if got.reason(z.cases[0].name) != "differ "+want || f.triggerReport(t, obj).Verifiable() {
+			t.Fatal("mutation was not distinguished", m[0], got.Reasons, got.Cases)
+		}
+		t.Log("killed", m[0], want)
 	}
 	f.compile(t, obj, z.target)
+	if obj == "dbo.tr_lines" {
+		f.rejectTriggerClaims(t, obj, text)
+	}
 	f.test(t, 0, obj)
+	if r := f.triggerReport(t, obj); !r.Verifiable() || r.Trigger == nil || len(r.Cases) != len(z.cases) ||
+		len(r.Cases[0].Executed) == 0 || r.Cases[0].Executed[0].Affected != 2 || r.Withheld {
+		t.Fatal("missing measured trigger evidence")
+	}
 	d := f.review(t, obj)
 	if d.Binding.VerificationMode != disposition.Tested || d.Test.Trigger == nil || d.Compile.Readback.Trigger == nil || !d.Compile.Readback.Trigger.Enabled || d.Test.Cases[0].Executed[0].Affected != 2 {
 		t.Fatal("trigger approval evidence")
 	}
-	f.operator(t, 0, f.signArgs(obj, d)...)
+	args := f.signArgs(obj, d)
+	if obj == "dbo.tr_count" {
+		f.operator(t, 7, append(args, "--production-readonly")...)
+		f.dm.Admin(t, `ALTER TRIGGER DBARK_SANDBOX."tr_count" DISABLE;`)
+		if out := f.operator(t, 3, args...); !strings.Contains(out.Stderr, "sandbox does not hold this compiled object") {
+			t.Fatal("inactive trigger did not invalidate approval replay")
+		}
+		f.dm.Admin(t, `ALTER TRIGGER DBARK_SANDBOX."tr_count" ENABLE;`)
+	}
+	f.operator(t, 0, args...)
 	f.expectState(t, obj, "approved", deploy.Blocked)
+}
+
+func (f *programFixture) rejectTriggerClaims(t *testing.T, obj, text string) {
+	t.Helper()
+	run := func(before, after string) diffResult {
+		t.Helper()
+		bad := strings.Replace(text, before, after, 1)
+		if bad == text {
+			t.Fatal("empty case mutation")
+		}
+		f.a.Write(t, obj, "tests/cases.yaml", bad)
+		return f.test(t, 6, obj)
+	}
+	if got := run("dbo.Events, dbo.Totals]", "dbo.Events]"); !slices.Contains(got.Reasons, "invalid_suite") || len(got.Cases) != 0 {
+		t.Fatal("unobserved nested effect", got)
+	}
+	if got := run("affected: 2", "affected: 99"); len(got.Cases) == 0 || got.Cases[0].Reason != "source_affected_rows_differ" {
+		t.Fatal("declared number used instead of direct row count", got)
+	}
+	const op = "{op: update, table: dbo.Lines, set: {qty: 8}, "
+	if got := run(op+"all: true, affected: 2}", "["+op+"where: {id: 1}, affected: 1}, "+op+"where: {id: 2}, affected: 1}]"); !slices.Contains(got.Reasons, "multirow_dml_required") || len(got.Cases) == 0 || got.Cases[0].Verdict != "equal" {
+		t.Fatal("two single-row updates counted as one batch", got)
+	}
+	f.a.Write(t, obj, "tests/cases.yaml", text)
 }
 
 func (f *programFixture) triggerDeploy(t *testing.T) {
@@ -212,7 +266,8 @@ func (f *programFixture) triggerDeploy(t *testing.T) {
 	}
 	f.dm.Admin(t, grantPrograms)
 	f.operator(t, 3, args...)
-	f.dm.Admin(t, "GRANT CREATE TRIGGER TO DBARK_PROBE;")
+	f.dm.Admin(t, `GRANT CREATE TRIGGER TO DBARK_PROBE;
+CREATE TABLE DBARK_BUSINESS.PROGRAM_IDS(NAME VARCHAR(128),INITIAL_ID BIGINT);`)
 	for _, u := range order[2:] {
 		f.pauseAt(t, "before_prog_create_"+u.StableID, nil, -1)
 		f.assertNotReady(t)
@@ -220,11 +275,17 @@ func (f *programFixture) triggerDeploy(t *testing.T) {
 		f.assertNotReady(t)
 		f.dm.AssertSQL(t, `EXISTS(SELECT 1 FROM DBA_OBJECTS WHERE OWNER='DBARK_PROBE' AND OBJECT_NAME='`+u.Name+`' AND OBJECT_TYPE='TRIGGER' AND STATUS='VALID')
 		AND EXISTS(SELECT 1 FROM DBARK_PROBE.DDL_STEPS WHERE STEP_ID='`+u.StableID+`' AND STEP_STATE='INTENT' AND PHYSICAL_ID IS NULL)`)
+		f.dm.Admin(t, `INSERT INTO DBARK_BUSINESS.PROGRAM_IDS SELECT OBJECT_NAME,OBJECT_ID FROM DBA_OBJECTS
+ WHERE OWNER='DBARK_PROBE' AND OBJECT_NAME='`+u.Name+`' AND OBJECT_TYPE='TRIGGER';
+COMMIT;`)
 		f.pauseAt(t, "after_prog_publish_"+u.StableID, nil, -1)
+		f.dm.AssertSQL(t, `EXISTS(SELECT 1 FROM DBARK_PROBE.DDL_STEPS S JOIN DBARK_BUSINESS.PROGRAM_IDS P
+ ON S.PHYSICAL_ID=P.INITIAL_ID WHERE S.STEP_ID='`+u.StableID+`' AND S.STEP_STATE='EXPECTED' AND P.NAME='`+u.Name+`')`)
 		f.assertNotReady(t)
 	}
 	f.operator(t, 0, args...)
 	f.dm.AssertSQL(t, `(SELECT COUNT(*) FROM DBARK_PROBE.DDL_STEPS S JOIN DBA_OBJECTS O ON O.OWNER='DBARK_PROBE' AND O.OBJECT_ID=S.PHYSICAL_ID
+ JOIN DBARK_BUSINESS.PROGRAM_IDS P ON P.INITIAL_ID=O.OBJECT_ID AND P.NAME=O.OBJECT_NAME
  WHERE S.STEP_STATE='EXPECTED' AND O.OBJECT_TYPE='TRIGGER' AND O.STATUS='VALID')=5 AND
  (SELECT COUNT(*) FROM DBARK_PROBE."Lines")=2 AND (SELECT "n" FROM DBARK_PROBE."Totals" WHERE "id"=1)=42 AND NOT EXISTS(SELECT 1 FROM DBARK_PROBE."Events")`)
 	if err := os.Rename(f.data.file("prog"), f.data.file("removed")); err != nil {
@@ -239,11 +300,48 @@ func (f *programFixture) triggerDeploy(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.operator(t, 0, args...)
-	f.dm.Admin(t, `GRANT UPDATE ON DBARK_PROBE."Lines" TO DBARK_BUSINESS;`)
-	f.operator(t, 3, args...)
-	f.dm.Admin(t, `REVOKE UPDATE ON DBARK_PROBE."Lines" FROM DBARK_BUSINESS;`)
+	f.rejectOpenTriggerWrites(t, args)
+	f.dm.Admin(t, `ALTER TRIGGER DBARK_PROBE."tr_lines" DISABLE;`)
+	f.dm.AssertSQL(t, `EXISTS(SELECT 1 FROM DBA_OBJECTS WHERE OWNER='DBARK_PROBE' AND OBJECT_NAME='tr_lines' AND STATUS='VALID')`)
+	f.data.verify(t, 7)
+	f.assertNotReady(t)
+	f.dm.Admin(t, `ALTER TRIGGER DBARK_PROBE."tr_lines" ENABLE;`)
+	f.operator(t, 0, args...)
+	t.Log("independent structural verification rejected a disabled VALID trigger")
 	f.pauseAt(t, "after_prog_install", func() { f.dm.Admin(t, `UPDATE DBARK_PROBE."Totals" SET "n"=99 WHERE "id"=1; COMMIT;`) }, 7)
 	f.assertNotReady(t)
+}
+
+func (f *programFixture) rejectOpenTriggerWrites(t *testing.T, args []string) {
+	t.Helper()
+	preview := func() string {
+		t.Helper()
+		var r struct {
+			Hash string `json:"cleanup_hash"`
+		}
+		doc := f.data.cli(t, 0, "cleanup", "--dry-run", "--include-verify-details", "--run-dir", "run")
+		if json.Unmarshal([]byte(doc), &r) != nil || len(r.Hash) != 64 {
+			t.Fatal("no cleanup review")
+		}
+		return r.Hash
+	}
+	hash := preview()
+	deny := func() {
+		t.Helper()
+		f.operator(t, 3, args...)
+		f.data.cli(t, 7, "cleanup", "--run-dir", "run")
+		f.data.cli(t, 7, "cleanup", "--run-dir", "run", "--include-verify-details", "--yes", "--expected-cleanup-hash", hash)
+	}
+	f.dm.Admin(t, `GRANT UPDATE ON DBARK_PROBE."Lines" TO DBARK_BUSINESS;`)
+	deny()
+	f.dm.Admin(t, `REVOKE UPDATE ON DBARK_PROBE."Lines" FROM DBARK_BUSINESS;`)
+	f.dm.Admin(t, "UPDATE DBARK_PROBE.MIGRATION_JOBS SET JOB_STATE='WRITES_OPEN'; COMMIT;")
+	deny()
+	f.dm.Admin(t, "UPDATE DBARK_PROBE.MIGRATION_JOBS SET JOB_STATE='READY_FOR_CUTOVER'; COMMIT;")
+	if preview() != hash {
+		t.Fatal("cleanup changed authenticated details")
+	}
+	t.Log("business grant and WRITES_OPEN each blocked deployment, preview and confirmed cleanup")
 }
 
 func (f *programFixture) triggerReport(t *testing.T, obj string) difftest.Report {
