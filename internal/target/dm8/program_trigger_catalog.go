@@ -23,6 +23,9 @@ func triggerDetails(ctx context.Context, conn *sql.Conn, name string) (*sandbox.
 		return nil, err
 	}
 	d.Kind = strings.ToLower(kind)
+	if active != "Y" && active != "N" {
+		return nil, artifact.ErrInvalid
+	}
 	d.Enabled = active == "Y"
 	switch typ {
 	case "AFTER STMT":

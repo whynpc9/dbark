@@ -242,7 +242,7 @@ func (b *programBox) Drop(ctx context.Context, o sandbox.Physical) error {
 	// explicit removal of each registered trigger first.
 	if o.Kind == sandbox.Table || o.Kind == sandbox.View {
 		var n int
-		if err := b.conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM USER_TRIGGERS WHERE TABLE_OWNER=USER AND TABLE_NAME=?", o.Name).Scan(&n); err != nil {
+		if err := b.conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM ALL_TRIGGERS WHERE TABLE_OWNER=USER AND TABLE_NAME=?", o.Name).Scan(&n); err != nil {
 			return err
 		}
 		if n != 0 {

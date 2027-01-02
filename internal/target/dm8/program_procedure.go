@@ -51,14 +51,18 @@ func (t *programTrial) procedure(ctx context.Context, c difftest.Call) (out diff
 			}
 		}
 		if len(paused) > 0 {
-			if discard || clean.Err() != nil {
-				if e := t.reconnect(clean); e != nil {
-					err = errors.Join(err, e)
-					return
-				}
-				discard = false
+			// Setup or reactivation failed. Its DDL reply may have
+			// been lost. Reopen the same sandbox before inspecting
+			// and re-enabling the original physical triggers.
+			if e := t.reconnect(clean); e != nil {
+				err = errors.Join(err, e)
+				return
 			}
-			err = errors.Join(err, t.activation(clean, paused, true))
+			discard = false
+			if e := t.activation(clean, paused, true); e != nil {
+				err = errors.Join(err, e)
+				return
+			}
 		}
 		err = errors.Join(err, t.resetProcedure(clean, discard))
 	}()
@@ -250,6 +254,9 @@ func (t *programTrial) resetProcedure(ctx context.Context, discard bool) error {
 		if err := t.reconnect(ctx); err != nil {
 			return err
 		}
+	}
+	if err := t.checkTriggers(ctx, nil); err != nil {
+		return err
 	}
 	if _, err := t.box.conn.ExecContext(ctx, "DELETE FROM "+t.marker()); err != nil {
 		return err

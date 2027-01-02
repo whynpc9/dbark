@@ -43,22 +43,22 @@ func (t *programTrial) checkTriggers(ctx context.Context, paused []difftest.Trig
 	if len(tables) == 0 {
 		return nil
 	}
-	rows, err := t.box.conn.QueryContext(ctx, "SELECT TRIGGER_NAME,TABLE_NAME FROM USER_TRIGGERS WHERE TABLE_OWNER=USER")
+	rows, err := t.box.conn.QueryContext(ctx, "SELECT OWNER,TRIGGER_NAME,TABLE_NAME FROM ALL_TRIGGERS WHERE TABLE_OWNER=USER")
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	var found []difftest.TriggerBinding
 	for rows.Next() {
-		var name, table string
-		if err := rows.Scan(&name, &table); err != nil {
+		var owner, name, table string
+		if err := rows.Scan(&owner, &name, &table); err != nil {
 			return err
 		}
 		if _, ok := tables[table]; !ok {
 			continue
 		}
 		b, ok := expected[name]
-		if !ok || b.Table != table {
+		if !ok || owner != t.box.user || b.Table != table {
 			return sandbox.ErrNotCompiled
 		}
 		delete(expected, name)

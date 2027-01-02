@@ -43,7 +43,7 @@ func TestTriggerCatalogDM8(t *testing.T) {
 	}
 	exec(`CREATE TABLE "Base"(ID INT PRIMARY KEY,V INT)`)
 	exec(`CREATE TABLE "Audit"(ID INT,OLD_V INT,NEW_V INT)`)
-	exec(`CREATE TABLE "Calls"(N INT)`)
+	exec(`CREATE TABLE "Calls"(N INT NOT NULL)`)
 	v := sandbox.ViewSpec{TableSpec: sandbox.TableSpec{Name: "V", DDL: `CREATE VIEW "DBARK_SANDBOX"."V" ("ID", "V") AS SELECT T0."ID", T0."V" FROM "Base" T0`},
 		Columns: []catalog.Column{{Name: "ID", Type: "int"}, {Name: "V", Type: "int"}}, Tables: []string{"Base"}}
 	exec(v.DDL)
@@ -146,7 +146,6 @@ func TestTriggerCatalogDM8(t *testing.T) {
 	checkTriggerDML(t, b)
 	exec(`TRUNCATE TABLE "Calls"`)
 	exec(`CREATE GLOBAL TEMPORARY TABLE "MARKER39" (N INT NOT NULL) ON COMMIT PRESERVE ROWS`)
-	checkTriggerTrial(t, b)
 	exec(`TRUNCATE TABLE "Base"`)
 	expect("RowLog", row)
 	exec(`DROP TRIGGER "Instead"`)
@@ -157,6 +156,7 @@ func TestTriggerCatalogDM8(t *testing.T) {
 	if actual, err := b.ViewFingerprint(ctx, physical, v); err != nil || actual == hash {
 		t.Error("server-side view text drift not fingerprinted", code(err))
 	}
+	checkTriggerTrial(t, b)
 }
 
 func checkTriggerDML(t *testing.T, b *programBox) {
@@ -197,7 +197,7 @@ func checkTriggerTrial(t *testing.T, b *programBox) {
 	if err := b.conn.QueryRowContext(ctx, `SELECT OBJECT_ID FROM USER_OBJECTS WHERE OBJECT_NAME='Recur' AND OBJECT_TYPE='TRIGGER'`).Scan(&id); err != nil {
 		t.Fatal("recursive trigger id", code(err))
 	}
-	o := difftest.Table{StableID: "calls", Target: "Calls", Columns: []difftest.Field{{Source: "N", Target: "N", Type: "INT", Column: catalog.Column{Name: "N", Ordinal: 1, Type: "int", MaxBytes: 4, Precision: 10, Nullable: true}}}}
+	o := difftest.Table{StableID: "calls", Target: "Calls", Columns: []difftest.Field{{Source: "N", Target: "N", Type: "INT", Column: catalog.Column{Name: "N", Ordinal: 1, Type: "int", MaxBytes: 4, Precision: 10}}}}
 	tr := &difftest.Trigger{Parent: o, Timing: "after", Level: "statement", Events: []string{"insert"}, Marker: "MARKER39",
 		Chain: []difftest.TriggerBinding{{StableID: "recursive", TableID: o.StableID, PhysicalID: id, Target: "Recur", Table: o.Target, Timing: "after", Events: []string{"insert"}}}}
 	k := &difftest.Contract{StableID: "recursive", Target: "Recur", Trigger: tr, Tables: []difftest.Table{o}}
@@ -206,6 +206,23 @@ func checkTriggerTrial(t *testing.T, b *programBox) {
 		t.Fatal("trial", code(err))
 	}
 	call := difftest.Call{Rows: [][][]any{{{int64(1)}}}, DML: []difftest.DML{{Op: "insert", Rows: [][]any{{int64(1)}, {int64(1)}}, Affected: 2}}}
+	// The second seed fails after the first one has been inserted with
+	// Recur temporarily disabled. Require a clean new session and the
+	// original active trigger before the next independent call.
+	first := b.conn
+	var err error
+	if b.id, err = identity(ctx, b.conn, b.user); err != nil {
+		t.Fatal("cannot establish sandbox identity", code(err))
+	}
+	defer b.Close()
+	bad := call
+	bad.Rows = [][][]any{{{int64(1)}, {nil}}}
+	if out, err := trial.Run(ctx, bad); err != nil || out.Setup == nil || len(out.Results) != 0 || b.conn == first {
+		t.Fatal("unproven recovery from a failed seed", code(err))
+	}
+	if err := trial.End(ctx); err != nil {
+		t.Fatal("failed seed left the trigger suspended or a dirty table", code(err))
+	}
 	for range 2 {
 		out, err := trial.Run(ctx, call)
 		if err != nil || out.Setup != nil || len(out.Results) != 1 || out.Results[0].Procedure == nil || out.Results[0].Failure != nil {

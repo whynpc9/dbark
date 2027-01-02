@@ -59,7 +59,7 @@ func (s *Session) triggerBindings(ctx context.Context) error {
 func (s *Session) checkHost(ctx context.Context, rel catalog.Object, o inventory.Object, active bool) error {
 	q := catalog.QuoteSQLServer
 	rows, err := s.conn.QueryContext(ctx, `SELECT OBJECT_SCHEMA_NAME(t.object_id),t.name,t.type,t.is_instead_of_trigger,t.is_not_for_replication,e.type_desc
-FROM sys.triggers t JOIN sys.trigger_events e ON e.object_id=t.object_id
+FROM sys.triggers t LEFT JOIN sys.trigger_events e ON e.object_id=t.object_id
 WHERE t.parent_class=1 AND t.parent_id=OBJECT_ID(@p1) AND t.is_disabled=0`, q(rel.Schema)+"."+q(rel.Name))
 	if err != nil {
 		return err
