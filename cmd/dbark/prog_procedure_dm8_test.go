@@ -23,7 +23,7 @@ BEGIN
  SET @affected=@@ROWCOUNT;
  SET @copy=@delta;
  SELECT id AS K, qty AS V FROM dbo.Ledger ORDER BY id;
- SELECT code AS C FROM dbo.Events;
+ SELECT code AS C FROM dbo.Events ORDER BY code;
 END
 GO
 CREATE PROCEDURE dbo.p_failure @fail int, @affected int OUTPUT AS
@@ -42,6 +42,11 @@ BEGIN
  DECLARE @v int;
  IF @pick=1 SET @v=1/(@pick-1);
  ELSE SET @v=CONVERT(int,@bad);
+END
+GO
+CREATE PROCEDURE dbo.p_not_null @delta int AS
+BEGIN
+ UPDATE dbo.Ledger SET qty=qty+@delta WHERE id=1;
 END
 GO
 CREATE PROCEDURE dbo.p_constraint AS
@@ -108,7 +113,7 @@ const goodCount = `CREATE PROCEDURE "p_count" AS BEGIN UPDATE "Ledger" SET "qty"
 func TestProcedureSQLServerDM8(t *testing.T) {
 	d := startDiff(t, procedureSource)
 	d.private = append(d.private, "NEVER_LOG_38", "DIFFERENT_38", "PRIVATE_IMPACT_38")
-	d.run(t, 0, d.initArgs("dbo.p_adjust", "dbo.p_failure", "dbo.p_count", "dbo.p_commit", "dbo.p_error_kind", "dbo.p_constraint")...)
+	d.run(t, 0, d.initArgs("dbo.p_adjust", "dbo.p_failure", "dbo.p_count", "dbo.p_commit", "dbo.p_error_kind", "dbo.p_constraint", "dbo.p_not_null")...)
 	d.run(t, 0, d.config("twin", "init")...)
 	for _, p := range []struct{ object, sql string }{{"dbo.p_adjust", goodAdjust}, {"dbo.p_failure", goodFailure}, {"dbo.p_count", goodCount}, {"dbo.p_commit", goodCommit}, {"dbo.p_constraint", goodConstraint}} {
 		d.compile(t, p.object, p.sql)
@@ -144,6 +149,7 @@ func TestProcedureSQLServerDM8(t *testing.T) {
 		}))
 		procedureErrors(t, d, name, []string{"constraint_violation"})
 	})
+	t.Run("not-null", func(t *testing.T) { procedureNotNull(t, d) })
 	t.Run("compiled-only", func(t *testing.T) {
 		obj := "dbo.p_count"
 		answer := "[dbo].[p_count]\n"
@@ -196,6 +202,21 @@ func TestProcedureSQLServerDM8(t *testing.T) {
 			}
 		})
 	}
+	t.Run("result-order", func(t *testing.T) {
+		const obj = "dbo.p_adjust"
+		// Both calls return the same bag in opposite orders. Change only
+		// the second result set's observation, then restore the suite.
+		desc := strings.Replace(goodAdjust, `FROM "Events";`, `FROM "Events" ORDER BY "code" DESC;`, 1)
+		d.compile(t, obj, desc)
+		d.test(t, 0, obj)
+		tests := procedureSuite(t, d, obj, procCases[0].cases)
+		d.a.Write(t, obj, "tests/cases.yaml", strings.ReplaceAll(tests, "multiset", "ordered"))
+		r := d.test(t, 6, obj)
+		if r.reason("several") != "differ result_sets_differ" || r.reason("empty") != "equal" {
+			t.Fatal("the selected result-set order was not enforced")
+		}
+		d.a.Write(t, obj, "tests/cases.yaml", tests)
+	})
 	for _, m := range procMutants {
 		t.Run(m.name, func(t *testing.T) {
 			if strings.Count(m.sql, m.old) != 1 {
@@ -300,7 +321,8 @@ func verifyProcedure(t *testing.T, d *diffRun, object string) {
 			Results     []struct {
 				Count int `json:"rows"`
 			} `json:"result_sets"`
-			Out []string `json:"out_params"`
+			Out      []string `json:"out_params"`
+			RowCount *int64   `json:"rowcount"`
 		}
 	}
 	var r struct {
@@ -324,6 +346,16 @@ func verifyProcedure(t *testing.T, d *diffRun, object string) {
 			}
 			if k.Verdict == "equal" && (!slices.Equal(a.Tables, b.Tables) || !slices.Equal(a.Final, b.Final)) {
 				t.Fatal("different table states passed")
+			}
+			if k.Name == "abort" {
+				if a.RowCount != nil || b.RowCount != nil || len(a.Out)+len(b.Out) != 0 {
+					t.Fatal("a failed call invented output values or a row count")
+				}
+			} else {
+				want, known := map[string]int64{"several": 2, "empty": 0, "normal": 1, "durable": 2, "two": 2, "none": 0}[k.Name]
+				if !known || a.RowCount == nil || b.RowCount == nil || *a.RowCount != want || *b.RowCount != want {
+					t.Fatal("the recorded count must match the DML, including zero-row updates")
+				}
 			}
 			switch k.Name {
 			case "several":
