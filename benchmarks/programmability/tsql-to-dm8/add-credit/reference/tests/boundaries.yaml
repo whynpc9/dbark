@@ -1,0 +1,15 @@
+format_version: 2
+object: dbo.p_add_credit
+cases:
+  - name: max-in-range
+    call: {arguments: {balance: 2147483646, delta: 1}}
+    observe: {out_params: [balance], result_sets: [], error: true}
+  - name: min-in-range
+    call: {arguments: {balance: -2147483647, delta: -1}}
+    observe: {out_params: [balance], result_sets: [], error: true}
+  - name: above-maximum
+    call: {arguments: {balance: 2147483647, delta: 1}}
+    observe: {out_params: [balance], result_sets: [], error: true}
+  - name: below-minimum
+    call: {arguments: {balance: -2147483648, delta: -1}}
+    observe: {out_params: [balance], result_sets: [], error: true}

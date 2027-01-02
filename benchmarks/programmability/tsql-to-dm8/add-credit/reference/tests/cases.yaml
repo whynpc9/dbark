@@ -1,0 +1,15 @@
+format_version: 2
+object: dbo.p_add_credit
+cases:
+  - name: accumulate
+    call: {arguments: {delta: 12, balance: 31}}
+    observe: {out_params: [balance], result_sets: [], error: true}
+  - name: debit
+    call: {arguments: {delta: -9, balance: 6}}
+    observe: {out_params: [balance], result_sets: [], error: true}
+  - name: new-account
+    call: {arguments: {delta: 14, balance: null}}
+    observe: {out_params: [balance], result_sets: [], error: true}
+  - name: missing-delta
+    call: {arguments: {delta: null, balance: 7}}
+    observe: {out_params: [balance], result_sets: [], error: true}

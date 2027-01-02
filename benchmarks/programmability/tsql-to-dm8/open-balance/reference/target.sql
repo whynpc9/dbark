@@ -1,0 +1,11 @@
+CREATE FUNCTION "fn_open_balance"(CUSTOMER_ID INT, THROUGH_DAY INT) RETURN BIGINT AS
+    V_TOTAL BIGINT;
+BEGIN
+    IF CUSTOMER_ID IS NULL THEN
+        RETURN NULL;
+    END IF;
+    SELECT SUM(R."cents") INTO V_TOTAL
+    FROM "Receivables" R
+    WHERE R."customer_id" = CUSTOMER_ID AND R."due_day" <= THROUGH_DAY AND R."reversed" = 0;
+    RETURN COALESCE(V_TOTAL, 0);
+END;

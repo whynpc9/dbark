@@ -1,0 +1,11 @@
+format_version: 3
+object: dbo.tr_arrival
+cases:
+  - name: first
+    call: {dml: [{op: insert, table: dbo.Arrivals, rows: [{id: 7, weight: 2}], affected: 1}]}
+    observe: {tables: [dbo.Arrivals, dbo.ArrivalLog], error: true}
+  - name: together
+    fixture:
+      dbo.ArrivalLog: [{source_id: 1, weight: 9}]
+    call: {dml: [{op: insert, table: dbo.Arrivals, rows: [{id: 8, weight: null}, {id: 9, weight: 0}, {id: 10, weight: 5}], affected: 3}]}
+    observe: {tables: [dbo.Arrivals, dbo.ArrivalLog], error: true}

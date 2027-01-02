@@ -1,0 +1,22 @@
+format_version: 2
+object: dbo.p_due_items
+cases:
+  - name: empty
+    call: {arguments: {owner_id: 1, cutoff: 30}}
+    observe: {result_sets: [ordered], tables: [dbo.Instalments], error: true}
+  - name: due-today
+    fixture:
+      dbo.Instalments:
+        - {id: 2, customer_id: 4, due_day: 12, paid: 0, cents: null}
+        - {id: 1, customer_id: 4, due_day: 12, paid: 0, cents: 20}
+        - {id: 4, customer_id: 4, due_day: 11, paid: 0, cents: 40}
+        - {id: 5, customer_id: 4, due_day: 13, paid: 0, cents: 50}
+        - {id: 6, customer_id: 4, due_day: 11, paid: 1, cents: 60}
+        - {id: 7, customer_id: 9, due_day: 11, paid: 0, cents: 70}
+    call: {arguments: {owner_id: 4, cutoff: 12}}
+    observe: {result_sets: [ordered], tables: [dbo.Instalments], error: true}
+  - name: unknown-cutoff
+    fixture:
+      dbo.Instalments: [{id: 9, customer_id: 1, due_day: 1, paid: 0, cents: 7}]
+    call: {arguments: {owner_id: 1, cutoff: null}}
+    observe: {result_sets: [ordered], tables: [dbo.Instalments], error: true}

@@ -482,6 +482,12 @@ def inventory(edition, binaries, files):
 MANUALS = (
     "README.md",
     "docs/release.md",
+    "docs/prog.md",
+    "docs/prog-skills.md",
+    "docs/prog-procedures.md",
+    "docs/prog-triggers.md",
+    "docs/prog-deploy.md",
+    "docs/prog-readonly.md",
     "docs/oceanbase-mysql.md",
     "docs/cross-routes.md",
     "docs/sqlserver-dm8-pilot.md",
@@ -505,6 +511,115 @@ EXAMPLES = {
     "dm8": ("migration", "postgresql-dm8"),
     "kingbasees": ("sqlserver-kingbasees", "postgresql-kingbasees"),
 }
+
+SKILLS = (
+    "dbark-prog",
+    "dbark-prog-translate",
+    "dbark-prog-test",
+    "dbark-prog-diagnose",
+    "dbark-prog-review",
+)
+CARDS = {"tsql-to-dm8": "dm8"}
+
+
+def skill_files(binary_hash):
+    # Deliberately use a fixed header and explicit paths. No YAML dependency
+    # or glob that could collect an agent's drafts, hidden tests or settings.
+    files = {}
+
+    def include(name):
+        path = "skills/" + name
+        src = ROOT / path
+        check(
+            src.resolve() == src and src.is_file(), "missing or linked skill: " + path
+        )
+        files[path] = src.read_bytes()
+        return files[path].decode("utf-8")
+
+    for name in SKILLS:
+        body = include(name + "/SKILL.md")
+        header = (
+            "---\nname: "
+            + name
+            + "\ndescription: "
+            + r"[^:\n<>#\s][^:\n<>#]{0,1023}"
+            + "\nmetadata:\n"
+            + '  version: "'
+            + re.escape(VERSION)
+            + '"\n---\n'
+        )
+        check(
+            re.match(header, body) and body.split("\n---\n", 1)[1].strip(),
+            "invalid skill header or version: " + name,
+        )
+    include("dbark-prog-test/references/effects.md")
+    profiles = {}
+    for route, target in CARDS.items():
+        text = include("dbark-prog-translate/references/" + route + ".md")
+        folder = ROOT / "evidence/programmability" / target
+        profile = read(folder / "profile.json")
+        profiles[route] = profile["profile_id"]
+        check(
+            "dbark `" + VERSION + "`" in text and profiles[route] in text,
+            "wrong skill card version or profile: " + route,
+        )
+        proof = (folder / "evidence.json").read_bytes()
+        check(digest(proof) == profile["evidence_sha256"], "wrong skill card evidence")
+        if route == "tsql-to-dm8":
+            validate_dm_card(
+                text, profile["capabilities"], json.loads(proof)["observations"]
+            )
+    for path, data in files.items():
+        for ref in re.findall(r"\]\(([^)\s]+)\)", data.decode()):
+            name = posixpath.normpath(posixpath.join(posixpath.dirname(path), ref))
+            check(name in files, "unpackaged skill reference: " + path)
+    files["skills/manifest.json"] = document(
+        {
+            "format_version": 1,
+            "dbark_version": VERSION,
+            "dbark_sha256": binary_hash,
+            "profile_ids": profiles,
+            "sha256": {path: digest(data) for path, data in files.items()},
+        }
+    )
+    return files
+
+
+def validate_dm_card(text, capabilities, observations):
+    links = dict(re.findall(r"^\[(\w+)\]: (https://\S+)$", text, re.MULTILINE))
+    rows = [line for line in text.splitlines() if line.startswith("|")][2:]
+    check(rows, "empty dialect card")
+    for row in rows:
+        match = re.fullmatch(
+            r"\| (documented|tested) \| `P/(prog_\w+)` \| .+ \| (.+) \|", row
+        )
+        check(match, "missing provenance in dialect card")
+        source, name, evidence = match.groups()
+        ids = re.findall(r"\]\[(\w+)\]", evidence)
+        check(
+            name in capabilities and ids and all(i in links for i in ids),
+            "missing capability or reference in dialect card",
+        )
+        if source == "tested":
+            check(
+                capabilities[name]["provenance"] == "tested"
+                and observations.get(name)
+                and "probe" in ids,
+                "unmeasured claim in dialect card",
+            )
+        else:
+            check(
+                all(
+                    links[i].startswith(
+                        (
+                            "https://learn.microsoft.com/",
+                            "https://eco.dameng.com/document/",
+                        )
+                    )
+                    for i in ids
+                ),
+                "missing documentation in dialect card",
+            )
 
 
 def manual(path, members):
@@ -545,6 +660,7 @@ def package_files(edition, binaries):
             "binary changed after inspection",
         )
     files["build.json"] = document(record)
+    files.update(skill_files(record["sha256"]["dbark"]))
     files["support.json"] = document(matrix)
     files["sbom.json"] = document(inventory(edition, binaries, files))
     baseline = "evidence/performance/baseline.json"

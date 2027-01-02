@@ -1,0 +1,51 @@
+format_version: 1
+object: dbo.fn_open_balance
+cases:
+  - name: unknown-customer
+    call: {arguments: {customer_id: null, through_day: 40}}
+    observe: {return: true, error: true}
+    covers: [if.then.5dfe56e9bf1f4f3e]
+  - name: none
+    call: {arguments: {customer_id: 2, through_day: 40}}
+    observe: {return: true, error: true}
+    covers: [if.else.a9097a00619cf483]
+  - name: mix
+    fixture:
+      dbo.Receivables:
+        - {id: 1, customer_id: 2, due_day: 38, reversed: 0, cents: 270}
+        - {id: 2, customer_id: 2, due_day: 40, reversed: 0, cents: -78}
+        - {id: 3, customer_id: 2, due_day: 41, reversed: 0, cents: 45}
+        - {id: 4, customer_id: 2, due_day: 35, reversed: 1, cents: 167}
+        - {id: 5, customer_id: 3, due_day: 39, reversed: 0, cents: 18}
+        - {id: 6, customer_id: 2, due_day: 35, reversed: 0, cents: null}
+    call: {arguments: {customer_id: 2, through_day: 40}}
+    observe: {return: true, error: true}
+    covers: [if.else.a9097a00619cf483]
+  - name: all-null
+    fixture:
+      dbo.Receivables: [{id: 7, customer_id: 7, due_day: 1, reversed: 0, cents: null}]
+    call: {arguments: {customer_id: 7, through_day: 1}}
+    observe: {return: true, error: true}
+    covers: [if.else.a9097a00619cf483]
+  - name: unknown-day
+    fixture:
+      dbo.Receivables: [{id: 8, customer_id: 8, due_day: 1, reversed: 0, cents: 300}]
+    call: {arguments: {customer_id: 8, through_day: null}}
+    observe: {return: true, error: true}
+    covers: [if.else.a9097a00619cf483]
+  - name: offset
+    fixture:
+      dbo.Receivables:
+        - {id: 1, customer_id: 1, due_day: 4, reversed: 0, cents: -75}
+        - {id: 2, customer_id: 1, due_day: 4, reversed: 0, cents: 75}
+    call: {arguments: {customer_id: 1, through_day: 10}}
+    observe: {return: true, error: true}
+    covers: [if.else.a9097a00619cf483]
+  - name: large
+    fixture:
+      dbo.Receivables:
+        - {id: 3, customer_id: 1, due_day: 1, reversed: 0, cents: 3000000000}
+        - {id: 4, customer_id: 1, due_day: 1, reversed: 0, cents: 1500000000}
+    call: {arguments: {customer_id: 1, through_day: 10}}
+    observe: {return: true, error: true}
+    covers: [if.else.a9097a00619cf483]

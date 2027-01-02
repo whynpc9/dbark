@@ -39,6 +39,10 @@ bin/adapter-probe --target oceanbase_mysql --disposable-loopback --dsn-env TARGE
 4. 探测阻断、取消无法在服务端确认或有未验证的必要能力时，查明原因再运行。使用自己环境同一次测试的 `profile.json` 和相邻 `evidence.json`。包中的试点报告不能替代现场档案。将 `examples/` 下匹配的配置复制到新的私有作业目录，调整目标档案路径、映射、证书、限额和独立整库清单。密钥与敏感包分开保管。
 5. 按[OceanBase](oceanbase-mysql.md)、[SQL Server 到 DM8](sqlserver-dm8-pilot.md)、[PostgreSQL 到金仓](postgresql-kingbasees-pilot.md)或[交叉线路](cross-routes.md)手册执行。已解压的用户跳过源码构建步骤。先审核目录、计划和 DDL，再审批封存结果。验证前保持停写和目标独占。取消后保留所有工件。遇到 `UNKNOWN`、归属漂移、源连续性中断或校验失败，禁止切换。核实旧会话与账本后，按原运行目录的恢复流程处理，禁止手改回执或直接重发数据。
 
+## 程序迁移技能
+
+`skills/manifest.json` 绑定同包 `dbark` 的版本与可执行文件摘要，列明五个技能及配套资料的 SHA-256、各知识卡引用的能力档案编号。构建时拒绝版本漂移、未打包的本地引用与未经核验的档案。技能文档随各版提供，实际可用的适配器和对象仍以本包 CLI 为准。见[离线操作和凭据隔离](prog-skills.md)。
+
 ## 估算迁移窗口
 
 用目标规模、实际限额、网络和日志盘做全流程预演。记录源版本、行数和字节数、分区倾斜、最大值、并发槽、每阶段起止及阻塞原因。把停写确认、capture 预扫、spool、传输、装载、索引、约束、生成器、视图、独立全量验证、业务验收和回退决策都纳入窗口。

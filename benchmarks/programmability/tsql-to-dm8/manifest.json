@@ -1,0 +1,65 @@
+{
+  "format_version": 1,
+  "corpus_version": 2,
+  "route": "tsql-to-dm8",
+  "profile_id": "db980a09b988714c4f20f97074bd02372462c6338d935d82e06f424900a1d735",
+  "tasks": [
+    {
+      "id": "restock-band",
+      "object": "dbo.fn_restock",
+      "kind": "function",
+      "difficulty": "easy"
+    },
+    {
+      "id": "carton-fee",
+      "object": "dbo.fn_carton_fee",
+      "kind": "function",
+      "difficulty": "medium"
+    },
+    {
+      "id": "open-balance",
+      "object": "dbo.fn_open_balance",
+      "kind": "function",
+      "difficulty": "hard"
+    },
+    {
+      "id": "add-credit",
+      "object": "dbo.p_add_credit",
+      "kind": "procedure",
+      "difficulty": "easy"
+    },
+    {
+      "id": "due-items",
+      "object": "dbo.p_due_items",
+      "kind": "procedure",
+      "difficulty": "medium"
+    },
+    {
+      "id": "adjust-stock",
+      "object": "dbo.p_adjust_stock",
+      "kind": "procedure",
+      "difficulty": "hard"
+    },
+    {
+      "id": "import-batches",
+      "object": "dbo.tr_batch",
+      "kind": "trigger",
+      "difficulty": "easy",
+      "trigger_table": "dbo.ManifestItems"
+    },
+    {
+      "id": "record-arrival",
+      "object": "dbo.tr_arrival",
+      "kind": "trigger",
+      "difficulty": "medium",
+      "trigger_table": "dbo.Arrivals"
+    },
+    {
+      "id": "price-changes",
+      "object": "dbo.tr_reprice",
+      "kind": "trigger",
+      "difficulty": "hard",
+      "trigger_table": "dbo.PriceList"
+    }
+  ]
+}

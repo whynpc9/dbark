@@ -1,0 +1,40 @@
+{
+  "default-size": {
+    "kind": "value",
+    "value": "75"
+  },
+  "exact": {
+    "kind": "value",
+    "value": "150"
+  },
+  "partial": {
+    "kind": "value",
+    "value": "75"
+  },
+  "return": {
+    "kind": "value",
+    "value": "-75"
+  },
+  "negative-size": {
+    "kind": "value",
+    "value": "0"
+  },
+  "no-pieces": {
+    "kind": "value",
+    "value": "0"
+  },
+  "no-capacity": {
+    "kind": "null"
+  },
+  "unknown": {
+    "kind": "null"
+  },
+  "zero": {
+    "kind": "error",
+    "category": "divide_by_zero"
+  },
+  "wide": {
+    "kind": "value",
+    "value": "161061273600"
+  }
+}
