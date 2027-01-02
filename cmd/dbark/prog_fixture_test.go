@@ -112,6 +112,11 @@ func startProg(t *testing.T, bin testkit.Binary, dsn, ca string) *progRun {
 // the programs section.
 func startProgWith(t *testing.T, bin testkit.Binary, dsn, ca, source, accounts string) *progRun {
 	t.Helper()
+	return startProgData(t, bin, dsn, ca, source, accounts, false)
+}
+
+func startProgData(t *testing.T, bin testkit.Binary, dsn, ca, source, accounts string, prereq bool) *progRun {
+	t.Helper()
 	db := testkit.StartDatabase(t, "sqlserver")
 	db.SQL(t, "CREATE DATABASE prog35\nGO\nCREATE DATABASE other35\nGO\nUSE prog35\nGO\n"+source)
 	profile, err := filepath.Abs("../../evidence/programmability/dm8/profile.json")
@@ -157,9 +162,9 @@ security: {encryption_key_env: KEY35}
 			for _, c := range o.Changes {
 				changes = append(changes, config.StructureApproval{ObjectID: c.ObjectID, Column: c.Column, Action: c.Action, Approval: config.Approval{Ref: "DB-35", Hash: c.Hash}})
 			}
-			// A trigger's host is blocked until the separate data-phase
-			// exclusions are reviewed. Only skip this first draft here.
-			if triggerHost(o, got.Objects) {
+			// A trigger host or a function caller needs separate evidence.
+			// Only skip the initial draft here. Recheck the approved scope.
+			if triggerHost(o, got.Objects) || prereq && o.Kind == "table" && o.Decision == plan.Blocked && got.FormatVersion == plan.PrereqVersion {
 				continue
 			}
 			if o.Kind == "table" && o.Decision != plan.Auto {

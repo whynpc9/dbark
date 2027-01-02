@@ -155,7 +155,8 @@ type Binding struct {
 	Column string `json:"column,omitempty"`
 }
 
-func bindReferences(objects []Entry) {
+func (c Contract) bindReferences(objects []Entry) {
+	calls := c.calls(objects)
 	byID := make(map[string]*Entry, len(objects))
 	for i := range objects {
 		byID[objects[i].StableID] = &objects[i]
@@ -172,6 +173,8 @@ func bindReferences(objects []Entry) {
 				b.Status = "unresolved"
 			case dst == nil:
 				b.Status = "outside_scope"
+			case c.FormatVersion == PrereqVersion && dst.Kind == scalarFunction && o.Decision != Excluded:
+				c.bindFunction(o, dst, &b, calls)
 			case dst.Decision == Excluded:
 				b.Status = "excluded"
 			default:
@@ -188,7 +191,7 @@ func bindReferences(objects []Entry) {
 					}
 				}
 			}
-			if b.Status != "mapped" && o.Decision != Excluded {
+			if b.Status != "mapped" && b.Status != prerequisite && o.Decision != Excluded {
 				o.refuse(b.Status + "_dependency")
 			}
 			o.Bindings = append(o.Bindings, b)

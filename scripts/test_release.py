@@ -52,7 +52,7 @@ class QualificationTest(unittest.TestCase):
         self.assertIn("docs/prog-skills.md", files)
         source = (release.ROOT / "docs/prog.md").read_text()
         packaged = files["docs/prog.md"].decode()
-        for name in ("prog-procedures.md", "prog-triggers.md"):
+        for name in ("prog-procedures.md", "prog-triggers.md", "prog-prereq.md"):
             with self.subTest(manual=name):
                 self.assertIn("docs/" + name, files)
                 pattern = r"\]\((" + re.escape(name) + r"(?:#[^\s)]*)?)\)"

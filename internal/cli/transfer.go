@@ -16,6 +16,7 @@ import (
 	"github.com/whynpc9/dbark/internal/multiset"
 	"github.com/whynpc9/dbark/internal/operation"
 	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/prog/deploy"
 	"github.com/whynpc9/dbark/internal/source"
 	"github.com/whynpc9/dbark/internal/spool"
 	"github.com/whynpc9/dbark/internal/target"
@@ -247,6 +248,12 @@ func transferError(log io.Writer, err error, fallback int) int {
 		code, msg = Blocked, spool.ErrLimit.Error()
 	case errors.Is(err, multiset.ErrBudget):
 		code, msg = Blocked, multiset.ErrBudget.Error()
+	case errors.Is(err, deploy.ErrPrivilege):
+		code, msg = Blocked, deploy.ErrPrivilege.Error()
+	case errors.Is(err, deploy.ErrNotReady):
+		code, msg = Blocked, "prerequisite functions require an exclusive target namespace"
+	case errors.Is(err, deploy.ErrAbsent):
+		code, msg = Recoverable, "prerequisite function absent after creation. Check privileges and resume the same run"
 	case errors.Is(err, load.ErrViewPrivilege):
 		code, msg = Blocked, load.ErrViewPrivilege.Error()
 	case errors.Is(err, load.ErrViewPreflight):

@@ -109,7 +109,7 @@ func OpenRun(ctx context.Context, c config.Config, p plan.Plan, path, dir string
 }
 
 func openLive(ctx context.Context, c config.Config, p plan.Plan, path, dir string, approved *Epoch) (*Reader, error) {
-	if !p.Executable || !plan.Supports(p.Source.Kind, p.Target.Kind) ||
+	if !p.Executable || p.Unlock(c.Security.EncryptionKeyEnv) != nil || !plan.Supports(p.Source.Kind, p.Target.Kind) ||
 		c.Source.Kind != p.Source.Kind || c.Target.Kind != p.Target.Kind {
 		return nil, artifact.ErrInvalid
 	}
@@ -222,6 +222,8 @@ func (r *Reader) initialize(ctx context.Context, c config.Config) error {
 		inv, err = catalog.InspectStructureSQLServer(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
 	} else if r.Plan.FormatVersion < plan.ViewVersion {
 		inv, err = catalog.InspectGeneratorSQLServer(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
+	} else if r.Plan.FormatVersion == plan.PrereqVersion {
+		inv, err = catalog.InspectPrereqSQLServer(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
 	} else if r.Plan.Rules == plan.KingbaseTypesRules {
 		inv, err = catalog.InspectTypedPostgres(ctx, r.db, c.Source.Schemas, c.Source.ExpectedObjects)
 	} else if r.Plan.Rules == plan.KingbaseRules {

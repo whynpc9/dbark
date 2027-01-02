@@ -87,7 +87,7 @@ const constraintsSQL = `SELECT C.CONSTRAINT_NAME,C.CONSTRAINT_TYPE,C.SEARCH_COND
  LEFT JOIN USER_CONS_COLUMNS R ON R.OWNER=C.R_OWNER AND R.CONSTRAINT_NAME=C.R_CONSTRAINT_NAME AND R.POSITION=K.POSITION
  WHERE C.TABLE_NAME=? ORDER BY C.CONSTRAINT_NAME,K.POSITION`
 
-func (m *migration) constraints(ctx context.Context, table string, live *tableShape, obs observations) error {
+func (m *migration) constraints(ctx context.Context, table string, live *tableShape, obs observations, parse func(*structure.Rule, string)) error {
 	rows, err := m.control.QueryContext(ctx, constraintsSQL, table)
 	if err != nil {
 		return err
@@ -125,7 +125,7 @@ func (m *migration) constraints(ctx context.Context, table string, live *tableSh
 					continue
 				}
 				d.Kind = structure.Check
-				d.Parse(expr.String)
+				parse(d, expr.String)
 			default:
 				live.Active = false
 				continue

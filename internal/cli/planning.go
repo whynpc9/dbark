@@ -15,6 +15,7 @@ import (
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/profile"
+	"github.com/whynpc9/dbark/internal/prog/review"
 	"github.com/whynpc9/dbark/internal/source"
 )
 
@@ -23,12 +24,20 @@ func planning(args []string, stdout, stderr io.Writer) int {
 	f.SetOutput(io.Discard)
 	path := f.String("config", "", "migration YAML")
 	out := f.String("out", "", "new file or directory")
-	var input string
+	var input, prereq, expected string
+	var trust *review.Trust
 	if args[0] == "plan" {
 		f.StringVar(&input, "inventory", "", "source inventory")
+		f.StringVar(&prereq, "prereq", "", "prog prerequisite bundle")
+		f.StringVar(&expected, "expected-prereq-hash", "", "operator-approved prerequisite digest")
+		trust = (&progCall{flags: f}).signerFlags()
 	}
-	if f.Parse(args[1:]) != nil || f.NArg() != 0 || *path == "" || *out == "" || (args[0] == "plan" && input == "") {
-		fmt.Fprintln(stderr, "usage: dbark inspect --config FILE --out FILE | plan --config FILE --inventory FILE --out DIR")
+	err := f.Parse(args[1:])
+	invalidPlan := args[0] == "plan" && (input == "" ||
+		prereq == "" && (expected != "" || len(trust.Signers) != 0) ||
+		prereq != "" && !review.Digest(expected))
+	if err != nil || f.NArg() != 0 || *path == "" || *out == "" || invalidPlan {
+		fmt.Fprintln(stderr, "usage: dbark inspect --config FILE --out FILE | plan --config FILE --inventory FILE --out DIR [--prereq FILE --expected-prereq-hash SHA256 [--trusted-signer SHA256 ...]]")
 		return Usage
 	}
 	c, err := config.Load(*path)
@@ -55,6 +64,14 @@ func planning(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, "cannot verify target profile or evidence")
 		return Unsafe
+	}
+	if prereq != "" {
+		p, err := planPrerequisites(prereq, expected, *trust, inv, c, r, stderr)
+		if err != nil {
+			fmt.Fprintln(stderr, "cannot authenticate prerequisites, approvals or the bound base plan")
+			return Unsafe
+		}
+		return publishPlan(p, *out, stdout, stderr)
 	}
 	p, err := plan.Build(inv, c, r)
 	if err != nil {
@@ -136,7 +153,12 @@ func writeInventory(ctx context.Context, c config.Config, out string, stderr io.
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	fmt.Fprintln(stderr, "reading source catalog and effective permissions")
-	inv, err := catalog.Inspect(ctx, db, c.Source.Kind, c.Source.Schemas, c.Source.ExpectedObjects)
+	var inv catalog.Inventory
+	if c.Source.Kind == "sqlserver" && c.Target.Kind == "dm8" {
+		inv, err = catalog.InspectPrereqSQLServer(ctx, db, c.Source.Schemas, c.Source.ExpectedObjects)
+	} else {
+		inv, err = catalog.Inspect(ctx, db, c.Source.Kind, c.Source.Schemas, c.Source.ExpectedObjects)
+	}
 	if ctx.Err() == context.Canceled {
 		return catalog.Inventory{}, Interrupted
 	}

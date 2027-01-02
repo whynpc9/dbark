@@ -93,7 +93,7 @@ func (paths runFiles) standalone(c config.Config, id load.Identity) (plan.Plan, 
 		paths.capture = filepath.Join(base, "capture.json")
 	}
 	p, err := plan.Read(paths.plan, id.PlanHash)
-	if err != nil || !p.Executable {
+	if err != nil || !p.Executable || p.Unlock(c.Security.EncryptionKeyEnv) != nil {
 		return plan.Plan{}, capture.Manifest{}, artifact.ErrInvalid
 	}
 	key, err := capture.Key(c.Security.EncryptionKeyEnv)

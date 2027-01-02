@@ -12,6 +12,7 @@ import (
 	"github.com/whynpc9/dbark/internal/capture"
 	"github.com/whynpc9/dbark/internal/failure"
 	"github.com/whynpc9/dbark/internal/load"
+	"github.com/whynpc9/dbark/internal/prog/deploy"
 	"github.com/whynpc9/dbark/internal/target"
 )
 
@@ -21,6 +22,10 @@ func TestTransferExitCodes(t *testing.T) {
 		want int
 	}{
 		{driver.ErrBadConn, Recoverable},
+		{deploy.ErrPrivilege, Blocked},
+		{deploy.ErrNotReady, Blocked},
+		{deploy.ErrAbsent, Recoverable},
+		{errors.Join(deploy.ErrNotReady, artifact.ErrInvalid), Unsafe},
 		{errors.Join(load.ErrUnknown, driver.ErrBadConn), Unknown},
 		{errors.Join(load.ErrGuard, context.Canceled), Unknown},
 		{errors.Join(capture.ErrFreeze, context.Canceled), Blocked},

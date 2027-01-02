@@ -23,12 +23,15 @@ import (
 
 type migration struct {
 	*sessions
-	id          load.DestinationID
-	owner       load.Identity
-	legacySteps bool
-	binding     load.Binding
-	programs    *deploy.Proof
-	installing  bool
+	programProfile string
+
+	id            load.DestinationID
+	owner         load.Identity
+	legacySteps   bool
+	binding       load.Binding
+	programs      *deploy.Proof
+	prerequisites []initialStep
+	installing    bool
 }
 
 // OpenDestination accepts only the verified gateway route. The destructive
@@ -41,6 +44,16 @@ func OpenDestination(ctx context.Context, c config.Target, report profile.Report
 	if m.empty(ctx) != nil {
 		m.Close()
 		return nil, load.ErrConflict
+	}
+	if p.Prerequisites != nil {
+		if err := m.prerequisiteAccess(ctx, p); err != nil {
+			m.Close()
+			return nil, err
+		}
+		if err := m.requireCreation(ctx, "PROCEDURE", deploy.ErrPrivilege); err != nil {
+			m.Close()
+			return nil, err
+		}
 	}
 	// Probe and migration users can have different privileges. Check all
 	// required object classes before even creating the control tables.
@@ -106,6 +119,9 @@ func openMigration(ctx context.Context, c config.Target, report profile.Report, 
 		return nil, err
 	}
 	m := &migration{sessions: &sessions{db: db, endpoint: e, control: control}}
+	if len(report.ProgramRestrictions()) == 0 {
+		m.programProfile = report.Profile.ID
+	}
 	if err := m.identify(ctx, env, guarded); err != nil {
 		m.Close()
 		return nil, err

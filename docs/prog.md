@@ -13,7 +13,7 @@
 
 ## 操作步骤
 
-前提：已有可读取的 [SQL Server → DM8 迁移计划](sqlserver-dm8-pilot.md)，并使用[含程序能力的 DM8 档案](../evidence/programmability/README.md)。计划中的程序对象本来就不可执行，所以起草时可以使用整体受阻的计划。打包和部署必须使用可执行的全量计划，另行部署的程序须在数据计划中逐项批准排除。触发器另需[绑定延期和宿主](prog-triggers.md#先分开两次批准)。程序引用的每张表必须在计划中为可自动迁移，名称和列类型都取自这份计划。
+前提：已有可读取的 [SQL Server → DM8 迁移计划](sqlserver-dm8-pilot.md)，并使用[含程序能力的 DM8 档案](../evidence/programmability/README.md)。计划中的程序对象本来就不可执行，所以起草时可以使用整体受阻的计划。全量校验后打包和部署需要可执行的全量计划。[建表前部署](prog-prereq.md)使用尚缺前置函数的受阻草案。两条路径都要求另行部署的程序在数据计划中逐项批准排除。触发器另需[绑定延期和宿主](prog-triggers.md#先分开两次批准)。程序引用的每张表必须在计划中为可自动迁移，名称和列类型都取自这份计划。
 
 ```yaml
 programs:
@@ -49,6 +49,8 @@ programs:
 | 17 | `dbark prog sandbox cleanup --config migration.yaml` | 操作员或代理，仅沙箱账号。确认无须再部署或恢复后执行 |
 
 没有测试库时，已具备数据库级只读保护的 SQL Server 源可以省略步骤 6。代理完成步骤 9 后交还领取，由操作员按[只读测试流程](prog-readonly.md)执行 `prog readonly approve`，在步骤 10 和 13 都加上 `--production-readonly`。未获授权的对象不能在生产源运行。
+
+若表或视图依赖函数，步骤 14 改用 [`prog bundle --prereq`](prog-prereq.md)，用包和独立保存的摘要重新生成数据计划。前置函数随数据运行的 `apply` 创建，跳过步骤 15，使用 `verify --level full` 的 `prerequisites` 清单复核。
 
 步骤 7 至 10 由多个代理并行时，先用 `prog next` 领取对象，见[多代理并行](#多代理并行)。
 
@@ -375,11 +377,14 @@ dbark prog test 对象 --config migration.yaml --side source
 | `prog_difftest_rules` | 5 | 触发器按同次 DML 的结构化错误、通知和回滚见证判定。格式 4 不变，规则 v4 的报告即使重算哈希也不能通过 v5 复核。 |
 | `prog_status` | 3 | 保留逐项确认、仅编译清单和未决项。 |
 | `prog_plan`、`prog_deployment`、`prog_report` | 3 | 旧程序部署须用原版本及凭证完成。新部署须重新打包，禁止跨版本替换账本步骤。 |
-| 数据计划和复核 | 10、9 | 本线路普通数据计划不变。触发器延期使用可选 `deferred_triggers` 版本 1，复核中可选 `programmability` 使用版本 3。保留纯数据报告的原兼容条件，版本 8 及更早不能携带程序结论。详见[旧计划与新准入](../evidence/programmability/triggers.md#版本和旧计划)。 |
+| 前置包和关联的数据清单、计划、复核 | 1、8、15、10 | [前置包兼容说明](prog-prereq.md#格式兼容)，触发器延期仍需独立批准。 |
+| 普通数据计划和复核 | 10、9 | 本线路普通数据计划不变。触发器延期使用可选 `deferred_triggers` 版本 1，复核中可选 `programmability` 使用版本 3。保留纯数据报告的原兼容条件，版本 8 及更早不能携带程序结论。详见[旧计划与新准入](../evidence/programmability/triggers.md#版本和旧计划)。 |
 
 分诊文件仍为 1，规则为 `prog_triage_v2`。重新盘点、分诊触发器并按新上下文重跑 `prog_lint_dm8_v5` 和 `prog_difftest_v5`。仅测试规则变化时，原来的 `tested` 退回 `compiled`。已批准对象的任意审批输入变化都会使批准失效，退回 `drafting`。未知字段、未知版本和未批准差异不予采信。
 
 扫描规则 `prog_secret_scan_v1` 及只读规则 `prog_readonly_v3` 保持原判定。只读规则 v3 允许不读取表或视图的 SQL Server 局部变量赋值，拒绝在入口函数或任何被调函数中读取 `@@` 全局变量。v1 和 v2 的只读授权须重新签发，相关测试和审批须重做。只读执行仍限符合条件的函数。
+
+配置的 `format_version` 仍为 1，`programs` 和其中的 `twin` 均为可选。旧版本程序会拒绝不认识的段。SQL Server → DM8 保留函数调用时，清单用 v8、数据计划用 v15。前置包 v1 参与 `plan_hash`，含包的复核报告用 v10。其他数据迁移格式保持不变，详见[前置包兼容说明](prog-prereq.md#格式兼容)。
 
 ## 实测范围
 
@@ -392,6 +397,7 @@ make integration-prog-privacy
 make integration-prog-test
 make integration-prog-procedures
 make integration-prog-triggers
+make integration-prog-prereq
 make integration-prog-readonly
 make integration-prog-deploy
 ```

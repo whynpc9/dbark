@@ -122,7 +122,10 @@ func (c Contract) compileView(o *Entry, byID map[string]*Entry, review config.Vi
 		v.block(def.Problem(sqlsyntax.Span{}, "VIEW", reason), false)
 		return v, ""
 	}
-	if o.View == nil || o.DefinitionDigest == "" || def.Grammar != sqlsyntax.Grammar || c.Policy.Views != sqlsyntax.Grammar || len(o.Columns) == 0 || o.Names == nil || len(o.Names.Columns) != len(o.Columns) {
+	if c.FormatVersion == PrereqVersion && def.Grammar == sqlsyntax.CallGrammar {
+		v.Grammar = def.Grammar
+	}
+	if o.View == nil || o.DefinitionDigest == "" || def.Grammar != v.Grammar || c.Policy.Views != sqlsyntax.Grammar || len(o.Columns) == 0 || o.Names == nil || len(o.Names.Columns) != len(o.Columns) {
 		return reject("definition_unavailable")
 	}
 	v.Parsed = def.Failure == nil
@@ -135,6 +138,10 @@ func (c Contract) compileView(o *Entry, byID map[string]*Entry, review config.Vi
 	}
 	for _, b := range o.Bindings {
 		dep := byID[b.ObjectID]
+		if b.Status == prerequisite && dep != nil && dep.Kind == scalarFunction && c.Prerequisites != nil && v.Grammar == sqlsyntax.CallGrammar {
+			v.Dependencies = append(v.Dependencies, b.ObjectID)
+			continue
+		}
 		if b.Status != "mapped" || dep == nil || b.Kind != "expression" || dep.Kind != "table" && dep.Kind != "view" || dep.Decision == Excluded || dep.Names == nil || len(dep.Names.Columns) != len(dep.Columns) {
 			return reject("unsafe_dependency")
 		}
@@ -180,6 +187,9 @@ func (c Contract) compileView(o *Entry, byID map[string]*Entry, review config.Vi
 		dialect = sqlsyntax.PostgreSQL
 	}
 	if manual {
+		if v.Grammar == sqlsyntax.CallGrammar {
+			return reject("override_function_dependency")
+		}
 		a := review.Approval
 		if !review.Valid() || a.ID != o.StableID || a.SourceDigest != o.DefinitionDigest || a.Target != o.TargetName || !slices.Equal(a.Dependencies, v.Dependencies) || !slices.Equal(a.Columns, v.Columns) {
 			return reject("override_contract")
@@ -195,7 +205,7 @@ func (c Contract) compileView(o *Entry, byID map[string]*Entry, review config.Vi
 	if q == nil {
 		return reject("invalid_tokens")
 	}
-	b := viewBinder{def: def, manual: manual, namespace: c.Target.Namespace, names: names, output: o, byID: byID, plan: v}
+	b := viewBinder{contract: c, def: def, manual: manual, namespace: c.Target.Namespace, names: names, output: o, byID: byID, plan: v}
 	if c.Scope != nil {
 		b.fold = !pg && !manual && strings.Contains(c.Scope.Environment.Collation, "_CI_")
 	}
@@ -276,6 +286,11 @@ func (c Contract) appendViews(ddl *strings.Builder, omit map[string]bool) error 
 	}
 	byID, _ := c.viewInputs(c.Objects)
 	available := map[string]bool{}
+	if c.Prerequisites != nil {
+		for _, u := range c.Prerequisites.Units {
+			available[u.StableID] = true
+		}
+	}
 	for _, o := range c.Tables() {
 		available[o.StableID] = (o.Decision == Auto || o.Decision == Unverified) && !omit[o.PhysicalName()]
 	}

@@ -33,15 +33,34 @@ func TestViewsSQLServerDM8PriorExclusions(t *testing.T) {
 	if prev == "" || os.Getenv("DBARK_INTEGRATION") != "1" {
 		t.Skip("set DBARK_EARLY_V10_ROOT to a build from d467ed6")
 	}
+	m := priorFunctionExclusions(t, prev, "", "")
+	for _, o := range m.plan.Objects {
+		if o.Kind == "view" && !slices.Contains(o.Dependencies, catalog.Dependency{Kind: "expression"}) {
+			t.Fatal("expected a prior anonymous function dependency")
+		}
+	}
+	m.capture(t, "prior.json", 0)
+	m.bin = testkit.BuildTagged(t, "dbark", "dm8")
+	m.capture(t, "capture.json", 0)
+	m.db.SQL(t, `USE dbark8
+GO
+ALTER VIEW compat.v AS SELECT compat.fn(id)+compat.other(id)+1 AS i FROM compat.items`)
+	m.capture(t, "drift.json", 7)
+}
+
+func priorFunctionExclusions(t *testing.T, prev, dsn, ca string) *migration {
+	t.Helper()
 	root, err := filepath.Abs(prev)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := prepare(t, testkit.Binary(filepath.Join(root, "bin/dbark")), "", "")
+	m := prepare(t, testkit.Binary(filepath.Join(root, "bin/dbark")), dsn, ca)
 	m.db.SQL(t, `USE dbark8
 GO
 CREATE SCHEMA compat
 GO
+SET ANSI_NULLS ON
+SET QUOTED_IDENTIFIER ON
 CREATE TABLE compat.items (id INT PRIMARY KEY)
 INSERT INTO compat.items VALUES (23)
 GO
@@ -53,14 +72,14 @@ CREATE VIEW compat.v AS SELECT compat.fn(id)+compat.other(id) AS i FROM compat.i
 	m.dir = t.TempDir()
 	base, _, _ := strings.Cut(m.yaml, "policy:")
 	base = strings.ReplaceAll(base, "dbo", "compat")
+	if dsn != "" {
+		base = strings.Replace(base, "security: {", "security: {spool_dir: scratch, ", 1)
+	}
 	writeFile(t, m.file("freeze.json"), []byte(m.proof))
 	writeFile(t, m.file("migration.yaml"), []byte(base))
 	m.cli(t, 0, "inspect", "--config", "migration.yaml", "--out", "inv.json")
 	var excluded []config.Exclusion
 	for _, o := range m.generatorPlan(t, "review", 3).Objects {
-		if o.Kind == "view" && !slices.Contains(o.Dependencies, catalog.Dependency{Kind: "expression"}) {
-			t.Fatal("expected a prior anonymous function dependency")
-		}
 		if o.Kind != "table" {
 			excluded = append(excluded, config.Exclusion{ObjectID: o.StableID, Reason: "manual",
 				Approval: config.Approval{Ref: "COMPAT-71"}})
@@ -88,13 +107,7 @@ CREATE VIEW compat.v AS SELECT compat.fn(id)+compat.other(id) AS i FROM compat.i
 	}
 	save()
 	m.plan = m.generatorPlan(t, "approved", 0)
-	m.capture(t, "prior.json", 0)
-	m.bin = testkit.BuildTagged(t, "dbark", "dm8")
-	m.capture(t, "capture.json", 0)
-	m.db.SQL(t, `USE dbark8
-GO
-ALTER VIEW compat.v AS SELECT compat.fn(id)+compat.other(id)+1 AS i FROM compat.items`)
-	m.capture(t, "drift.json", 7)
+	return m
 }
 
 func viewFixture(t *testing.T) (testkit.DM8, *migration) {

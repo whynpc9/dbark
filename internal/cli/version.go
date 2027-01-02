@@ -11,6 +11,7 @@ import (
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/outline"
 	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/prog/bundle"
 	"github.com/whynpc9/dbark/internal/prog/deploy"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
 	"github.com/whynpc9/dbark/internal/prog/disposition"
@@ -74,6 +75,7 @@ func versionInfo(verbose bool) versionResult {
 		v.Protocols = map[string]int{"cli": 1, "config": 1, "inventory": catalog.FormatVersion, "plan": plan.FormatVersion, "deferred_triggers": plan.DeferredTriggerVersion, "capture": capture.FormatVersion, "package": spool.Version, "run": load.FormatVersion, "recovery": load.RecoveryVersion, "canonical": 2, "postgresql_canonical": 3, "postgresql_inventory": catalog.PostgresStructureVersion, "postgresql_plan": plan.PostgresStructureVersion, "cross_plan": plan.CrossVersion, "oceanbase_plan": plan.OceanBaseVersion, "verify": verify.FormatVersion,
 			"outline": outline.FormatVersion, "prog_inventory": inventory.FormatVersion, "prog_triage": triage.FormatVersion, "prog_exclusions": triage.ExclusionVersion,
 			"prog_workspace": workspace.FormatVersion, "prog_context": progctx.FormatVersion, "prog_samples": samples.FormatVersion, "prog_lint": lint.ReportVersion, "prog_compile": sandbox.CompileVersion, "prog_sandbox": sandbox.RegistryVersion, "prog_status": StatusVersion,
+			"prog_prereq": bundle.PrereqVersion, "prereq_inventory": catalog.PrereqVersion, "prereq_plan": plan.PrereqVersion, "prereq_verify": verify.PrereqVersion,
 			"prog_plan": deploy.PlanVersion, "prog_deployment": deploy.ProofVersion, "prog_report": deploy.ReportVersion,
 			"prog_review": review.DocumentVersion, "prog_approval": review.Version, "prog_provenance": review.ProvenanceVersion,
 			"prog_disposition": disposition.FormatVersion, "prog_difference_catalog": disposition.CatalogVersion, "prog_consents": disposition.ConsentVersion, "prog_scalar_case": difftest.ScalarCaseVersion,

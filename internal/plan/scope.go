@@ -208,7 +208,7 @@ func (p Contract) decideScope(objects []catalog.Object) ([]Entry, *Approval, []s
 	if len(requests) > 0 {
 		blockers = append(blockers, "unmatched_exclusion")
 	}
-	bindReferences(entries)
+	p.bindReferences(entries)
 	return entries, prefix, blockers, nil
 }
 
@@ -282,7 +282,7 @@ func (p Plan) validScope() bool {
 	if err != nil || !reflect.DeepEqual(prefix, p.Scope.Prefix) || p.Executable && len(blockers) != 0 {
 		return false
 	}
-	if p.DeferredTriggers != nil && !p.DeferredTriggers.equal(p.triggerDeferrals(want)) {
+	if (p.DeferredTriggers != nil || p.FormatVersion == PrereqVersion) && !p.DeferredTriggers.equal(p.triggerDeferrals(want)) {
 		return false
 	}
 	if p.FormatVersion >= StructureVersion && !p.structures(want) && p.Executable {

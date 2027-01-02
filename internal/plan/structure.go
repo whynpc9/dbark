@@ -23,6 +23,14 @@ type Layout struct {
 	Pending bool   `json:"member_approval_pending,omitempty"`
 }
 
+// HasCalls selects the extended grammar only when a physical table was
+// planned with a bound function. Legacy table inspection stays unchanged.
+func (l *Layout) HasCalls() bool {
+	return l != nil && slices.ContainsFunc(l.Items, func(i Item) bool {
+		return len(i.Rule.Expression.Calls()) > 0
+	})
+}
+
 type Item struct {
 	ID     string         `json:"object_id"`
 	Column int            `json:"column_ordinal,omitempty"`
@@ -50,6 +58,7 @@ func (o Entry) Writable(ordinal int) bool {
 
 type structurePlanner struct {
 	contract  Contract
+	functions map[string]string
 	tables    map[[2]string]*Entry
 	sequences map[string]*Entry
 	requests  map[slot]config.StructureApproval
@@ -100,6 +109,14 @@ func (c Contract) planStructures(entries []Entry) bool {
 
 func (p *structurePlanner) layouts(entries []Entry) {
 	c := p.contract
+	if c.FormatVersion == PrereqVersion {
+		p.functions = map[string]string{}
+		for _, o := range entries {
+			if o.Kind == scalarFunction && o.Decision == Excluded {
+				p.functions[o.StableID] = o.PhysicalName()
+			}
+		}
+	}
 	pg := c.postgresStructure()
 	if !IsKingbase(c.Rules) && !IsOceanBase(c.Rules) {
 		rejectDuplicateIndexes(entries)
@@ -246,6 +263,34 @@ func validInteger(c catalog.Column, n int64) bool {
 // SQL Server infers decimal types for large literals. Bind arithmetic only
 // in the measured INT subset, without implicit character or decimal casts.
 func integerExpression(t *Entry, d structure.Rule) (*structure.Expr, bool) {
+	return bindInteger(t, d, nil)
+}
+
+// A blocked draft can still propose an independent structure approval
+// (e.g. virtualizing a persisted column). Its missing binding stays a
+// blocker until an approved function with this signature is present.
+func (p *structurePlanner) expression(t, caller *Entry, column int, d structure.Rule) (*structure.Expr, bool) {
+	return bindInteger(t, d, func(f *structure.Expr) bool {
+		c := p.contract
+		u, ok := c.function(caller, column, f.Schema, f.Name, len(f.Args))
+		if !ok && c.FormatVersion == PrereqVersion {
+			id := c.scalarID(f.Schema, f.Name)
+			edge := catalog.Dependency{Kind: "expression", ObjectID: id, SourceColumn: column}
+			name, found := p.functions[id]
+			if found && slices.ContainsFunc(caller.Bindings, func(b Binding) bool { return b.Dependency == edge && b.Status == "missing_prerequisite" }) {
+				f.Schema, f.Name = c.Target.Namespace, name
+				return true
+			}
+		}
+		if !ok {
+			return false
+		}
+		f.Schema, f.Name = c.Target.Namespace, u.Name
+		return true
+	})
+}
+
+func bindInteger(t *Entry, d structure.Rule, bind func(*structure.Expr) bool) (*structure.Expr, bool) {
 	if d.Rejected != "" || d.Expression == nil {
 		return nil, false
 	}
@@ -265,11 +310,21 @@ func integerExpression(t *Entry, d structure.Rule) (*structure.Expr, bool) {
 		return nil, false
 	}
 	e, ok := d.Expression.Bind(func(name string) (string, bool) {
+		if d.Kind == structure.Default {
+			return "", false
+		}
 		c, physical, found := column(t, name)
 		return physical, found && c.Type == "int" && (c.Generated == nil || d.Kind == structure.Check)
 	})
 	if !ok {
 		return nil, false
+	}
+	parse := structure.Parse
+	for _, f := range e.Calls() {
+		if bind == nil || !bind(f) {
+			return nil, false
+		}
+		parse = structure.ParseCalls
 	}
 	// A decoded tree must still round-trip through the same expression
 	// grammar. In particular a scalar cannot be supplied as a CHECK.
@@ -277,14 +332,14 @@ func integerExpression(t *Entry, d structure.Rule) (*structure.Expr, bool) {
 	if err != nil {
 		return nil, false
 	}
-	_, reason := structure.Parse(d.Kind, sql)
+	_, reason := parse(d.Kind, sql)
 	return e, reason == ""
 }
 
 func (p *structurePlanner) generated(o *Entry, i int) {
 	c := o.Columns[i]
 	d := *c.Generated
-	expr, ok := integerExpression(o, d)
+	expr, ok := p.expression(o, o, c.Ordinal, d)
 	if !ok || d.Kind != structure.Generated || d.Column != c.Name || !d.Deterministic || !d.Precise || c.Type != "int" ||
 		slices.Contains(o.PrimaryKey, c.Name) {
 		o.refuse(fmt.Sprintf("column_%d_unsupported_generation", c.Ordinal))
@@ -341,13 +396,19 @@ func (p *structurePlanner) member(o, t *Entry) structure.Rule {
 			d.Sequence = &structure.SequenceName{Schema: p.contract.Target.Namespace, Name: seq.PhysicalName()}
 			return d
 		}
+		if ok && c.Type == "int" && c.Generated == nil && len(d.Expression.Calls()) > 0 {
+			if expr, bound := p.expression(t, o, 0, d); bound {
+				d.Expression, d.Column = expr, name
+				return d
+			}
+		}
 		if !ok || c.Generated != nil || d.Expression == nil || d.Expression.Op != "integer" || !validInteger(c, d.Expression.Integer) {
 			o.refuse("unsupported_default")
 		}
 		d.Column = name
 	case structure.Check:
 		var ok bool
-		d.Expression, ok = integerExpression(t, d)
+		d.Expression, ok = p.expression(t, o, 0, d)
 		if !ok {
 			o.refuse("unsupported_check")
 		}
@@ -356,7 +417,7 @@ func (p *structurePlanner) member(o, t *Entry) structure.Rule {
 	default:
 		o.refuse("unsupported_member_kind")
 	}
-	if (d.Disabled || d.Untrusted) && len(o.Reasons) == 0 {
+	if (d.Disabled || d.Untrusted) && (len(o.Reasons) == 0 || slices.Equal(o.Reasons, []string{"missing_prerequisite_dependency"})) {
 		d.Disabled, d.Untrusted = false, false
 		p.change(o, 0, "validate", "enable_and_validate_all_rows", d)
 	}

@@ -156,7 +156,11 @@ func (s *Snapshot) structures(ctx context.Context, conn *sql.Conn, inScope map[i
 			o := &s.Objects[index]
 			d.Kind = o.Kind
 			if version < GeneratorVersion || !d.SequenceDefault(def.String) {
-				d.Parse(def.String)
+				if version == PrereqVersion {
+					d.ParseCalls(def.String)
+				} else {
+					d.Parse(def.String)
+				}
 			}
 			if legacyRule != 0 {
 				d.Rejected = "bound_rule"
@@ -188,7 +192,11 @@ func (s *Snapshot) structures(ctx context.Context, conn *sql.Conn, inScope map[i
 					if !def.Valid {
 						s.gap(o.Qualified(), "expression_not_visible")
 					}
-					d.Parse(def.String)
+					if version == PrereqVersion {
+						d.ParseCalls(def.String)
+					} else {
+						d.Parse(def.String)
+					}
 					c.Generated = &d
 					return nil
 				}

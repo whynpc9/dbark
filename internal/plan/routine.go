@@ -69,6 +69,11 @@ func (c Contract) SandboxTable(o Entry, namespace string) (string, error) {
 	if namespace == "" || namespace == c.Target.Namespace || o.Kind != "table" {
 		return "", artifact.ErrInvalid
 	}
+	// A table's approved function calls are qualified to the migration
+	// namespace. Sandbox jobs have no grant to reproduce that dependency.
+	if o.Layout.HasCalls() {
+		return "", artifact.ErrInvalid
+	}
 	c.Target.Namespace = namespace
 	o.TargetName = quote(namespace) + "." + quote(o.PhysicalName())
 	if o.Counter != nil {

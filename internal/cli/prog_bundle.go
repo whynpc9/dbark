@@ -49,6 +49,7 @@ func summarizeUntested(p deploy.Plan) (untestedSummary, string) {
 
 func progBundle(c *progCall) int {
 	path := c.flags.String("config", "migration.yaml", "operator configuration")
+	prereq := c.flags.Bool("prereq", false, "only functions required before table creation")
 	trust := c.signerFlags()
 	if !c.parse(0, 0) || c.claim != "" || *path == "" {
 		return c.misuse()
@@ -64,6 +65,9 @@ func progBundle(c *progCall) int {
 		return c.fail(err, Unsafe)
 	}
 	defer root.Close()
+	if *prereq {
+		return c.bundlePrerequisites(root, cfg, *trust)
+	}
 	p, err := c.assemble(root, *trust)
 	if err == nil && (p.Namespace != cfg.Target.Namespace || cfg.Target.Kind != "dm8") {
 		err = artifact.ErrInvalid
@@ -93,22 +97,27 @@ func progBundle(c *progCall) int {
 
 // Build from the live workspaces on both paths. Never select a subset on
 // the authority of the plan file supplied to deploy.
-func (c *progCall) assemble(root *workspace.Root, trust review.Trust) (deploy.Plan, error) {
+func (c *progCall) bundleInputs(root *workspace.Root) (*survey, string, error) {
 	v, err := c.survey(root)
 	if err != nil {
-		return deploy.Plan{}, err
+		return nil, "", err
 	}
 	if v.builder == nil {
-		return deploy.Plan{}, workspace.ErrNotBound
+		return nil, "", workspace.ErrNotBound
 	}
 	if v.registry == nil {
-		return deploy.Plan{}, sandbox.ErrNotAdmitted
+		return nil, "", sandbox.ErrNotAdmitted
 	}
 	if !root.Inventory.Complete || len(v.In(queue.Invalid)) != 0 {
-		return deploy.Plan{}, artifact.ErrInvalid
+		return nil, "", artifact.ErrInvalid
 	}
 	id := v.registry.Identity
 	target, err := artifact.Hash([]string{id.Kind, id.Database, id.Permanent, id.Incarnation})
+	return v, target, err
+}
+
+func (c *progCall) assemble(root *workspace.Root, trust review.Trust) (deploy.Plan, error) {
+	v, target, err := c.bundleInputs(root)
 	if err != nil {
 		return deploy.Plan{}, err
 	}
@@ -159,14 +168,19 @@ func programObject(item triage.Item) deploy.Object {
 // An offline status can validate the signature but cannot establish its
 // trust anchor. Bundle and deploy always supply the independent allowlist.
 func (s *subject) approvedUnit(trust *review.Trust) (deploy.Unit, error) {
+	u, _, err := s.approvedDocument(trust)
+	return u, err
+}
+
+func (s *subject) approvedDocument(trust *review.Trust) (deploy.Unit, review.Document, error) {
 	var u deploy.Unit
 	var r review.Record
 	if !s.space.State.Reached(workspace.Approved) || s.space.Result("approve", &r) != nil {
-		return u, artifact.ErrInvalid
+		return u, review.Document{}, artifact.ErrInvalid
 	}
 	d, err := s.reviewDocument(false, r.VerificationMode == disposition.CompiledOnly)
 	if err != nil || s.releaseable(d) != nil {
-		return u, artifact.ErrInvalid
+		return u, review.Document{}, artifact.ErrInvalid
 	}
 	if trust == nil {
 		err = r.Check(d.Binding)
@@ -174,23 +188,23 @@ func (s *subject) approvedUnit(trust *review.Trust) (deploy.Unit, error) {
 		err = trust.Verify(r, d.Binding)
 	}
 	if err != nil {
-		return u, err
+		return u, review.Document{}, err
 	}
 	original, err := s.originalReview(d, r.Rebuild)
 	if err != nil {
-		return u, err
+		return u, review.Document{}, err
 	}
 	back := *d.Compile.Readback
 	back.Dependencies = slices.Clone(back.Dependencies)
 	for i, dep := range back.Dependencies {
 		if dep.Namespace != s.registry.Identity.Namespace {
-			return u, artifact.ErrInvalid
+			return u, review.Document{}, artifact.ErrInvalid
 		}
 		back.Dependencies[i].Namespace = s.registry.Migration
 	}
 	h, err := sandbox.ReadbackHash(back)
 	if err != nil {
-		return u, err
+		return u, review.Document{}, err
 	}
 	needs := append([]string{}, s.space.Verdict.Needs...)
 	slices.Sort(needs)
@@ -201,5 +215,5 @@ func (s *subject) approvedUnit(trust *review.Trust) (deploy.Unit, error) {
 	if d.Test != nil {
 		u.Trigger = d.Test.Trigger
 	}
-	return u, nil
+	return u, d, nil
 }

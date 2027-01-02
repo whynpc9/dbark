@@ -44,7 +44,7 @@ var progCommands = map[string]struct {
 	"compile":          {"OBJECT --config FILE", progCompile},
 	"approve":          {"OBJECT --approver NAME [--config FILE] [--production-readonly | --compiled-only] [--signing-key FILE --expected-review-hash SHA256 [--approve-item SHA256 ...]]", progApprove},
 	"review":           {"OBJECT [--compiled-only]", progReview},
-	"bundle":           {"[--config FILE] [--trusted-signer SHA256 ...]", progBundle},
+	"bundle":           {"[--prereq] [--config FILE] [--trusted-signer SHA256 ...]", progBundle},
 	"deploy":           {"--run-dir DIR --expected-prog-plan-hash SHA256 [--trusted-signer SHA256 ...] [--config FILE] [--package DIR | --plan FILE --capture FILE --freeze-evidence FILE]", progDeploy},
 	"report":           {"", progReport},
 	"test":             {"OBJECT --config FILE [--side source|target|both] [--production-readonly]", progTest},

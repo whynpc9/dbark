@@ -21,6 +21,8 @@ type viewField struct {
 }
 
 type viewBinder struct {
+	contract     Contract
+	calls        map[*sqlsyntax.Expr]string
 	def          sqlsyntax.ViewDefinition
 	manual, fold bool
 	namespace    string
@@ -65,6 +67,9 @@ func (b *viewBinder) relation(r sqlsyntax.Relation, left bool, used map[string]b
 	var found viewRelation
 	for _, id := range b.plan.Dependencies {
 		o := b.byID[id]
+		if o.Kind == scalarFunction {
+			continue
+		}
 		schema, name := o.Schema, o.Name
 		if b.manual {
 			schema, name = b.namespace, o.PhysicalName()
@@ -166,6 +171,16 @@ func (b *viewBinder) compile(q *sqlsyntax.Query) string {
 			b.relation(j.Right, j.Kind == "LEFT", used)
 			b.bind(j.On, 0)
 		}
+	}
+	b.calls = map[*sqlsyntax.Expr]string{}
+	for _, e := range q.Calls() {
+		u, ok := b.contract.function(b.output, 0, e.Name[0].Text, e.Name[1].Text, len(e.Args))
+		if !ok {
+			b.fail(e.Span, "FUNCTION", "unbound_function")
+			return ""
+		}
+		b.calls[e] = quote(b.namespace) + "." + quote(u.Name)
+		used[u.StableID] = true
 	}
 	if len(used) != len(b.plan.Dependencies) {
 		b.fail(sqlsyntax.Span{}, "FROM", "dependency_set")

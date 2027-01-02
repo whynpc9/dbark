@@ -44,6 +44,9 @@ func (r *Report) checkViews(ctx context.Context, root *os.Root, src *capture.Rea
 		return artifact.ErrInvalid
 	}
 	valid := map[string]bool{}
+	for id, physical := range inventory.Prerequisites {
+		valid[id] = physical > 0
+	}
 	for i, o := range src.Plan.Tables() {
 		t := inventory.Tables[i]
 		valid[o.StableID] = t.Matches && t.PhysicalID == run.Tables[i].PhysicalID
@@ -123,6 +126,9 @@ func (r *Report) recheckViews(p plan.Plan, before, after Inventory) {
 		return
 	}
 	changed := map[string]bool{}
+	for id, physical := range before.Prerequisites {
+		changed[id] = after.Prerequisites[id] != physical
+	}
 	for i, o := range p.Tables() {
 		changed[o.StableID] = i >= len(after.Tables) || !reflect.DeepEqual(before.Tables[i], after.Tables[i])
 	}

@@ -137,6 +137,12 @@ func (m *migration) finishRotation(ctx context.Context, dir string, p plan.Plan,
 	if err := m.Quiescent(ctx); err != nil {
 		return err
 	}
+	// A pending rotation may need DDL before the regular scope check.
+	if p.Prerequisites != nil {
+		if _, err := m.inspectPrograms(ctx, p); err != nil {
+			return err
+		}
+	}
 	r, err := m.wholeState(ctx, p, sealed, o, old, sealed.Tables[i], false)
 	if err != nil || r.state != "RETIRING" {
 		return errors.Join(artifact.ErrInvalid, err)

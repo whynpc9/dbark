@@ -2,6 +2,7 @@ package verify
 
 import (
 	"errors"
+	"reflect"
 	"time"
 
 	"github.com/whynpc9/dbark/internal/artifact"
@@ -14,6 +15,7 @@ import (
 )
 
 const FormatVersion = 9
+const PrereqVersion = 10
 const viewVersion = 8
 const valueVersion = 7
 const fingerprintVersion = 6
@@ -57,10 +59,11 @@ type Member struct {
 }
 
 type Inventory struct {
-	Views      []ViewShape
-	ExactScope bool
-	Tables     []TargetShape
-	Generators []Generator
+	Prerequisites map[string]int64 // stable ID to verified physical function ID
+	Views         []ViewShape
+	ExactScope    bool
+	Tables        []TargetShape
+	Generators    []Generator
 }
 
 // No live sequence numbers or column maxima leave the encrypted capture.
@@ -170,12 +173,16 @@ type Report struct {
 	Excluded         []string               `json:"excluded_objects"`
 	Unverified       []string               `json:"unverified"`
 	Pending          []string               `json:"application_cutover_pending"`
+	Prerequisites    *deploy.Checklist      `json:"prerequisites,omitempty"`
 	Programmability  *deploy.Checklist      `json:"programmability,omitempty"`
 }
 
 // A v1 report predates both fields. Omit only their zero values so strict
 // artifact decoding preserves v1 while a v2 no-loss report still writes [].
 func (r Report) compatibleWith(p plan.Plan) bool {
+	if (r.FormatVersion == PrereqVersion) != (p.Prerequisites != nil) || !reflect.DeepEqual(r.Prerequisites, prerequisiteChecklist(p, r.ReadyForCutover)) {
+		return false
+	}
 	if r.FormatVersion < FormatVersion && r.Programmability != nil || r.FormatVersion < viewVersion && len(r.Views.Objects) > 0 || r.FormatVersion < 4 && r.StructureChanges != nil || r.FormatVersion < generatorVersion && r.Generators != nil || r.FormatVersion < fingerprintVersion && r.Fingerprints != "" {
 		return false
 	}
@@ -188,7 +195,7 @@ func (r Report) compatibleWith(p plan.Plan) bool {
 		return p.FormatVersion < plan.StructureVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil
 	case 4:
 		return p.FormatVersion < plan.GeneratorVersion && r.Conclusion != "" && r.LossReport != nil && r.ScopeReport != nil && r.StructureChanges != nil
-	case generatorVersion, fingerprintVersion, valueVersion, viewVersion, FormatVersion:
+	case generatorVersion, fingerprintVersion, valueVersion, viewVersion, FormatVersion, PrereqVersion:
 		if r.FormatVersion < viewVersion && p.FormatVersion >= plan.ViewVersion {
 			return false
 		}
@@ -217,6 +224,10 @@ func newReport(r load.Run, p plan.Plan, m capture.Manifest) Report {
 		Views: ViewStatus{Compiled: "not_applicable", ResultValidated: "not_applicable"}, ApprovedLosses: []string{}, LossReport: []Loss{}, Excluded: []string{},
 		Unverified: []string{"full_verification_pending"},
 		Pending:    []string{"permissions", "functions_and_triggers", "application_sql_and_transactions", "manual_cutover_decision"}}
+	if p.Prerequisites != nil {
+		report.FormatVersion = PrereqVersion
+		report.Prerequisites = prerequisiteChecklist(p, false)
+	}
 	if len(p.ViewOrder) > 0 {
 		report.Views.Compiled = "unverified"
 		report.Views.ResultValidated = "unverified"

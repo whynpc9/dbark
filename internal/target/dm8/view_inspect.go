@@ -12,6 +12,7 @@ import (
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/verify"
 )
 
@@ -33,6 +34,24 @@ func viewColumnMatches(got columnShape, want catalog.Column) bool {
 	return got.matches(want)
 }
 
+// The data catalog, program approvals and DM8 each name scalar
+// functions differently. Match their identities before reading the edge.
+func viewDependencyKey(p plan.Plan, o plan.Entry) (objectKey, bool) {
+	name := o.PhysicalName()
+	switch o.Kind {
+	case "table", "view":
+		return objectKey{strings.ToUpper(o.Kind), name}, true
+	case "sql_scalar_function":
+		if p.Prerequisites != nil {
+			u, ok := p.Prerequisites.Find(o.StableID)
+			if ok && u.Kind == inventory.ScalarFunction && u.Name == name {
+				return objectKey{"FUNCTION", name}, true
+			}
+		}
+	}
+	return objectKey{}, false
+}
+
 func (m *migration) inspectView(ctx context.Context, p plan.Plan, entry plan.Entry) (verify.ViewShape, error) {
 	out := verify.ViewShape{ID: entry.StableID}
 	o := entry.Physical()
@@ -45,7 +64,11 @@ func (m *migration) inspectView(ctx context.Context, p plan.Plan, entry plan.Ent
 	want := map[objectKey]bool{}
 	for _, other := range p.Objects {
 		if slices.Contains(entry.Conversion.Dependencies, other.StableID) {
-			want[objectKey{strings.ToUpper(other.Kind), other.PhysicalName()}] = true
+			key, ok := viewDependencyKey(p, other)
+			if !ok {
+				return out, nil
+			}
+			want[key] = true
 		}
 	}
 	exact, err := viewDependencies(ctx, m.control, m.id.Namespace, o.Name, want, len(entry.Conversion.Dependencies))

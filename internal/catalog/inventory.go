@@ -14,6 +14,7 @@ import (
 )
 
 const FormatVersion = ViewVersion
+const PrereqVersion = 8
 const PostgresVersion = 6
 const PostgresStructureVersion = 7
 const ViewVersion = 5
@@ -165,7 +166,11 @@ func (o *Object) identify(s Source, verify bool) error {
 // Seal takes ownership of the snapshot. Primary key order is semantic. Column
 // order follows the catalog ordinal, independent of the order of delivery.
 func Seal(s Snapshot) (Inventory, error) {
-	return sealScope(s, FormatVersion)
+	version := FormatVersion
+	if s.Source.Kind == "sqlserver" && slices.ContainsFunc(s.Objects, Object.HasCalls) {
+		version = PrereqVersion
+	}
+	return sealScope(s, version)
 }
 
 func sealScope(s Snapshot, version int) (Inventory, error) {
@@ -198,8 +203,9 @@ func sealVersion(s Snapshot, version int) (Inventory, error) {
 }
 
 func (i *Inventory) normalize(verify bool) error {
-	if i.FormatVersion >= PostgresVersion && i.Source.Kind != "postgresql" ||
-		i.FormatVersion < PostgresVersion && i.Discovery != nil && len(i.Discovery.LargeObjects) != 0 {
+	pg := i.FormatVersion == PostgresVersion || i.FormatVersion == PostgresStructureVersion
+	if pg && i.Source.Kind != "postgresql" || i.FormatVersion == PrereqVersion && (i.Source.Kind != "sqlserver" || !slices.ContainsFunc(i.Objects, Object.HasCalls)) ||
+		!pg && i.Discovery != nil && len(i.Discovery.LargeObjects) != 0 {
 		return artifact.ErrInvalid
 	}
 	if i.Source.Kind != "sqlserver" && (i.Source.Kind != "postgresql" || i.FormatVersion < ViewVersion) ||
@@ -224,10 +230,10 @@ func (i *Inventory) normalize(verify bool) error {
 	// The names, including auto-generated constraint names, do not.
 	members := make(map[[2]string][]string)
 	for _, o := range i.Objects {
-		if i.FormatVersion < PostgresVersion && len(o.Hierarchy) != 0 ||
-			slices.ContainsFunc(o.Columns, func(c Column) bool { return (c.Postgres != nil) != (i.FormatVersion >= PostgresVersion) }) ||
+		if !pg && len(o.Hierarchy) != 0 || i.FormatVersion != PrereqVersion && o.HasCalls() ||
+			slices.ContainsFunc(o.Columns, func(c Column) bool { return (c.Postgres != nil) != pg }) ||
 			i.FormatVersion < StructureVersion && o.HasStructure() || i.FormatVersion < GeneratorVersion && o.HasGenerator() ||
-			o.View != nil && (i.FormatVersion < ViewVersion || o.Kind != "view" || o.View.Grammar != sqlsyntax.Grammar || (o.View.Failure == nil) == (len(o.View.Tokens) == 0)) {
+			o.View != nil && (i.FormatVersion < ViewVersion || o.Kind != "view" || o.View.Grammar != sqlsyntax.Grammar && o.View.Grammar != sqlsyntax.CallGrammar || (o.View.Failure == nil) == (len(o.View.Tokens) == 0)) {
 			return artifact.ErrInvalid
 		}
 		if o.Rule != nil {
@@ -268,6 +274,12 @@ func (i *Inventory) normalize(verify bool) error {
 	return nil
 }
 
+func (o Object) HasCalls() bool {
+	has := func(d *structure.Rule) bool { return d != nil && len(d.Expression.Calls()) != 0 }
+	return o.View != nil && o.View.Grammar == sqlsyntax.CallGrammar || has(o.Rule) || has(o.PrimaryIndex) ||
+		slices.ContainsFunc(o.Columns, func(c Column) bool { return has(c.Generated) })
+}
+
 func (o Object) HasStructure() bool {
 	return o.SystemNamed || o.Rule != nil || o.PrimaryIndex != nil || len(o.Members) != 0 ||
 		slices.ContainsFunc(o.Columns, func(c Column) bool { return c.Generated != nil })
@@ -301,7 +313,7 @@ func Read(path string) (Inventory, error) {
 		if i.Discovery != nil || slices.ContainsFunc(i.Objects, func(o Object) bool { return o.DefinitionDigest != "" || len(o.Dependencies) > 0 }) {
 			return Inventory{}, artifact.ErrInvalid
 		}
-	case ScopeVersion, StructureVersion, GeneratorVersion, FormatVersion, PostgresVersion, PostgresStructureVersion:
+	case ScopeVersion, StructureVersion, GeneratorVersion, FormatVersion, PostgresVersion, PostgresStructureVersion, PrereqVersion:
 		if i.Discovery == nil || i.reconcile(true) != nil {
 			return Inventory{}, artifact.ErrInvalid
 		}

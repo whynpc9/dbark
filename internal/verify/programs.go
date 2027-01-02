@@ -3,6 +3,7 @@ package verify
 import (
 	"context"
 	"errors"
+	"reflect"
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/capture"
@@ -10,6 +11,37 @@ import (
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/prog/deploy"
 )
+
+func matchedPrerequisites(p plan.Plan, inventory Inventory) bool {
+	if p.Prerequisites == nil {
+		return len(inventory.Prerequisites) == 0
+	}
+	if len(inventory.Prerequisites) == 0 || len(inventory.Prerequisites) != len(p.Prerequisites.Units) {
+		return false
+	}
+	physical := make(map[int64]bool, len(inventory.Prerequisites))
+	for _, u := range p.Prerequisites.Units {
+		id := inventory.Prerequisites[u.StableID]
+		if id <= 0 || physical[id] {
+			return false
+		}
+		physical[id] = true
+	}
+	return true
+}
+
+func prerequisiteChecklist(p plan.Plan, verified bool) *deploy.Checklist {
+	if p.Prerequisites == nil {
+		return nil
+	}
+	b := p.Prerequisites
+	d := deploy.Plan{Hash: b.Hash, Contract: deploy.Contract{RunID: b.RunID}}
+	for _, u := range b.Units {
+		d.Objects = append(d.Objects, deploy.Object{StableID: u.StableID, Kind: u.Kind, Final: deploy.Blocked, ReviewHash: u.ReviewHash,
+			Mode: u.Conditions.Mode, Warning: u.Conditions.Warning, CatalogVersion: u.Conditions.Catalog, Differences: u.Conditions.Differences})
+	}
+	return d.Checklist(verified)
+}
 
 // A verifier can only inspect the program scope authenticated in this run.
 // The separate deployment entry point needs freshly authorized statements.
@@ -66,7 +98,7 @@ func begin(ctx context.Context, dir, env string, run load.Run, b load.Binding, p
 		}
 		old, err := ReadDetails(dir, env, run)
 		if err != nil || old.Level != "full" || !old.ReadyForCutover || old.ScopeReport == nil || !old.ScopeComplete ||
-			!old.Coverage.ExactTargetScope || old.Coverage.Matched != old.Coverage.Approved || len(old.Unverified) != 0 || old.Programmability != nil {
+			!old.Coverage.ExactTargetScope || old.Coverage.Matched != old.Coverage.Approved || len(old.Unverified) != 0 || old.Programmability != nil || !reflect.DeepEqual(old.Prerequisites, prerequisiteChecklist(p, true)) {
 			return deploy.ErrNotReady
 		}
 		if stored != nil {

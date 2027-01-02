@@ -34,6 +34,7 @@ func TestCLI(t *testing.T) {
 			t.Fatalf("invalid version response: %+v", r)
 		}
 		for name, version := range map[string]int{
+			"prog_prereq": 1, "prereq_inventory": 8, "prereq_plan": 15, "prereq_verify": 10,
 			"prog_workspace": 6, "prog_context": 5, "prog_status": 3, "prog_diagnosis": 4, "prog_samples": 1,
 			"prog_sandbox": 3, "prog_compile": 3, "prog_consents": 1,
 			"deferred_triggers": 1, "prog_triage": 1, "prog_scalar_case": 1, "prog_procedure_case": 2, "prog_trigger_case": 3,

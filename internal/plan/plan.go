@@ -15,6 +15,7 @@ import (
 	"github.com/whynpc9/dbark/internal/catalog"
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/profile"
+	"github.com/whynpc9/dbark/internal/prog/bundle"
 )
 
 const FormatVersion = ViewVersion
@@ -91,7 +92,9 @@ type Chunking struct {
 // Contract is the complete semantic hash input. The linear DAG and primary
 // keys are ordered. Object discovery order has no meaning.
 type Contract struct {
-	DeferredTriggers  *DeferredTriggers   `json:"deferred_triggers,omitempty"`
+	DeferredTriggers *DeferredTriggers     `json:"deferred_triggers,omitempty"`
+	Prerequisites    *bundle.Prerequisites `json:"prerequisites,omitempty"`
+
 	ViewOrder         []string            `json:"view_order,omitempty"`
 	FormatVersion     int                 `json:"format_version"`
 	Rules             string              `json:"rules"`
@@ -113,6 +116,9 @@ type Contract struct {
 }
 
 type Plan struct {
+	PrerequisiteSQL []byte `json:"encrypted_prerequisites,omitempty"`
+	programs        *programs
+
 	Status          string    `json:"status"`
 	ReadyForCutover bool      `json:"ready_for_cutover"`
 	CreatedAt       time.Time `json:"created_at"`
@@ -123,7 +129,7 @@ type Plan struct {
 
 func Build(inv catalog.Inventory, c config.Config, r profile.Report) (Plan, error) {
 	d := routes[endpoints{c.Source.Kind, c.Target.Kind}]
-	return build(inv, c, r, d.version(inv.FormatVersion), true)
+	return build(inv, c, r, d.version(inv.FormatVersion), buildOptions{deferTriggers: true})
 }
 
 // Rebuild never upgrades a previously approved plan during capture,
@@ -132,20 +138,37 @@ func (p Plan) Rebuild(inv catalog.Inventory, c config.Config, r profile.Report) 
 	if p.FormatVersion == 1 && p.Source.Kind == "" && p.Target.Kind == "" {
 		p.Source.Kind, p.Target.Kind = c.Source.Kind, c.Target.Kind
 	}
-	if !p.knownVersion() || p.Source.Kind != c.Source.Kind || p.Target.Kind != c.Target.Kind || p.DeferredTriggers != nil && !p.validScope() {
+	if !p.knownVersion() || p.Source.Kind != c.Source.Kind || p.Target.Kind != c.Target.Kind || (p.DeferredTriggers != nil || p.FormatVersion == PrereqVersion || p.Prerequisites != nil) && !p.validScope() {
 		return Plan{}, artifact.ErrInvalid
 	}
-	next, err := build(inv, c, r, p.FormatVersion, p.DeferredTriggers != nil)
+	var next Plan
+	var err error
+	if p.Prerequisites != nil {
+		if p.FormatVersion != PrereqVersion || p.Unlock(c.Security.EncryptionKeyEnv) != nil {
+			return Plan{}, artifact.ErrInvalid
+		}
+		next, err = rebuildPrerequisites(inv, c, r, *p.Prerequisites)
+		next.PrerequisiteSQL = p.PrerequisiteSQL
+	} else {
+		next, err = build(inv, c, r, p.FormatVersion, buildOptions{deferTriggers: p.DeferredTriggers != nil || p.FormatVersion == PrereqVersion})
+	}
 	if err == nil && !p.DeferredTriggers.equal(next.DeferredTriggers) {
 		return Plan{}, artifact.ErrInvalid
 	}
 	return next, err
 }
 
-func build(inv catalog.Inventory, c config.Config, r profile.Report, version int, deferTriggers bool) (Plan, error) {
+// Build options are independent inputs. Deferrals always come from the
+// current inventory and its approvals, never from the previous plan.
+type buildOptions struct {
+	deferTriggers bool
+	prereq        *bundle.Prerequisites
+}
+
+func build(inv catalog.Inventory, c config.Config, r profile.Report, version int, opts buildOptions) (Plan, error) {
 	route := routes[endpoints{c.Source.Kind, c.Target.Kind}]
 	rules := route.rule(version, len(c.Policy.Transformations) > 0)
-	if rules == "" || version >= CrossVersion && inv.FormatVersion != route.inventory {
+	if rules == "" || crossVersion(version) && inv.FormatVersion != route.inventory {
 		return Plan{}, artifact.ErrInvalid
 	}
 	c.Source.ExpectedObjects = slices.Clone(c.Source.ExpectedObjects)
@@ -174,7 +197,7 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 		return Plan{}, artifact.ErrInvalid
 	}
 	p := Plan{Status: "planned", CreatedAt: time.Now().UTC(), Contract: Contract{
-		FormatVersion: version, Rules: rules, Executable: len(inv.Objects) > 0,
+		Prerequisites: opts.prereq, FormatVersion: version, Rules: rules, Executable: len(inv.Objects) > 0,
 		InventoryHash: inv.InventoryHash, Source: inv.Source, InventoryComplete: inv.Complete, Gaps: inv.Gaps,
 		Target: Target{Namespace: c.Target.Namespace, ProfileID: r.Profile.ID}, Policy: c.Policy, Verification: c.Verification, Chunking: Chunking{Strategy: "integer_key_ranges", TargetRows: c.Limits.ChunkTargetRows},
 		DAG: []string{"approve", "capture", "namespace_guard", "control_tables", "create_tables", "load", "verify"},
@@ -207,7 +230,9 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 			wantVersion = catalog.GeneratorVersion
 			if version >= ViewVersion {
 				wantVersion = catalog.FormatVersion
-				if version >= CrossVersion {
+				if version == PrereqVersion {
+					wantVersion = catalog.PrereqVersion
+				} else if crossVersion(version) {
 					wantVersion = route.inventory
 				} else if version == PostgresVersion {
 					wantVersion = catalog.PostgresVersion
@@ -237,6 +262,10 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 			}
 			entries = append(entries, entry)
 		}
+	}
+	if opts.prereq != nil {
+		p.DAG = slices.Insert(p.DAG, slices.Index(p.DAG, "control_tables"), "prerequisite_functions")
+		p.Preconditions = append(p.Preconditions, "authenticated_prerequisites", "function_creation_privilege", "read_back_prerequisite_functions")
 	}
 	var included []catalog.Object
 	for _, o := range entries {
@@ -275,7 +304,7 @@ func build(inv catalog.Inventory, c config.Config, r profile.Report, version int
 	}
 	target := dm8Target(c.Target.Namespace, r, included, version, rules)
 	p.Target = target
-	if deferTriggers {
+	if opts.deferTriggers {
 		p.DeferredTriggers = p.triggerDeferrals(entries)
 	}
 	if version >= StructureVersion && !p.structures(entries) {
@@ -566,7 +595,7 @@ func (p Plan) verify(expected string, ddl []byte) error {
 		p.DDLSHA256 != artifact.SHA256(ddl) {
 		return artifact.ErrInvalid
 	}
-	if !p.validScope() || !p.validTransformations() ||
+	if !p.validPrerequisites() || !p.validScope() || !p.validTransformations() ||
 		p.FormatVersion >= BudgetVersion && p.Chunking.MaxBytes <= 0 ||
 		p.FormatVersion < BudgetVersion && p.Chunking.MaxBytes != 0 {
 		return artifact.ErrInvalid
@@ -582,7 +611,7 @@ func (p Plan) verify(expected string, ddl []byte) error {
 		}
 	}
 	if p.Executable {
-		if p.FormatVersion >= CrossVersion && !p.crossPolicy() {
+		if crossVersion(p.FormatVersion) && !p.crossPolicy() {
 			return artifact.ErrInvalid
 		}
 		if len(p.Blockers) > 0 || !p.InventoryComplete || len(p.Gaps) != 0 || len(p.Objects) == 0 ||
@@ -611,7 +640,7 @@ func (p Plan) verify(expected string, ddl []byte) error {
 				}
 			}
 		}
-		if p.FormatVersion >= CrossVersion && usedApprovals != len(p.Policy.TypeApprovals) {
+		if crossVersion(p.FormatVersion) && usedApprovals != len(p.Policy.TypeApprovals) {
 			return artifact.ErrInvalid
 		}
 	}
