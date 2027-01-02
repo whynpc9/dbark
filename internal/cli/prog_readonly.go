@@ -15,6 +15,7 @@ import (
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
+	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/readonly"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
@@ -35,11 +36,12 @@ func (c *progCall) refuseReadonly(err error) int {
 }
 
 func (s *subject) readonlyRequest() (readonly.Request, error) {
-	if len(s.context.Blockers) != 0 || len(kindBlocker(s.dialect, s.context.Target.Kind)) != 0 || s.oversize {
+	if s.space.Object.Kind != inventory.ScalarFunction && s.space.Object.Kind != inventory.InlineTableFunction ||
+		len(s.context.Relations) != 0 || len(s.context.Blockers) != 0 || len(kindBlocker(s.dialect, s.context.Target.Kind)) != 0 || s.oversize {
 		return readonly.Request{}, readonly.ErrImpure
 	}
 	k, err := s.contract()
-	if err != nil {
+	if err != nil || k.Procedure != nil || len(k.Tables) != 0 {
 		return readonly.Request{}, readonly.ErrImpure
 	}
 	// No relation may enter this contract, even through another routine.

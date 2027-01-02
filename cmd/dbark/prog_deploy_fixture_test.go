@@ -41,6 +41,12 @@ func programSetup(t *testing.T) *programFixture {
 
 func programSetupSource(t *testing.T, definitions string) *programFixture {
 	t.Helper()
+	source, _, _ := strings.Cut(definitions, "CREATE PROCEDURE dbo.p_remote")
+	return programSetupObjects(t, source, 1, 5, netName, totalName)
+}
+
+func programSetupObjects(t *testing.T, source string, tables, exclusions int, objects ...string) *programFixture {
+	t.Helper()
 	if os.Getenv("DBARK_INTEGRATION") != "1" || os.Getenv("DBARK_DM8_INTEGRATION") != "1" {
 		t.Skip("run make integration-prog-deploy")
 	}
@@ -53,7 +59,6 @@ func programSetupSource(t *testing.T, definitions string) *programFixture {
 	t.Cleanup(proxy.Close)
 	dsn, ca, route := dm.GatewayWithProxy(t, proxy)
 	box, witness := dm.ProgramURLs(dsn)
-	source, _, _ := strings.Cut(definitions, "CREATE PROCEDURE dbo.p_remote")
 	source += `CREATE PROCEDURE dbo.p_move AS SELECT id FROM dbo.Orders
 GO
 CREATE PROCEDURE dbo.p_unused AS SELECT id FROM dbo.Orders
@@ -86,12 +91,12 @@ GO
 	f.key = filepath.Join(credentials, "test.seed")
 	f.signer = artifact.SHA256(pub)
 	writeFile(t, f.key, []byte(base64.StdEncoding.EncodeToString(key.Seed())+"\n"))
-	f.approveDataPlan(t)
+	f.approveDataPlan(t, tables, exclusions)
 	f.run(t, 0, "inspect", "--config", "migration.yaml")
 	f.run(t, 0, "triage")
 	f.terminal(t, 0, "to confirm: ", "[dbo].[p_move]", "exclude", "dbo.p_move", "--reason", "external logic", "--move-to-app", "billing")
 	f.terminal(t, 0, "to confirm: ", "[dbo].[p_unused]", "exclude", "dbo.p_unused", "--reason", "unused in fixture")
-	f.run(t, 0, f.initArgs("dbo.fn_net", "dbo.fn_total")...)
+	f.run(t, 0, f.initArgs(objects...)...)
 	f.run(t, 0, f.config("sandbox", "init")...)
 	f.run(t, 0, f.config("twin", "init")...)
 	return f
@@ -99,7 +104,7 @@ GO
 
 // Build a genuinely executable #1 plan. Each program remains in the
 // discovery set, with its own reviewed exclusion from the table transfer.
-func (f *programFixture) approveDataPlan(t *testing.T) {
+func (f *programFixture) approveDataPlan(t *testing.T, tables, exclusions int) {
 	t.Helper()
 	m := f.data
 	var old plan.Plan
@@ -118,7 +123,7 @@ func (f *programFixture) approveDataPlan(t *testing.T) {
 		}
 		excluded = append(excluded, config.Exclusion{ObjectID: o.StableID, Reason: "review independently", Approval: config.Approval{Ref: "DB-37"}})
 	}
-	if len(excluded) != 5 {
+	if len(excluded) != exclusions {
 		t.Fatalf("unexpected number of program exclusions %d", len(excluded))
 	}
 	write := func() {
@@ -147,7 +152,7 @@ func (f *programFixture) approveDataPlan(t *testing.T) {
 	}
 	write()
 	m.cli(t, 0, "plan", "--config", "migration.yaml", "--inventory", "inv.json", "--out", "approved")
-	if json.Unmarshal([]byte(readFile(t, m.file("approved/plan.json"))), &m.plan) != nil || !m.plan.Executable || len(m.plan.Tables()) != 1 {
+	if json.Unmarshal([]byte(readFile(t, m.file("approved/plan.json"))), &m.plan) != nil || !m.plan.Executable || len(m.plan.Tables()) != tables {
 		t.Fatal("invalid approved data plan")
 	}
 	f.hash = m.plan.PlanHash

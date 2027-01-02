@@ -215,7 +215,7 @@ func approveObserved(t *testing.T, c *Contract, s Suite, d *Difference) {
 	if d == nil {
 		t.Fatal("missing scope")
 	}
-	p := disposition.Plan{FormatVersion: 1, Strategy: disposition.Translate, Reason: "known", Differences: []disposition.Difference{
+	p := disposition.Plan{FormatVersion: disposition.FormatVersion, Strategy: disposition.Translate, Reason: "known", Differences: []disposition.Difference{
 		{ID: "integer_division", Case: "a", Reason: "examined", Impact: "one column", Hash: d.Hash, Observation: d.Observation},
 	}}
 	raw, _ := json.Marshal(p)

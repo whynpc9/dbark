@@ -13,11 +13,22 @@ import (
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/plan"
 	"github.com/whynpc9/dbark/internal/prog/deploy"
+	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/review"
 	"github.com/whynpc9/dbark/internal/prog/sandbox"
 )
 
-var plainCreate = regexp.MustCompile(`(?i)^CREATE\s+FUNCTION\s+`)
+var plainCreate = regexp.MustCompile(`(?i)^CREATE\s+(FUNCTION|PROCEDURE)\s+`)
+
+func programKind(u deploy.Unit) string {
+	switch u.Kind {
+	case inventory.ScalarFunction:
+		return sandbox.Function
+	case inventory.Procedure:
+		return sandbox.Procedure
+	}
+	return ""
+}
 
 // The sandbox has already compiled the exact signed file. Insert only a
 // run-specific comment in its header. DM8 preserves this part of the source,
@@ -27,11 +38,12 @@ func programSQL(u deploy.Unit, raw []byte, mark string) (string, string, error) 
 		return "", "", artifact.ErrInvalid
 	}
 	text := withoutComments(string(raw))
-	header := plainCreate.FindString(text)
-	if header == "" {
+	header := plainCreate.FindStringSubmatch(text)
+	kind := programKind(u)
+	if len(header) != 2 || kind == "" || !strings.EqualFold(header[1], kind) {
 		return "", "", artifact.ErrInvalid
 	}
-	rest := text[len(header):]
+	rest := text[len(header[0]):]
 	name := ident(u.Name)
 	if !strings.HasPrefix(rest, name) {
 		n := strings.IndexAny(rest, "( \t\r\n/-")
@@ -45,7 +57,7 @@ func programSQL(u deploy.Unit, raw []byte, mark string) (string, string, error) 
 		return "", "", artifact.ErrInvalid
 	}
 	sent := string(raw[:len(raw)-len(tail)]) + " /*dbark_prog_" + mark + "*/" + tail
-	return sent, artifact.SHA256([]byte(afterRoutine(sent, sandbox.Function))), nil
+	return sent, artifact.SHA256([]byte(afterRoutine(sent, kind))), nil
 }
 
 type programStep struct {
@@ -99,10 +111,11 @@ func (m *migration) observeProgram(ctx context.Context, u deploy.Unit, s program
 	if err != nil {
 		return 0, errors.Join(load.ErrUnknown, err)
 	}
-	if s.state == "PENDING" || s.state == "" || id <= 0 || kind != "FUNCTION" || status != "VALID" || s.physical.Valid && s.physical.Int64 != id {
+	expected := programKind(u)
+	if s.state == "PENDING" || s.state == "" || id <= 0 || expected == "" || kind != strings.ToUpper(expected) || status != "VALID" || s.physical.Valid && s.physical.Int64 != id {
 		return 0, deploy.ErrConflict
 	}
-	r, err := readRoutine(ctx, m.control, sandbox.Physical{Name: u.Name, ID: id, Kind: sandbox.Function, Valid: true}, m.programs.Statements[u.StableID].SourceHash)
+	r, err := readRoutine(ctx, m.control, sandbox.Physical{Name: u.Name, ID: id, Kind: expected, Valid: true}, m.programs.Statements[u.StableID].SourceHash)
 	if err != nil {
 		return 0, errors.Join(load.ErrUnknown, err)
 	}
@@ -166,7 +179,7 @@ func (m *migration) requireProgramSteps(ctx context.Context) error {
 
 // Only a resuming installer may observe a prefix of EXPECTED steps,
 // at most one INTENT, then PENDING. Ordinary verification and cleanup must
-// independently account for every function and every step.
+// independently account for every routine and every step.
 func (m *migration) programInventory(ctx context.Context) (map[string]int64, error) {
 	if m.programs == nil {
 		return nil, nil

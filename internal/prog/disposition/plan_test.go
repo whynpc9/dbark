@@ -183,3 +183,26 @@ func TestCompiledOnlyRequiresSeparateConsent(t *testing.T) {
 		t.Fatal("existing tests bypassed")
 	}
 }
+
+func TestLegacyScalarPlansDoNotGainExceptions(t *testing.T) {
+	for _, raw := range []string{
+		`{"format_version":1,"strategy":"translate","differences":[]}`,
+		`{"format_version":1,"strategy":"reimplement","differences":[]}`,
+	} {
+		p, err := Parse([]byte(raw), nil)
+		if err != nil || p.FormatVersion != FormatVersion || !p.SQL() || len(p.Testing)+len(p.Differences) != 0 {
+			t.Fatal("legacy scalar proposal not normalized")
+		}
+	}
+	for _, raw := range []string{
+		`{"format_version":1,"strategy":"translate","differences":["novel"]}`,
+		`{"format_version":1,"strategy":"translate","differences":[],"testing_strategy":[]}`,
+		`{"format_version":1,"strategy":"replace_with_builtin","differences":[]}`,
+		`{"format_version":1,"strategy":"translate","differences":null}`,
+		`{"format_version":2,"strategy":"translate","differences":[]}`,
+	} {
+		if _, err := Parse([]byte(raw), nil); err == nil {
+			t.Fatal("incomplete or ambiguous proposal upgraded")
+		}
+	}
+}

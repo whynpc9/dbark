@@ -39,10 +39,11 @@ func NeedsInitReason(reason string) bool {
 type Inputs map[string]string
 
 const (
-	InResult        = "test_result"
-	InCatalog       = "catalog_version"
-	InApprovalRules = "approval_rules"
-	InApproval      = "approval"
+	InVerificationMode = "verification_mode"
+	InResult           = "test_result"
+	InCatalog          = "catalog_version"
+	InApprovalRules    = "approval_rules"
+	InApproval         = "approval"
 
 	InSource       = "source"
 	InOutline      = "outline"
@@ -77,7 +78,7 @@ var (
 	lintInputs       = []string{InSource, InOutline, InContext, InTarget, InDisposition, InProfile, InLintRules}
 	compileInputs    = append(slices.Clone(lintInputs), InSandbox, InObject, InDependencies)
 	testInputs       = append(slices.Clone(compileInputs), InTests, InTestRules, InTwin, InWaivers, InConsents, InTestDependencies, InSourceSide, InReadonlyApproval)
-	approvalInputs   = append(slices.Clone(testInputs), InResult, InCatalog, InApprovalRules)
+	approvalInputs   = append(slices.Clone(testInputs), InResult, InCatalog, InApprovalRules, InVerificationMode)
 	deploymentInputs = append(slices.Clone(approvalInputs), InApproval)
 )
 
@@ -168,6 +169,15 @@ func derive(evidence map[string]Evidence, current Inputs) (State, string) {
 	state, reason := Drafting, "lint_not_run"
 	for i, s := range Stages {
 		e, ok := evidence[s.Name]
+		// An explicitly approved untested release has no test stage. Never
+		// synthesize passing test evidence or skip a failed or stale run.
+		if s.Name == "test" && current[InVerificationMode] == "compiled_only" {
+			if ok || !evidence["approve"].Passed || current[InConsents] == "" ||
+				current[InTests] != "" || current[InResult] != "" || current[InReadonlyApproval] != "" {
+				return state, "compiled_only_invalid"
+			}
+			continue
+		}
 		if !ok {
 			if state.Reached(Tested) {
 				return state, ""

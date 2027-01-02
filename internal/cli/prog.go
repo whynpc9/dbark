@@ -16,6 +16,7 @@ import (
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/prog/deploy"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/lint"
 	"github.com/whynpc9/dbark/internal/prog/locks"
@@ -338,14 +339,17 @@ func (s *subject) digest(overlay workspace.Inputs) error {
 	add[workspace.InApprovalRules] = strconv.Itoa(review.Version)
 	// The result hash belongs to the approval gate. Agents can still
 	// diagnose an unapproved test report before it is ready for review.
-	// Pre-v5 decisions have no source binding. Let Refresh revoke those
-	// gates instead of parsing a report of an incompatible version.
-	if s.space.Evidence["approve"].Passed && s.space.Evidence["test"].Inputs[workspace.InSourceSide] != "" {
-		var r difftest.Report
-		if err := s.space.Result("test", &r); err != nil || !r.ValidHash() {
-			return artifact.ErrInvalid
+	// Older decisions do not bind the verification mode. Let Refresh
+	// revoke them without trying to decode an incompatible test report.
+	if approved := s.space.Evidence["approve"]; approved.Passed && approved.Inputs[workspace.InApprovalRules] == add[workspace.InApprovalRules] {
+		add[workspace.InVerificationMode] = approved.Inputs[workspace.InVerificationMode]
+		if add[workspace.InVerificationMode] == disposition.Tested {
+			var r difftest.Report
+			if err := s.space.Result("test", &r); err != nil || !r.ValidHash() {
+				return artifact.ErrInvalid
+			}
+			add[workspace.InResult] = r.ResultHash
 		}
-		add[workspace.InResult] = r.ResultHash
 	}
 	add[workspace.InProfile], add[workspace.InLintRules], add[workspace.InTestRules] = s.root.ProfileID, s.dialect.Rules, difftest.Rules
 	target := s.target

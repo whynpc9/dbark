@@ -36,12 +36,9 @@ func (s *subject) risks() []string {
 }
 
 func (s *subject) proposal() (disposition.Plan, error) {
-	data, err := s.space.Agent(workspace.DispositionFile)
+	data, err := s.disposition()
 	if err != nil {
 		return disposition.Plan{}, err
-	}
-	if data == nil && s.inputs[workspace.InDisposition] != "" || data != nil && artifact.SHA256(data) != s.inputs[workspace.InDisposition] {
-		return disposition.Plan{}, artifact.ErrInvalid
 	}
 	return disposition.Parse(data, s.risks())
 }

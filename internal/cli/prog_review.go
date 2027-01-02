@@ -10,6 +10,7 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/lint"
 	"github.com/whynpc9/dbark/internal/prog/review"
@@ -20,6 +21,7 @@ import (
 )
 
 func progReview(c *progCall) int {
+	untested := c.flags.Bool("compiled-only", false, "review an explicitly accepted untested compile (未经差分测试)")
 	if !c.parse(1, 1) {
 		return c.misuse()
 	}
@@ -28,7 +30,7 @@ func progReview(c *progCall) int {
 		return c.fail(err, Unsafe)
 	}
 	defer s.Close()
-	d, err := s.reviewDocument(true)
+	d, err := s.reviewDocument(true, *untested)
 	if err != nil {
 		return c.fail(err, Unsafe)
 	}
@@ -52,7 +54,7 @@ func progReview(c *progCall) int {
 
 // Only review reads the agent's audit files. An approval never depends on
 // whether those files exist, parse, or have changed since the review.
-func (s *subject) reviewDocument(audit bool) (review.Document, error) {
+func (s *subject) reviewDocument(audit, compiledOnly bool) (review.Document, error) {
 	d := review.Document{Name: s.space.QualifiedName, Namespace: s.builder.plan.Target.Namespace, Context: s.context,
 		Target: string(s.target), TestFiles: map[string]string{}, Waivers: difftest.Waivers{}, Safety: s.reviewSafety()}
 	if s.oversize {
@@ -63,11 +65,7 @@ func (s *subject) reviewDocument(audit bool) (review.Document, error) {
 		return d, artifact.ErrInvalid
 	}
 	d.Source = string(source)
-	disposition, err := s.disposition()
-	if err != nil {
-		return d, err
-	}
-	if d.Disposition, err = review.ParseDisposition(disposition); err != nil {
+	if d.Disposition, err = s.proposal(); err != nil {
 		return d, err
 	}
 	if audit {
@@ -103,7 +101,31 @@ func (s *subject) reviewDocument(audit bool) (review.Document, error) {
 	if err := s.reports(&d); err != nil {
 		return d, err
 	}
-	d.Binding, err = s.binding(d)
+	conditions, gateErr := s.releaseConditions(compiledOnly)
+	if gateErr != nil {
+		// A draft review may show missing evidence. It cannot be signed.
+		if compiledOnly || !audit {
+			return d, gateErr
+		}
+		conditions = disposition.Conditions{Mode: "pending", Catalog: disposition.CatalogVersion, Differences: []string{}, Decisions: []string{}}
+	}
+	d.Items = []review.Item{}
+	if len(conditions.Decisions) != 0 {
+		r, err := s.decisions()
+		if err != nil {
+			return d, err
+		}
+		for _, item := range r.Decisions.Items {
+			if slices.Contains(conditions.Decisions, item.Hash) {
+				d.Items = append(d.Items, review.Item{Kind: item.Kind, Item: item.Item, Hash: item.Hash})
+			}
+		}
+		if len(d.Items) != len(conditions.Decisions) {
+			return d, artifact.ErrInvalid
+		}
+	}
+	s.inputs[workspace.InVerificationMode] = conditions.Mode
+	d.Binding, err = s.binding(d, conditions)
 	if err == nil {
 		err = d.Summarize()
 	}
@@ -154,12 +176,9 @@ func (s *subject) reports(d *review.Document) error {
 		d.Compile = &r
 	}
 	if current("test") {
-		var r difftest.Report
-		if s.space.Result("test", &r) != nil || !r.ValidHash() || r.FormatVersion != difftest.ReportVersion || r.StableID != id ||
-			r.Rules != difftest.Rules || !s.matchesSource(r, d.Safety.Sensitive) || r.Sandbox != s.inputs[workspace.InSandbox] ||
-			r.SourceSHA256 != s.inputs[workspace.InSource] || r.TargetSHA256 != s.inputs[workspace.InTarget] || r.SuiteHash != s.inputs[workspace.InTests] ||
-			!workspace.Matches("test", r.Inputs, s.inputs) {
-			return artifact.ErrInvalid
+		r, err := s.testReport()
+		if err != nil {
+			return err
 		}
 		s.inputs[workspace.InResult] = r.ResultHash
 		d.Test = review.SummarizeTest(r)
@@ -177,18 +196,19 @@ func (s *subject) matchesSource(r difftest.Report, sensitive bool) bool {
 	case difftest.SourceTwin:
 		return s.twin != nil && s.twin.Hash == r.Twin && r.ReadonlyApproval == "" && r.Withheld == sensitive
 	case difftest.ProductionReadonly:
-		return r.Twin == "" && r.Withheld && review.Digest(r.ReadonlyApproval)
+		return (s.space.Object.Kind == inventory.ScalarFunction || s.space.Object.Kind == inventory.InlineTableFunction) &&
+			len(s.context.Relations) == 0 && r.Twin == "" && r.Withheld && review.Digest(r.ReadonlyApproval)
 	}
 	return false
 }
 
-func (s *subject) binding(d review.Document) (review.Binding, error) {
+func (s *subject) binding(d review.Document, g disposition.Conditions) (review.Binding, error) {
 	in := s.inputs
 	b := review.Binding{FormatVersion: review.Version, RunID: s.root.RunID, StableID: s.space.StableID, PlanHash: s.root.PlanHash,
 		ObjectDigest: s.space.ObjectDigest, SourceDefHash: in[workspace.InSource], TargetSQLHash: in[workspace.InTarget],
 		DispositionHash: in[workspace.InDisposition], TestSuiteHash: in[workspace.InTests], TestResultHash: in[workspace.InResult],
-		ContextVersion: s.context.FormatVersion, ContextHash: in[workspace.InContext], CatalogVersion: review.CatalogVersion,
-		ProfileHash: s.root.ProfileID, ApprovedDifferences: []string{}}
+		ContextVersion: s.context.FormatVersion, ContextHash: in[workspace.InContext], CatalogVersion: g.Catalog,
+		ProfileHash: s.root.ProfileID, ApprovedDifferences: g.Differences, VerificationMode: g.Mode, Warning: g.Warning, ItemApprovals: g.Decisions}
 	var err error
 	if b.DispositionHash == "" {
 		if b.DispositionHash, err = artifact.Hash(d.Disposition); err != nil {
@@ -199,23 +219,31 @@ func (s *subject) binding(d review.Document) (review.Binding, error) {
 	if d.Compile != nil {
 		back = d.Compile.Readback
 	}
-	b.EvidenceHash, err = artifact.Hash(struct {
+	b.EvidenceHash, err = approvalEvidence(in, back)
+	return b, err
+}
+
+func approvalEvidence(in workspace.Inputs, back *sandbox.Readback) (string, error) {
+	return artifact.Hash(struct {
 		Inputs   workspace.Inputs
 		Compiled *sandbox.Readback
 	}{workspace.ApprovalInputs(in), back})
-	return b, err
 }
 
 // reviewed recomputes all decision inputs, including the private Markdown.
 // A rewritten manifest cannot substitute other text under a reviewed hash.
-func (s *subject) reviewed() (review.Document, error) {
-	d, err := s.reviewDocument(false)
+func (s *subject) reviewed(compiledOnly bool) (review.Document, error) {
+	d, err := s.reviewDocument(false, compiledOnly)
 	if err != nil {
 		return d, err
 	}
-	if err := s.tested(d); err != nil {
+	if err := s.releaseable(d); err != nil {
 		return d, err
 	}
+	return s.checkReview(d)
+}
+
+func (s *subject) checkReview(d review.Document) (review.Document, error) {
 	var old review.Document
 	raw, err := s.space.Read(workspace.ReviewFile)
 	if err != nil || artifact.Decode(raw, &old) != nil {
@@ -230,24 +258,39 @@ func (s *subject) reviewed() (review.Document, error) {
 	return d, nil
 }
 
-// tested is the only eligible mode in this version. Recheck the actual
-// statement against the fresh context, even on the offline bundle path.
-func (s *subject) tested(d review.Document) error {
-	if !s.space.State.Reached(workspace.Tested) || s.space.Verdict.Verdict != triage.Eligible ||
-		s.context.Target.Kind != inventory.ScalarFunction || !s.root.Inventory.Complete || s.registry == nil ||
+// Recheck the exact statement and evidence even on the offline bundle
+// path. A manual object needs all its strategy decisions on the tested path.
+func (s *subject) releaseable(d review.Document) error {
+	g := d.Binding.Conditions()
+	if !g.Valid() || len(s.context.Blockers) != 0 ||
+		s.space.Verdict.Verdict != triage.Eligible && s.space.Verdict.Verdict != triage.ManualOnly ||
+		!s.root.Inventory.Complete || s.registry == nil ||
 		s.registry.Migration != d.Namespace || s.registry.ProfileID != s.root.ProfileID ||
 		d.Lint == nil || d.Lint.Status != "lint_ok" || len(d.Lint.Findings) > 0 ||
 		d.Compile == nil || !d.Compile.Passed() || len(d.Compile.Findings) > 0 || d.Compile.Warned ||
 		d.Compile.Readback == nil || !d.Compile.Readback.Valid ||
-		!sandbox.Matches(s.context, s.registry.Identity.Namespace, *d.Compile.Readback) ||
-		d.Test == nil || !d.Test.Passed() || len(d.Test.Findings) > 0 || len(d.Test.Reasons) > 0 ||
-		d.Test.Coverage.Basis != difftest.Declared || d.Test.Coverage.Status != "complete" && d.Test.Coverage.Status != "waived" || len(d.Test.Coverage.Uncovered) > 0 ||
-		len(d.Test.Cases) == 0 || d.Test.Counts[string(difftest.Equal)] != len(d.Test.Cases) ||
-		slices.ContainsFunc(d.Test.Cases, func(k review.TestCase) bool { return k.Verdict != difftest.Equal }) {
+		!sandbox.Matches(s.context, s.registry.Identity.Namespace, *d.Compile.Readback) {
+		return artifact.ErrInvalid
+	}
+	if g.Mode == disposition.CompiledOnly {
+		if d.Test != nil || len(d.TestFiles)+len(d.Waivers) != 0 || !s.space.State.Reached(workspace.Compiled) {
+			return artifact.ErrInvalid
+		}
+	} else if !s.space.State.Reached(workspace.Tested) || d.Test == nil || !d.Test.Passed() ||
+		len(d.Test.PendingStrategies) != 0 || len(d.Test.Cases) == 0 ||
+		d.Test.Counts[string(difftest.Equal)]+d.Test.Counts[string(difftest.EqualUnderApprovedDiff)] != len(d.Test.Cases) {
+		return artifact.ErrInvalid
+	}
+	kind := sandbox.Function
+	switch s.context.Target.Kind {
+	case inventory.ScalarFunction:
+	case inventory.Procedure:
+		kind = sandbox.Procedure
+	default:
 		return artifact.ErrInvalid
 	}
 	entry, ok := s.registry.Objects[s.space.StableID]
-	if !ok || entry.PhysicalID <= 0 || entry.Kind != sandbox.Function || entry.Name != s.context.Target.Name || entry.SQLSHA256 != d.Binding.TargetSQLHash ||
+	if !ok || entry.PhysicalID <= 0 || entry.Kind != kind || entry.Name != s.context.Target.Name || entry.SQLSHA256 != d.Binding.TargetSQLHash ||
 		len(s.dialect.Run(lint.Input{File: workspace.TargetFile, SQL: s.target, Context: s.context, Functions: s.builder.profile.Functions})) > 0 {
 		return artifact.ErrInvalid
 	}

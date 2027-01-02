@@ -23,21 +23,24 @@ const (
 )
 
 type statusItem struct {
-	StableID    string            `json:"stable_id"`
-	Name        string            `json:"qualified_name"`
-	Kind        string            `json:"kind"`
-	Verdict     triage.Verdict    `json:"verdict"`
-	Order       int               `json:"order"`
-	State       workspace.State   `json:"state"`
-	Reason      string            `json:"reason"`
-	Queue       queue.Place       `json:"queue"`
-	Gate        string            `json:"next_gate,omitempty"`
-	Waiting     []string          `json:"waiting_for,omitempty"` // stable ids
-	Blockers    []progctx.Blocker `json:"blockers,omitempty"`
-	ClaimID     string            `json:"claim_id,omitempty"`
-	Final       string            `json:"final_status"`
-	Differences []string          `json:"approved_differences"`
-	Pending     []string          `json:"pending"`
+	Mode           string            `json:"verification_mode,omitempty"`
+	Warning        string            `json:"warning,omitempty"`
+	CatalogVersion int               `json:"catalog_version,omitempty"`
+	StableID       string            `json:"stable_id"`
+	Name           string            `json:"qualified_name"`
+	Kind           string            `json:"kind"`
+	Verdict        triage.Verdict    `json:"verdict"`
+	Order          int               `json:"order"`
+	State          workspace.State   `json:"state"`
+	Reason         string            `json:"reason"`
+	Queue          queue.Place       `json:"queue"`
+	Gate           string            `json:"next_gate,omitempty"`
+	Waiting        []string          `json:"waiting_for,omitempty"` // stable ids
+	Blockers       []progctx.Blocker `json:"blockers,omitempty"`
+	ClaimID        string            `json:"claim_id,omitempty"`
+	Final          string            `json:"final_status"`
+	Differences    []string          `json:"approved_differences"`
+	Pending        []string          `json:"pending"`
 }
 
 func (c *progCall) item(v *survey, id string) statusItem {
@@ -45,6 +48,7 @@ func (c *progCall) item(v *survey, id string) statusItem {
 	i := statusItem{StableID: id, Name: e.QualifiedName, Kind: e.Kind, Verdict: e.Verdict, Order: e.Order, State: e.State, Reason: e.Reason, Queue: v.Place(id)}
 	final := programOutcome(e)
 	i.Final, i.Differences, i.Pending = final.Final, final.Differences, final.Pending
+	i.Mode, i.Warning, i.CatalogVersion = final.Mode, final.Warning, final.CatalogVersion
 	if e.Holder != nil {
 		i.ClaimID = e.Holder.ClaimID
 	}
@@ -62,6 +66,12 @@ func (c *progCall) item(v *survey, id string) statusItem {
 func (i statusItem) text() string {
 	out := fmt.Sprintf("%-10s %-10s %s %s", i.Queue, i.State, i.StableID[:16], i.Name)
 	out += "  " + i.Final
+	if i.Warning != "" {
+		out += "  " + i.Warning
+	}
+	if len(i.Differences) != 0 {
+		out += "  approved differences " + strings.Join(i.Differences, ",")
+	}
 	if i.Reason != "" {
 		out += "  " + i.Reason
 	}

@@ -101,7 +101,7 @@ func (m *migration) BeginPrograms(ctx context.Context, b load.Binding, p plan.Pl
 	return proof, nil
 }
 
-// Revoke READY and reserve every step together. No function can be sent
+// Revoke READY and reserve every step together. No routine can be sent
 // before this transaction commits, even if its COMMIT reply is lost.
 func (m *migration) reservePrograms(ctx context.Context, p *deploy.Proof) error {
 	if err := m.Check(ctx); err != nil {

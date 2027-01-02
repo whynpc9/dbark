@@ -359,6 +359,18 @@ func confirmConsent(t *testing.T, d *diffRun, obj string, code int, answer strin
 }
 
 func testProcedureReview(t *testing.T, d *diffRun) {
+	plan, sql := scopedProcedureReview(t, d, nil)
+	const obj = "dbo.p_adjust"
+	dir := d.a.Workspace(t, obj)
+	d.a.Write(t, obj, "disposition.json", strings.Replace(plan, "verify both sets", "check all columns", 1))
+	d.compile(t, obj, sql)
+	if r := d.test(t, 6, obj); r.reason("several") != "differ out_params_differ" || !strings.Contains(readFile(t, filepath.Join(dir, "results/test.json")), "pending_testing_strategies") {
+		t.Fatal("changed proposal kept previous consents")
+	}
+}
+
+func scopedProcedureReview(t *testing.T, d *diffRun, pending func()) (string, string) {
+	t.Helper()
 	const obj = "dbo.p_adjust"
 	const answer = "[dbo].[p_adjust]\n"
 	sql := strings.Replace(goodAdjust, "COPY := DELTA;", "IF DELTA=3 THEN COPY:=DELTA+1; ELSE COPY:=DELTA; END IF;", 1)
@@ -384,7 +396,7 @@ func testProcedureReview(t *testing.T, d *diffRun) {
 	if diff.Observation != "out_params.2" || len(diff.Hash) != 64 {
 		t.Fatal("invalid scope")
 	}
-	plan := fmt.Sprintf(`{"format_version":1,"strategy":"translate","reason":"reviewed","differences":[{"id":"novel","description":"new output","reason":"reviewed separately","impact":"PRIVATE_IMPACT_38","case":"several","observation":"out_params.2","difference_hash":"%s"}],"testing_strategy":[{"risk":"multiple_result_sets","plan":"verify both sets","cases":["several","empty"]}]}`, diff.Hash)
+	plan := fmt.Sprintf(`{"format_version":2,"strategy":"translate","reason":"reviewed","differences":[{"id":"novel","description":"new output","reason":"reviewed separately","impact":"PRIVATE_IMPACT_38","case":"several","observation":"out_params.2","difference_hash":"%s"}],"testing_strategy":[{"risk":"multiple_result_sets","plan":"verify both sets","cases":["several","empty"]}]}`, diff.Hash)
 	d.a.Write(t, obj, "disposition.json", strings.Replace(plan, "novel", "unknown", 1))
 	if v := d.a.CLI(t, "lint", obj); v.Code != 6 || !strings.Contains(v.Stdout, "invalid_disposition") {
 		t.Fatal("unknown difference accepted")
@@ -420,19 +432,18 @@ func testProcedureReview(t *testing.T, d *diffRun) {
 			return
 		}
 		g := r.Gate
-		if len(r.Pending) != 0 || g == nil || g.Catalog != 1 || g.Mode != "tested" || !slices.Equal(g.Differences, []string{"novel"}) ||
+		if len(r.Pending) != 0 || g == nil || g.Catalog != 2 || g.Mode != "tested" || !slices.Equal(g.Differences, []string{"novel"}) ||
 			len(g.Hashes) != 2 || g.Hashes[0] == g.Hashes[1] || len(g.Hashes[0]) != 64 || len(g.Hashes[1]) != 64 || strings.Contains(result(), "pending_testing_strategies") {
 			t.Fatal("missing separate strategy and difference approvals")
 		}
 	}
 	check(false)
+	if pending != nil {
+		pending()
+	}
 	confirmConsent(t, d, obj, 0, answer, "--testing-strategy", "multiple_result_sets")
 	check(true)
-	d.a.Write(t, obj, "disposition.json", strings.Replace(plan, "verify both sets", "check all columns", 1))
-	d.compile(t, obj, sql)
-	if r := d.test(t, 6, obj); r.reason("several") != "differ out_params_differ" || !strings.Contains(result(), "pending_testing_strategies") {
-		t.Fatal("changed proposal kept previous consents")
-	}
+	return plan, sql
 }
 
 func procedureErrors(t *testing.T, d *diffRun, obj string, want []string) {

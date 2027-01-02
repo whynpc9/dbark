@@ -130,7 +130,7 @@ func (c *progCall) consentRequest(s *subject, kind, item string) (disposition.Re
 		q.Scope = scope
 		return q, "未经差分测试。只能列入 compiled_only，不能计作 migrated_verified。", OK
 	}
-	if s.twin == nil {
+	if s.twin == nil || s.inputs[workspace.InSourceSide] != difftest.SourceTwin {
 		return stop("a registered source twin is required")
 	}
 	t, err := c.trial(s, s.registry.Identity.Namespace, true)
@@ -174,7 +174,8 @@ func (c *progCall) consentRequest(s *subject, kind, item string) (disposition.Re
 
 func (s *subject) compiledOnlyScope(p disposition.Plan) (string, bool) {
 	_, ran := s.space.Evidence["test"]
-	if s.space.State != workspace.Compiled || ran || s.inputs[workspace.InTests] != "" || len(p.Differences) != 0 || len(p.Testing) != 0 ||
+	if !s.space.State.Reached(workspace.Compiled) || ran || s.inputs[workspace.InTests] != "" || s.inputs[workspace.InResult] != "" ||
+		s.inputs[workspace.InReadonlyApproval] != "" || s.inputs[workspace.InWaivers] != "" || len(p.Differences) != 0 || len(p.Testing) != 0 ||
 		s.inputs[workspace.InObject] == "" || s.inputs[workspace.InDependencies] == "" {
 		return "", false
 	}
@@ -187,11 +188,10 @@ func (s *subject) compiledOnlyScope(p disposition.Plan) (string, bool) {
 
 func (s *subject) testReport() (difftest.Report, error) {
 	var r difftest.Report
-	raw, err := s.space.Read(workspace.ResultFile("test"))
-	if err != nil || artifact.Decode(raw, &r) != nil || r.FormatVersion != difftest.ReportVersion || r.Rules != difftest.Rules ||
+	if s.space.Result("test", &r) != nil || r.FormatVersion != difftest.ReportVersion || r.Rules != difftest.Rules ||
 		r.CatalogVersion != disposition.CatalogVersion || r.StableID != s.space.StableID || !workspace.Matches("test", r.Inputs, s.inputs) ||
 		r.SuiteHash != s.inputs[workspace.InTests] || r.SourceSHA256 != s.inputs[workspace.InSource] || r.TargetSHA256 != s.inputs[workspace.InTarget] ||
-		r.Twin != s.inputs[workspace.InTwin] || r.Sandbox != s.inputs[workspace.InSandbox] || r.SourceSide != difftest.SourceTwin ||
+		!s.matchesSource(r, s.space.ReviewPrivacy().Sensitive) || r.Sandbox != s.inputs[workspace.InSandbox] ||
 		!r.ValidHash() {
 		return r, artifact.ErrInvalid
 	}

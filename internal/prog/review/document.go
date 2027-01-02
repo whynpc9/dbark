@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	DocumentVersion   = 2
+	DocumentVersion   = 3
 	ProvenanceVersion = 1
 )
 
@@ -66,7 +66,16 @@ type Safety struct {
 	Notices            []string          `json:"notices"`
 }
 
+// Item identifies an individual decision without disclosing the operator's
+// free text or any observed value. Its digest also binds the original scope.
+type Item struct {
+	Kind string `json:"kind"`
+	Item string `json:"item"`
+	Hash string `json:"approval_hash"`
+}
+
 type Document struct {
+	Items         []Item            `json:"item_approvals"`
 	FormatVersion int               `json:"format_version"`
 	ReviewHash    string            `json:"review_hash"`
 	Binding       Binding           `json:"binding"`
@@ -109,6 +118,15 @@ func (d *Document) Summarize() error {
 	}
 	if d.Safety.SecretScan.ReviewRequired || d.Safety.TargetScan.ReviewRequired {
 		d.Risks = append(d.Risks, "possible_secrets")
+	}
+	if d.Binding.Warning != "" {
+		d.Risks = append(d.Risks, d.Binding.Warning)
+	}
+	for _, x := range d.Disposition.Differences {
+		d.Risks = append(d.Risks, "behavior_difference_"+x.ID)
+	}
+	if d.Test != nil && len(d.Test.PendingStrategies) != 0 {
+		d.Risks = append(d.Risks, "testing_strategy_pending")
 	}
 	if d.Test == nil || !d.Test.Passed() {
 		d.Risks = append(d.Risks, "not_tested")
@@ -157,6 +175,7 @@ func (d Document) Encode() ([]byte, []byte, error) {
 	if secretscan.Scan(d.Audit.Notes, secretscan.Options{}).ReviewRequired {
 		d.Audit.Notes = "发现疑似凭据。请在受控工作区检查 notes.md 原文。"
 	}
+	d.redactDisposition()
 	d.Context.Fixtures.EncryptedFile = ""
 	if d.Safety.Sensitive {
 		d.Context.Fixtures.Notice = "敏感工作区。样本另行批准并由工作区保管。"
@@ -166,4 +185,26 @@ func (d Document) Encode() ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 	return append(data, '\n'), d.markdown(), nil
+}
+
+// Free text in a proposal is just as untrusted as notes. Never mutate the
+// proposal that the release gate will check against its original file.
+func (d *Document) redactDisposition() {
+	clean := func(s string) string {
+		if s != "" && (d.Safety.Sensitive || secretscan.Scan(s, secretscan.Options{}).ReviewRequired) {
+			return "请在受控工作区检查 disposition.json 原文。"
+		}
+		return s
+	}
+	p := &d.Disposition
+	p.Reason, p.Destination = clean(p.Reason), clean(p.Destination)
+	p.Differences = slices.Clone(p.Differences)
+	for i := range p.Differences {
+		x := &p.Differences[i]
+		x.Description, x.Reason, x.Impact = clean(x.Description), clean(x.Reason), clean(x.Impact)
+	}
+	p.Testing = slices.Clone(p.Testing)
+	for i := range p.Testing {
+		p.Testing[i].Plan = clean(p.Testing[i].Plan)
+	}
 }

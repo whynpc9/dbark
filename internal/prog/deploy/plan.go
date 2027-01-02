@@ -10,12 +10,13 @@ import (
 
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/review"
 )
 
 const (
-	PlanVersion = 1
+	PlanVersion = 2
 	AfterFull   = "after_full"
 	Verified    = "migrated_verified"
 	Blocked     = "blocked"
@@ -24,39 +25,43 @@ const (
 )
 
 var (
-	ErrAbsent     = errors.New("absent: function not found after creation. Check privileges and resume the same deployment")
+	ErrAbsent     = errors.New("absent: routine not found after creation. Check privileges and resume the same deployment")
 	ErrEmpty      = errors.New("no approved programs to deploy")
 	ErrDependency = errors.New("a required routine is absent, unapproved or cyclic")
 	ErrConflict   = errors.New("conflicting: a target name or catalog entry does not belong to this deployment")
 	ErrIncomplete = errors.New("program deployment is incomplete. Resume prog deploy with the same plan before verification")
 	ErrNotReady   = errors.New("the run needs full verification and an exclusive target before deployment")
-	ErrPrivilege  = errors.New("the target account lacks permission to create a function")
+	ErrPrivilege  = errors.New("the target account lacks permission to create a routine")
 )
 
 // Unit carries no executable SQL. Each use must reopen the signed object.
 type Unit struct {
-	StableID      string   `json:"stable_id"`
-	Kind          string   `json:"kind"`
-	Name          string   `json:"target_name"`
-	Needs         []string `json:"depends_on"`
-	TargetSQLHash string   `json:"target_sql_hash"`
-	ReviewHash    string   `json:"review_hash"`
-	ApprovalHash  string   `json:"approval_hash"`
-	Signer        string   `json:"signer_sha256"`
-	Approver      string   `json:"approver"`
-	Method        string   `json:"approval_method"`
-	ReadbackHash  string   `json:"readback_hash"`
+	Conditions    disposition.Conditions `json:"release_conditions"`
+	StableID      string                 `json:"stable_id"`
+	Kind          string                 `json:"kind"`
+	Name          string                 `json:"target_name"`
+	Needs         []string               `json:"depends_on"`
+	TargetSQLHash string                 `json:"target_sql_hash"`
+	ReviewHash    string                 `json:"review_hash"`
+	ApprovalHash  string                 `json:"approval_hash"`
+	Signer        string                 `json:"signer_sha256"`
+	Approver      string                 `json:"approver"`
+	Method        string                 `json:"approval_method"`
+	ReadbackHash  string                 `json:"readback_hash"`
 }
 
 // Object is safe for the public checklist. Never copy agent notes, reasons
 // written by people, values, SQL, or credentials here.
 type Object struct {
-	StableID    string   `json:"stable_id"`
-	Kind        string   `json:"kind"`
-	Final       string   `json:"final_status"`
-	Differences []string `json:"approved_differences"`
-	Pending     []string `json:"pending"`
-	ReviewHash  string   `json:"review_hash,omitempty"`
+	Mode           string   `json:"verification_mode,omitempty"`
+	Warning        string   `json:"warning,omitempty"`
+	CatalogVersion int      `json:"catalog_version,omitempty"`
+	StableID       string   `json:"stable_id"`
+	Kind           string   `json:"kind"`
+	Final          string   `json:"final_status"`
+	Differences    []string `json:"approved_differences"`
+	Pending        []string `json:"pending"`
+	ReviewHash     string   `json:"review_hash,omitempty"`
 }
 
 type Contract struct {
@@ -81,7 +86,7 @@ type Plan struct {
 
 // Build sorts non-semantic order but preserves the exact execution order
 // in the hash. The table plan must already be executable and reserve every
-// function as an independently approved exclusion from data transfer.
+// routine as an independently approved exclusion from data transfer.
 func Build(c Contract, p plan.Plan) (Plan, error) {
 	if len(c.Units) == 0 {
 		return Plan{}, ErrEmpty
@@ -109,7 +114,9 @@ func Build(c Contract, p plan.Plan) (Plan, error) {
 	for i := range c.Units {
 		u := &c.Units[i]
 		e, ok := entries[u.StableID]
-		if !ok || u.Kind != inventory.ScalarFunction || e.Kind != "sql_scalar_function" || e.Decision != plan.Excluded ||
+		routine := u.Kind == inventory.ScalarFunction && e.Kind == "sql_scalar_function" ||
+			u.Kind == inventory.Procedure && e.Kind == "sql_stored_procedure"
+		if !ok || !routine || e.Decision != plan.Excluded || !u.Conditions.Valid() ||
 			e.Exclusion == nil || !e.Exclusion.Approved || e.Names == nil || u.Name != e.PhysicalName() ||
 			!review.Digest(u.StableID) || !review.Digest(u.TargetSQLHash) || !review.Digest(u.ReviewHash) ||
 			!review.Digest(u.ApprovalHash) || !review.Digest(u.Signer) || !review.Name(u.Approver) || u.Method != review.Interactive && u.Method != review.Signed ||
@@ -128,18 +135,29 @@ func Build(c Contract, p plan.Plan) (Plan, error) {
 		}
 		units[u.StableID] = *u
 	}
+	for _, u := range c.Units {
+		for _, id := range u.Needs {
+			dep, ok := units[id]
+			if !ok || u.Conditions.Mode == disposition.Tested && dep.Conditions.Mode != disposition.Tested {
+				return Plan{}, ErrDependency
+			}
+		}
+	}
 	c.Objects = slices.Clone(c.Objects)
 	slices.SortFunc(c.Objects, func(a, b Object) int { return cmp.Compare(a.StableID, b.StableID) })
 	for i, o := range c.Objects {
-		if !review.Digest(o.StableID) || i > 0 && c.Objects[i-1].StableID == o.StableID || o.Pending == nil || o.Differences == nil || len(o.Differences) > 0 {
+		if !review.Digest(o.StableID) || i > 0 && c.Objects[i-1].StableID == o.StableID || o.Pending == nil || o.Differences == nil {
 			return Plan{}, artifact.ErrInvalid
 		}
 		if u, ok := units[o.StableID]; ok {
-			if u.Kind != o.Kind || u.ReviewHash != o.ReviewHash || o.Final != Blocked {
+			if u.Kind != o.Kind || u.ReviewHash != o.ReviewHash || o.Final != Blocked ||
+				o.Mode != u.Conditions.Mode || o.Warning != u.Conditions.Warning || o.CatalogVersion != u.Conditions.Catalog ||
+				!slices.Equal(o.Differences, u.Conditions.Differences) || !slices.Equal(o.Pending, []string{"deployment_pending"}) {
 				return Plan{}, artifact.ErrInvalid
 			}
 			delete(units, o.StableID)
-		} else if o.Final != Blocked && o.Final != Excluded && o.Final != Moved || o.ReviewHash != "" {
+		} else if o.Final != Blocked && o.Final != Excluded && o.Final != Moved || o.ReviewHash != "" ||
+			o.Mode != "" || o.Warning != "" || o.CatalogVersion != 0 || len(o.Differences) != 0 {
 			return Plan{}, artifact.ErrInvalid
 		}
 	}

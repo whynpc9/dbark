@@ -59,3 +59,29 @@ func (f File) ForCompile(b Basis, p Plan, scope string) (Conditions, error) {
 	}
 	return Conditions{Catalog: CatalogVersion, Mode: CompiledOnly, Warning: Untested, Differences: []string{}, Decisions: []string{hash}}, nil
 }
+
+// Valid checks the public decision projection. The release gate additionally
+// recomputes every digest against the original scoped decisions and evidence.
+func (g Conditions) Valid() bool {
+	if g.Catalog != CatalogVersion || g.Differences == nil || g.Decisions == nil ||
+		len(g.Differences) > len(g.Decisions) {
+		return false
+	}
+	for i, id := range g.Differences {
+		if !Known(id) && id != Novel || i > 0 && g.Differences[i-1] >= id {
+			return false
+		}
+	}
+	for i, hash := range g.Decisions {
+		if !digest.MatchString(hash) || i > 0 && g.Decisions[i-1] >= hash {
+			return false
+		}
+	}
+	switch g.Mode {
+	case Tested:
+		return g.Warning == ""
+	case CompiledOnly:
+		return g.Warning == Untested && len(g.Decisions) == 1 && len(g.Differences) == 0
+	}
+	return false
+}

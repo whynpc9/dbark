@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/x/term"
@@ -13,6 +14,7 @@ import (
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/prog/difftest"
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/readonly"
 	"github.com/whynpc9/dbark/internal/prog/review"
@@ -26,7 +28,16 @@ func progApprove(c *progCall) int {
 	keyFile := c.flags.String("signing-key", "", "absolute path of the private signing seed")
 	expected := c.flags.String("expected-review-hash", "", "independently reviewed digest")
 	production := c.flags.Bool("production-readonly", false, "replay an approved production read-only test on its original source")
-	if !c.parse(1, 1) || c.claim != "" || *path == "" || !review.Name(*name) || (*keyFile != "" || *expected != "") && !review.Digest(*expected) {
+	untested := c.flags.Bool("compiled-only", false, "approve this compile as 未经差分测试 only")
+	var items []string
+	c.flags.Func("approve-item", "explicitly accept one reviewed item hash when signing, repeat per item", func(h string) error {
+		if !review.Digest(h) || slices.Contains(items, h) {
+			return artifact.ErrInvalid
+		}
+		items = append(items, h)
+		return nil
+	})
+	if !c.parse(1, 1) || *production && *untested || len(items) != 0 && *keyFile == "" || c.claim != "" || *path == "" || !review.Name(*name) || (*keyFile != "" || *expected != "") && !review.Digest(*expected) {
 		return c.misuse()
 	}
 	prompt, ok := c.stderr.(*os.File)
@@ -37,7 +48,7 @@ func progApprove(c *progCall) int {
 	if *keyFile == "" {
 		// Never hold a queue, object or sandbox lock while waiting for a
 		// person. Reopen and check this exact review under the replay locks.
-		s, shown, code := c.approvalInput(*expected, *production)
+		s, shown, code := c.approvalInput(*expected, *production, *untested)
 		if code != OK {
 			return code
 		}
@@ -51,14 +62,21 @@ func progApprove(c *progCall) int {
 	if err := c.lock(locks.Sandbox, locks.Exclusive); err != nil {
 		return c.fail(err, Unsafe)
 	}
-	s, d, code := c.approvalInput(*expected, *production)
+	s, d, code := c.approvalInput(*expected, *production, *untested)
 	if code != OK {
 		return code
 	}
 	defer s.Close()
+	slices.Sort(items)
+	if *keyFile != "" && !slices.Equal(items, d.Binding.ItemApprovals) {
+		fmt.Fprintln(c.stderr, "signing requires --approve-item for each reviewed item")
+		return Blocked
+	}
 	var cfg config.Config
 	var err error
-	if d.Test.SourceSide == difftest.ProductionReadonly {
+	if *untested {
+		cfg, err = config.LoadSandbox(*path)
+	} else if d.Test.SourceSide == difftest.ProductionReadonly {
 		cfg, err = config.LoadReadonlyTests(*path, true)
 		if err != nil {
 			return c.refuseReadonly(err)
@@ -86,6 +104,10 @@ func progApprove(c *progCall) int {
 		return c.fail(artifact.ErrInvalid, Unsafe)
 	}
 	defer clear(key)
+	before := workspace.ApprovalInputs(s.inputs)
+	// These exist only in the document before the approval is issued.
+	delete(s.inputs, workspace.InResult)
+	delete(s.inputs, workspace.InVerificationMode)
 	if code := c.replay(s, cfg, d); code != OK {
 		return code
 	}
@@ -94,11 +116,11 @@ func progApprove(c *progCall) int {
 	if err := s.refresh(); err != nil {
 		return c.fail(err, Unsafe)
 	}
-	now, err := s.reviewed()
-	if err != nil || now.ReviewHash != d.ReviewHash {
-		return c.fail(artifact.ErrInvalid, Unsafe)
+	now, rebuilt, err := s.afterReplay(d, before)
+	if err != nil {
+		return c.fail(err, Unsafe)
 	}
-	r, err := review.Sign(d.Binding, *name, method, key)
+	r, err := review.SignReplay(now.Binding, rebuilt, *name, method, key)
 	if err == nil {
 		err = s.space.Record("approve", true, s.inputs, r)
 	}
@@ -115,7 +137,7 @@ func progApprove(c *progCall) int {
 		fmt.Sprintf("approved %s, signer %s", s.space.StableID, r.SignerID()), OK)
 }
 
-func (c *progCall) approvalInput(expected string, production bool) (*subject, review.Document, int) {
+func (c *progCall) approvalInput(expected string, production, untested bool) (*subject, review.Document, int) {
 	s, err := c.open(c.objects[0])
 	if err != nil {
 		if production {
@@ -132,13 +154,17 @@ func (c *progCall) approvalInput(expected string, production bool) (*subject, re
 		s.Close()
 		return nil, review.Document{}, c.refuseReadonly(readonly.ErrApproval)
 	}
-	if s.space.State != workspace.Tested {
+	want := workspace.Tested
+	if untested {
+		want = workspace.Compiled
+	}
+	if s.space.State != want {
 		s.Close()
-		fmt.Fprintln(c.stderr, "only a tested object awaiting approval can be approved")
+		fmt.Fprintln(c.stderr, "the object is not awaiting approval in the selected verification mode")
 		return nil, review.Document{}, Blocked
 	}
-	d, err := s.reviewed()
-	if err != nil || expected != "" && expected != d.ReviewHash || d.Test == nil || (d.Test.SourceSide == difftest.ProductionReadonly) != production {
+	d, err := s.reviewed(untested)
+	if err != nil || expected != "" && expected != d.ReviewHash || (d.Test == nil) != untested || d.Test != nil && (d.Test.SourceSide == difftest.ProductionReadonly) != production {
 		s.Close()
 		return nil, review.Document{}, c.fail(artifact.ErrInvalid, Unsafe)
 	}
@@ -158,11 +184,20 @@ func (c *progCall) confirmReview(prompt *os.File, d review.Document) bool {
 		}
 		return true
 	}
-	fmt.Fprintf(prompt, "Approve %q for %q.%q, strategy %s, %d cases, declared coverage only.\n",
-		d.Name, d.Namespace, d.Context.Target.Name, d.Disposition.Strategy, len(d.Test.Cases))
-	fmt.Fprintf(prompt, "Replaying on %s\n", d.Test.SourceSide)
-	if d.Test.ReadonlyApproval != "" {
-		fmt.Fprintf(prompt, "Read-only approval %s\n", d.Test.ReadonlyApproval)
+	fmt.Fprintf(prompt, "Approve %q for %q.%q, strategy %s, catalog v%d.\n",
+		d.Name, d.Namespace, d.Context.Target.Name, d.Disposition.Strategy, d.Binding.CatalogVersion)
+	var cases []review.TestCase
+	if d.Test != nil {
+		cases = d.Test.Cases
+		fmt.Fprintf(prompt, "Replaying %d cases on %s, declared coverage only.\n", len(cases), d.Test.SourceSide)
+		if d.Test.ReadonlyApproval != "" {
+			fmt.Fprintf(prompt, "Read-only approval %s\n", d.Test.ReadonlyApproval)
+		}
+	}
+	for _, item := range d.Items {
+		if !ask(fmt.Sprintf("Confirm %s %q (%s). Type the exact item: ", item.Kind, item.Item, item.Hash), item.Item) {
+			return false
+		}
 	}
 	if d.Safety.Sensitive {
 		fmt.Fprintln(prompt, "Sensitive workspace. Check the separate approval for real samples.")
@@ -175,7 +210,7 @@ func (c *progCall) confirmReview(prompt *os.File, d review.Document) bool {
 			return false
 		}
 	}
-	for _, k := range d.Test.Cases {
+	for _, k := range cases {
 		for _, field := range k.Masked {
 			if !ask(fmt.Sprintf("Case %q does not compare %q. Type the case name to accept: ", k.Name, field), k.Name) {
 				return false
@@ -189,6 +224,9 @@ func (c *progCall) confirmReview(prompt *os.File, d review.Document) bool {
 // Re-run the trusted engine against the exact reviewed pair. An edited
 // report and its unkeyed manifest cannot manufacture a passing result.
 func (c *progCall) replay(s *subject, cfg config.Config, d review.Document) int {
+	if d.Binding.VerificationMode == disposition.CompiledOnly {
+		return c.repeatCompileCheck(s, cfg, d)
+	}
 	t, err := c.trial(s, cfg.Programs.Sandbox.Namespace, true)
 	if err != nil {
 		return c.fail(err, Unsafe)
@@ -197,9 +235,13 @@ func (c *progCall) replay(s *subject, cfg config.Config, d review.Document) int 
 	if err != nil || len(suite.Findings) != 0 || len(suite.Cases) == 0 {
 		return c.fail(artifact.ErrInvalid, Unsafe)
 	}
+	t.contract.Review, err = s.decisions()
+	if err != nil || !t.contract.Review.Proposal.Cases(suiteNames(suite)) {
+		return c.fail(artifact.ErrInvalid, Unsafe)
+	}
 	switch d.Test.SourceSide {
 	case difftest.ProductionReadonly:
-		if !review.Digest(d.Test.ReadonlyApproval) || len(t.contract.Tables) != 0 || cfg.Programs.Twin != nil {
+		if !review.Digest(d.Test.ReadonlyApproval) || t.contract.Procedure != nil || len(t.contract.Tables) != 0 || cfg.Programs.Twin != nil {
 			return c.refuseReadonly(readonly.ErrApproval)
 		}
 		t.production, err = s.openReadonly(cfg, d.Test.ReadonlyApproval)
@@ -228,14 +270,48 @@ func (c *progCall) replay(s *subject, cfg config.Config, d review.Document) int 
 	if r.SourceSide != d.Test.SourceSide || r.ReadonlyApproval != d.Test.ReadonlyApproval {
 		return c.fail(artifact.ErrInvalid, Unsafe)
 	}
-	if !r.Passed() || r.ResultHash != d.Binding.TestResultHash || r.SuiteHash != d.Binding.TestSuiteHash {
-		r.Inputs = s.inputs
-		if err := s.space.Record("test", r.Passed(), s.inputs, r); err != nil {
+	r.Inputs = s.testInputs(r.SourceSide, r.ReadonlyApproval)
+	if _, gateErr := r.Conditions(t.contract.Review); gateErr != nil || r.ResultHash != d.Binding.TestResultHash || r.SuiteHash != d.Binding.TestSuiteHash {
+		if err := s.space.Record("test", r.Passed(), r.Inputs, r); err != nil {
 			return c.fail(err, Unsafe)
 		}
 		fmt.Fprintln(c.stderr, "the repeated test differs from the review. Review the new result")
 		return VerifyFailed
 	}
+	// Rebuilding fixture tables legitimately invalidates the original
+	// compile and test stages. Rebind only the freshly repeated result.
+	if !s.space.Evidence["test"].Passed {
+		if t.contract.Procedure == nil || !slices.ContainsFunc(d.Test.Cases, func(k review.TestCase) bool { return k.TargetRebuilt }) {
+			return c.fail(artifact.ErrInvalid, Unsafe)
+		}
+		if err := s.space.Record("test", true, r.Inputs, r); err != nil {
+			return c.fail(err, Unsafe)
+		}
+	}
+	return c.recheckReadback(ctx, s, box, d)
+}
+
+// Re-read the compiled unit and all of its dependencies. This route never
+// opens a source account, executes the routine, or records a test.
+func (c *progCall) repeatCompileCheck(s *subject, cfg config.Config, d review.Document) int {
+	job, err := c.job(s, cfg.Programs.Sandbox.Namespace)
+	if err != nil || d.Test != nil || cfg.Programs.Twin != nil {
+		return c.fail(artifact.ErrInvalid, Unsafe)
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, testTimeout)
+	defer cancel()
+	box, code := c.openSandbox(ctx, cfg, s.root)
+	if code != OK {
+		return code
+	}
+	defer box.Close()
+	if err := s.registry.Verify(ctx, box, job); err != nil {
+		return c.fail(err, Blocked)
+	}
+	return c.recheckReadback(ctx, s, box, d)
+}
+
+func (c *progCall) recheckReadback(ctx context.Context, s *subject, box sandbox.Target, d review.Document) int {
 	o := s.registry.Objects[s.space.StableID]
 	read, err := box.Readback(ctx, sandbox.Physical{Name: o.Name, Kind: o.Kind, ID: o.PhysicalID, Valid: true}, string(s.target))
 	if err != nil {

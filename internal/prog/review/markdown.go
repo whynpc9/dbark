@@ -40,7 +40,12 @@ func (d Document) markdown() []byte {
 		raw, _ := json.MarshalIndent(v, "", "  ")
 		block(&b, title, string(raw))
 	}
+	if d.Binding.Warning != "" {
+		b.WriteString("\n**未经差分测试**。只允许按 compiled_only 单独批准和列示，不得计入 migrated_verified。\n")
+	}
 	jsonBlock("处置策略与行为差异", d.Disposition)
+	jsonBlock("验证方式、目录版本和批准摘要", d.Binding.Conditions())
+	jsonBlock("逐项决定（各项仍需发布审批人确认）", d.Items)
 	block(&b, "源端代码", d.Source)
 	block(&b, "目标代码", d.Target)
 	block(&b, "代理说明（自报，不参与判定）", d.Audit.Notes)

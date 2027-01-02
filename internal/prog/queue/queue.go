@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"slices"
 
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/progctx"
 	"github.com/whynpc9/dbark/internal/prog/triage"
 	"github.com/whynpc9/dbark/internal/prog/workspace"
@@ -41,6 +42,7 @@ type Entry struct {
 	Holder    *workspace.Holder
 	// Optional decision and deployment references for the cutover listing.
 	ReviewHash, DeploymentRun, DeploymentPlan string
+	Conditions                                disposition.Conditions
 }
 
 type Queue struct {

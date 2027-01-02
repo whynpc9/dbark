@@ -7,6 +7,7 @@ import (
 	"github.com/whynpc9/dbark/internal/artifact"
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/prog/deploy"
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/locks"
 	"github.com/whynpc9/dbark/internal/prog/queue"
 	"github.com/whynpc9/dbark/internal/prog/review"
@@ -96,7 +97,7 @@ func (c *progCall) assemble(root *workspace.Root, trust review.Trust) (deploy.Pl
 	for _, item := range root.Triage.Items {
 		e := v.Entry(item.StableID)
 		o := programObject(item)
-		if e.Workspace && e.Verdict == triage.Eligible && (e.State.Reached(workspace.Approved) || e.State == workspace.Drafting && e.Holder == nil) {
+		if e.Workspace && (e.Verdict == triage.Eligible || e.Verdict == triage.ManualOnly) && (e.State.Reached(workspace.Approved) || e.State == workspace.Drafting && e.Holder == nil) {
 			s, err := c.openIn(v.builder, item.StableID)
 			if err != nil {
 				return deploy.Plan{}, err
@@ -108,6 +109,7 @@ func (c *progCall) assemble(root *workspace.Root, trust review.Trust) (deploy.Pl
 					return deploy.Plan{}, err
 				}
 				o.ReviewHash = u.ReviewHash
+				o.Mode, o.Warning, o.CatalogVersion, o.Differences = u.Conditions.Mode, u.Conditions.Warning, u.Conditions.Catalog, u.Conditions.Differences
 				o.Pending = []string{"deployment_pending"}
 				contract.Units = append(contract.Units, u)
 			}
@@ -141,8 +143,8 @@ func (s *subject) approvedUnit(trust *review.Trust) (deploy.Unit, error) {
 	if !s.space.State.Reached(workspace.Approved) || s.space.Result("approve", &r) != nil {
 		return u, artifact.ErrInvalid
 	}
-	d, err := s.reviewDocument(false)
-	if err != nil || s.tested(d) != nil {
+	d, err := s.reviewDocument(false, r.VerificationMode == disposition.CompiledOnly)
+	if err != nil || s.releaseable(d) != nil {
 		return u, artifact.ErrInvalid
 	}
 	if trust == nil {
@@ -150,6 +152,10 @@ func (s *subject) approvedUnit(trust *review.Trust) (deploy.Unit, error) {
 	} else {
 		err = trust.Verify(r, d.Binding)
 	}
+	if err != nil {
+		return u, err
+	}
+	original, err := s.originalReview(d, r.Rebuild)
 	if err != nil {
 		return u, err
 	}
@@ -168,6 +174,7 @@ func (s *subject) approvedUnit(trust *review.Trust) (deploy.Unit, error) {
 	needs := append([]string{}, s.space.Verdict.Needs...)
 	slices.Sort(needs)
 	return deploy.Unit{StableID: r.StableID, Kind: s.space.Kind, Name: d.Context.Target.Name, Needs: needs,
-		TargetSQLHash: r.TargetSQLHash, ReviewHash: d.ReviewHash, ApprovalHash: s.inputs[workspace.InApproval],
+		Conditions:    r.Binding.Conditions(),
+		TargetSQLHash: r.TargetSQLHash, ReviewHash: original.ReviewHash, ApprovalHash: s.inputs[workspace.InApproval],
 		Signer: r.SignerID(), Approver: r.Approver, Method: r.Method, ReadbackHash: h}, nil
 }

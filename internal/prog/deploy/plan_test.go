@@ -16,6 +16,7 @@ import (
 	"github.com/whynpc9/dbark/internal/config"
 	"github.com/whynpc9/dbark/internal/load"
 	"github.com/whynpc9/dbark/internal/plan"
+	"github.com/whynpc9/dbark/internal/prog/disposition"
 	"github.com/whynpc9/dbark/internal/prog/inventory"
 	"github.com/whynpc9/dbark/internal/prog/review"
 )
@@ -30,13 +31,15 @@ func contracts() (Contract, plan.Plan, load.Binding) {
 		id := digest(name)
 		p.Objects = append(p.Objects, plan.Entry{Object: catalog.Object{StableID: id, Kind: "sql_scalar_function"}, Decision: plan.Excluded,
 			Names: &plan.NameMap{Name: name}, Exclusion: &plan.Exclusion{ObjectID: id, Approval: plan.Approval{Approved: true}}})
-		u := Unit{StableID: id, Name: name, Kind: inventory.ScalarFunction, Needs: []string{}, TargetSQLHash: digest(name + " sql"),
+		u := Unit{StableID: id, Name: name, Kind: inventory.ScalarFunction,
+			Conditions: disposition.Conditions{Mode: disposition.Tested, Catalog: disposition.CatalogVersion, Decisions: []string{}, Differences: []string{}},
+			Needs:      []string{}, TargetSQLHash: digest(name + " sql"),
 			ReviewHash: digest(name + " review"), ApprovalHash: digest(name + " approval"), Signer: digest("signer"), Approver: "reviewer", Method: review.Signed, ReadbackHash: digest(name + " catalog")}
 		c.Units = append(c.Units, u)
-		c.Objects = append(c.Objects, Object{id, u.Kind, Blocked, []string{}, []string{"deployment_pending"}, u.ReviewHash})
+		c.Objects = append(c.Objects, Object{StableID: id, Kind: u.Kind, Final: Blocked, Differences: []string{}, Pending: []string{"deployment_pending"}, ReviewHash: u.ReviewHash, Mode: u.Conditions.Mode, CatalogVersion: u.Conditions.Catalog})
 	}
 	c.Units[0].Needs = []string{digest("other"), digest("leaf")}
-	c.Objects = append(c.Objects, Object{digest("unapproved"), "procedure", Blocked, []string{}, []string{"manual_only"}, ""})
+	c.Objects = append(c.Objects, Object{StableID: digest("unapproved"), Kind: "procedure", Final: Blocked, Differences: []string{}, Pending: []string{"manual_only"}})
 	b := load.Binding{Identity: load.Identity{RunID: "migration", PlanHash: c.PlanHash, ProfileID: c.ProfileHash, DestinationID: load.DestinationID{Namespace: c.Namespace, TargetIdentity: c.TargetIdentity}}}
 	b.IdentityHash, _ = artifact.Hash(b.Identity)
 	return c, p, b
@@ -186,5 +189,64 @@ func TestEncryptedRunEvidence(t *testing.T) {
 	}
 	if _, err := Read(dir, env, b, base); err == nil {
 		t.Fatal("corruption accepted")
+	}
+}
+
+func TestProcedureChecklistNeedsAConsistentVerificationMode(t *testing.T) {
+	mixed := func() (Contract, plan.Plan) {
+		c, p, _ := contracts()
+		p.Objects[0].Kind, c.Units[0].Kind, c.Objects[0].Kind = "sql_stored_procedure", inventory.Procedure, inventory.Procedure
+		u, o := &c.Units[0], &c.Objects[0]
+		u.Conditions.Mode, u.Conditions.Warning = disposition.CompiledOnly, disposition.Untested
+		u.Conditions.Decisions = []string{digest("consent")}
+		o.Mode, o.Warning = u.Conditions.Mode, u.Conditions.Warning
+		u, o = &c.Units[1], &c.Objects[1]
+		u.Conditions.Decisions = []string{digest("known")}
+		u.Conditions.Differences = []string{disposition.Novel}
+		o.Differences = slices.Clone(u.Conditions.Differences)
+		return c, p
+	}
+	c, p := mixed()
+	got, err := Build(c, p)
+	if err != nil || len(got.Checklist(false).CompiledOnly) != 0 {
+		t.Fatal("premature cutover status")
+	}
+	list := got.Checklist(true)
+	if len(list.CompiledOnly) != 1 || list.CompiledOnly[0].Final != disposition.CompiledOnly ||
+		list.CompiledOnly[0].Warning != disposition.Untested || list.CompiledOnly[0].StableID != c.Units[0].StableID {
+		t.Fatal("separate untested entry missing")
+	}
+	for _, o := range list.Objects {
+		if o.Mode == disposition.CompiledOnly && o.Final == Verified {
+			t.Fatal("untested object marked as verified")
+		}
+	}
+	for name, edit := range map[string]func(*Contract){
+		"wrong native kind": func(c *Contract) { c.Units[0].Kind = inventory.ScalarFunction },
+		"test depends on untested": func(c *Contract) {
+			c.Units[0].Needs = []string{}
+			c.Units[1].Needs = []string{c.Units[0].StableID}
+		},
+		"no warning":      func(c *Contract) { c.Units[0].Conditions.Warning, c.Objects[0].Warning = "", "" },
+		"wrong mode":      func(c *Contract) { c.Objects[0].Mode = disposition.Tested },
+		"no item hash":    func(c *Contract) { c.Units[0].Conditions.Decisions = nil },
+		"old catalog":     func(c *Contract) { c.Units[1].Conditions.Catalog--; c.Objects[1].CatalogVersion-- },
+		"wrong exception": func(c *Contract) { c.Objects[1].Differences = []string{} },
+		"unknown exception": func(c *Contract) {
+			c.Units[1].Conditions.Differences = []string{"imaginary"}
+			c.Objects[1].Differences = []string{"imaginary"}
+		},
+		"repeated approval": func(c *Contract) { c.Units[1].Conditions.Decisions = []string{digest("known"), digest("known")} },
+		"untested behavior exception": func(c *Contract) {
+			c.Units[0].Conditions.Differences, c.Objects[0].Differences = []string{disposition.Novel}, []string{disposition.Novel}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, p := mixed()
+			edit(&c)
+			if _, err := Build(c, p); err == nil {
+				t.Fatal("inconsistent release admitted")
+			}
+		})
 	}
 }

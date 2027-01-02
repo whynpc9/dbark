@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	FormatVersion      = 1
+	FormatVersion      = 2
 	Translate          = "translate"
 	Reimplement        = "reimplement"
 	ReplaceWithBuiltin = "replace_with_builtin"
@@ -69,6 +69,17 @@ func Parse(data []byte, risks []string) (Plan, error) {
 	p := Plan{}
 	if data == nil {
 		return Plan{FormatVersion: FormatVersion, Strategy: Translate, Differences: []Difference{}}, nil
+	}
+	// V1 admitted only the two scalar strategies with no exceptions.
+	// Preserve exactly that input shape, never interpret it as a waiver.
+	var legacy struct {
+		FormatVersion int      `json:"format_version"`
+		Strategy      string   `json:"strategy"`
+		Differences   []string `json:"differences"`
+	}
+	if artifact.Decode(data, &legacy) == nil && legacy.FormatVersion == 1 && legacy.Differences != nil &&
+		len(legacy.Differences) == 0 && (legacy.Strategy == Translate || legacy.Strategy == Reimplement) {
+		return Plan{FormatVersion: FormatVersion, Strategy: legacy.Strategy, Differences: []Difference{}}, nil
 	}
 	if artifact.Decode(data, &p) != nil || p.FormatVersion != FormatVersion || !text(p.Reason) || p.Differences == nil ||
 		!p.SQL() && p.Strategy != MoveToApp && p.Strategy != Exclude ||

@@ -16,7 +16,7 @@ func TestProgramStatementUsesOnlyTheApprovedFunction(t *testing.T) {
 /* draft */
 CREATE FUNCTION "a""b"(i INT) RETURN INT AS BEGIN RETURN i; END;
 `
-	u := deploy.Unit{Name: name, TargetSQLHash: artifact.SHA256([]byte(source))}
+	u := deploy.Unit{Kind: "scalar_function", Name: name, TargetSQLHash: artifact.SHA256([]byte(source))}
 	mark := strings.Repeat("a", 64)
 	stmt, hash, err := programSQL(u, []byte(source), mark)
 	if err != nil || stmt != strings.Replace(source, "(i INT)", " /*dbark_prog_"+mark+"*/(i INT)", 1) {
@@ -46,6 +46,34 @@ CREATE FUNCTION "a""b"(i INT) RETURN INT AS BEGIN RETURN i; END;
 		u.TargetSQLHash = artifact.SHA256([]byte(text))
 		if _, _, err := programSQL(u, []byte(text), mark); err == nil {
 			t.Fatal("wrong or replacing statement accepted")
+		}
+	}
+}
+
+func TestProgramStatementBindsProcedureKind(t *testing.T) {
+	const source = `/* proposal */ CREATE PROCEDURE "p"(X INT) AS BEGIN RETURN; END;`
+	mark := strings.Repeat("a", 64)
+	u := deploy.Unit{Kind: "procedure", Name: "p", TargetSQLHash: artifact.SHA256([]byte(source))}
+	sent, hash, err := programSQL(u, []byte(source), mark)
+	if err != nil || sent != strings.Replace(source, "(X INT)", " /*dbark_prog_"+mark+"*/(X INT)", 1) ||
+		hash != artifact.SHA256([]byte(afterRoutine(sent, "procedure"))) {
+		t.Fatal("procedure header or stored text not bound")
+	}
+	for _, kind := range []string{"", "scalar_function", "trigger"} {
+		wrong := u
+		wrong.Kind = kind
+		if _, _, err := programSQL(wrong, []byte(source), mark); err == nil {
+			t.Fatal("wrong deployment kind")
+		}
+	}
+	for _, text := range []string{
+		strings.Replace(source, "CREATE PROCEDURE", "CREATE OR REPLACE PROCEDURE", 1),
+		strings.Replace(source, "CREATE PROCEDURE", "CREATE FUNCTION", 1),
+		strings.Replace(source, `"p"`, `"p"."p"`, 1),
+	} {
+		u.TargetSQLHash = artifact.SHA256([]byte(text))
+		if _, _, err := programSQL(u, []byte(text), mark); err == nil {
+			t.Fatal("replacing or mismatched statement admitted")
 		}
 	}
 }

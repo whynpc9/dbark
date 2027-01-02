@@ -165,6 +165,9 @@ func progTest(c *progCall) int {
 	if *side != both {
 		return c.diagnose(s, t, cfg, suite, *side)
 	}
+	if !*production {
+		s.inputs = s.testInputs(difftest.SourceTwin, "")
+	}
 	if t.contract.Review, err = s.decisions(); err != nil {
 		return c.fail(err, Unsafe)
 	}

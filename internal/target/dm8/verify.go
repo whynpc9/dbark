@@ -181,7 +181,7 @@ func (m *migration) scope(ctx context.Context, p plan.Plan, whole wholeInventory
 		}
 		switch kind {
 		case "INDEX", "CONSTRAINT":
-		case "FUNCTION":
+		case "FUNCTION", "PROCEDURE":
 			if id <= 0 || programs[name] != id {
 				s.exact = false
 			}

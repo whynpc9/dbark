@@ -161,7 +161,19 @@ func (r Report) Verifiable() bool {
 func (r Report) Conditions(review Review) (disposition.Conditions, error) {
 	b := review.Basis
 	if !r.Verifiable() || r.StableID != b.StableID || r.SourceSHA256 != b.Source || r.TargetSHA256 != b.Target ||
-		r.SuiteHash != b.Suite || r.Sandbox != b.Sandbox || r.Twin != b.Twin || b.Rules != r.Rules || r.SourceSide != SourceTwin {
+		r.SuiteHash != b.Suite || r.Sandbox != b.Sandbox || r.Twin != b.Twin || b.Rules != r.Rules {
+		return disposition.Conditions{}, artifact.ErrInvalid
+	}
+	// A production authorization covers exactly one pure function. It
+	// never authorizes a behavior exception or manual testing strategy.
+	if r.SourceSide == ProductionReadonly {
+		if !r.Withheld || b.Twin != "" || b.Catalog != disposition.CatalogVersion || !review.Proposal.SQL() ||
+			len(review.ManualRisks)+len(review.Proposal.Differences)+len(review.Proposal.Testing) != 0 {
+			return disposition.Conditions{}, artifact.ErrInvalid
+		}
+		return disposition.Conditions{Catalog: b.Catalog, Mode: disposition.Tested, Decisions: []string{}, Differences: []string{}}, nil
+	}
+	if r.SourceSide != SourceTwin {
 		return disposition.Conditions{}, artifact.ErrInvalid
 	}
 	accepted := 0
