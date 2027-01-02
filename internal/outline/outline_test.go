@@ -673,6 +673,7 @@ func TestWithMainQuery(t *testing.T) {
 	for _, sql := range []string{
 		"WITH x AS (SELECT * FROM t) TABLE x;",
 		"WITH x AS (SELECT * FROM t) (SELECT * FROM x);",
+		"WITH RECURSIVE x(a) AS (SELECT * FROM t UNION ALL SELECT a + 1 FROM x) SEARCH DEPTH FIRST BY a SET o (SELECT * FROM x);",
 		"WITH x(a) AS MATERIALIZED (SELECT * FROM t), y AS (TABLE x) ((SELECT * FROM y));",
 	} {
 		o := build(t, sqlsyntax.PostgreSQL, "CREATE FUNCTION f() RETURNS SETOF t LANGUAGE sql AS $$ "+sql+" $$")

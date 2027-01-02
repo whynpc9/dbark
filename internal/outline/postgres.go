@@ -219,17 +219,26 @@ func (b *builder) sqlStatement(a *arm, parent, i, j int) {
 	if b.is(main, "WITH") {
 		with := main
 		main = b.find(with, j, "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES", "TABLE")
-		// The main query may be in parentheses, directly after the last CTE.
+		// A CTE body follows AS. Any other query in parentheses is the main one.
 		for k, open := with, 0; main == j && k < j; k++ {
 			switch {
-			case b.is(k, "("):
-				open++
 			case b.is(k, ")"):
-				if open--; open == 0 && b.is(k+1, "(") {
-					for main = k + 1; b.is(main, "("); main++ {
+				open--
+			case b.is(k, "("):
+				if open == 0 && !b.is(k-1, "AS", "MATERIALIZED") {
+					q := k + 1
+					for b.is(q, "(") {
+						q++
+					}
+					if b.is(q, "SELECT", "VALUES", "TABLE", "WITH") {
+						main = k
 					}
 				}
+				open++
 			}
+		}
+		for b.is(main, "(") {
+			main++
 		}
 	}
 	kind := sqlKinds[b.key(main)]
