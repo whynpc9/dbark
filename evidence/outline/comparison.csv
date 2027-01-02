@@ -1,0 +1,40 @@
+file,expected,dbark,omni,tsqlparser,bytebase-antlr,go-pgquery,pg_query_go
+sqlserver/fn_discount.sql,if=3 loop=0 handler=0 case=0 case_expr=2 merge=0,complete,parsed,parsed,parsed,-,-
+sqlserver/fn_ratio.sql,if=0 loop=0 handler=0 case=0 case_expr=2 merge=0,complete,parsed,parsed,parsed,-,-
+sqlserver/fn_customer_orders.sql,if=0 loop=0 handler=0 case=0 case_expr=1 merge=0,complete,parsed,error,parsed,-,-
+sqlserver/fn_calendar.sql,if=0 loop=1 handler=0 case=0 case_expr=1 merge=0,complete,parsed,parsed,parsed,-,-
+sqlserver/p_place_order.sql,if=3 loop=0 handler=1 case=0 case_expr=0 merge=0,complete,parsed,parsed,parsed,-,-
+sqlserver/p_close_period.sql,if=2 loop=1 handler=0 case=0 case_expr=2 merge=0,complete,parsed,error,error,-,-
+sqlserver/p_search_orders.sql,if=2 loop=0 handler=0 case=0 case_expr=0 merge=0,complete,parsed,parsed,parsed,-,-
+sqlserver/p_sync_stock.sql,if=0 loop=0 handler=0 case=0 case_expr=1 merge=3,complete,parsed,parsed,parsed,-,-
+sqlserver/p_dispatch.sql,if=1 loop=0 handler=0 case=0 case_expr=0 merge=0,complete,parsed,parsed,error,-,-
+sqlserver/p_legacy.sql,if=4 loop=0 handler=0 case=0 case_expr=0 merge=0,complete,parsed,parsed,parsed,-,-
+sqlserver/tr_orders_audit.sql,if=4 loop=0 handler=0 case=0 case_expr=1 merge=0,complete,parsed,parsed,error,-,-
+sqlserver/tr_open_orders.sql,if=1 loop=0 handler=0 case=0 case_expr=0 merge=0,complete,parsed,parsed,parsed,-,-
+sqlserver/tr_ddl_guard.sql,if=1 loop=0 handler=0 case=0 case_expr=0 merge=0,complete,parsed,parsed,parsed,-,-
+sqlserver/p_keywords.sql,if=5 loop=1 handler=0 case=0 case_expr=2 merge=0,complete,parsed,error,parsed,-,-
+sqlserver/p_documents.sql,if=0 loop=0 handler=0 case=0 case_expr=0 merge=0,complete,parsed,error,error,-,-
+sqlserver/p_retry.sql,if=5 loop=1 handler=2 case=0 case_expr=0 merge=0,complete,parsed,parsed,parsed,-,-
+sqlserver/p_security.sql,if=1 loop=0 handler=0 case=0 case_expr=0 merge=0,complete,parsed,parsed,error,-,-
+postgresql/fn_discount.sql,if=3 loop=0 handler=0 case=2 case_expr=0 merge=0,complete,parsed,-,parsed,parsed,parsed
+postgresql/fn_order_label.sql,if=0 loop=0 handler=0 case=0 case_expr=2 merge=0,complete,parsed,-,parsed,parsed,parsed
+postgresql/fn_balance.sql,if=0 loop=0 handler=0 case=0 case_expr=0 merge=0,complete,parsed,-,parsed,parsed,parsed
+postgresql/p_place_order.sql,if=1 loop=0 handler=4 case=0 case_expr=0 merge=0,complete,parsed,-,parsed,parsed,parsed
+postgresql/trg_orders_audit.sql,if=3 loop=0 handler=0 case=0 case_expr=0 merge=0,complete,parsed,-,parsed,parsed,parsed
+postgresql/fn_search_orders.sql,if=1 loop=1 handler=0 case=0 case_expr=0 merge=0,complete,parsed,-,parsed,parsed,parsed
+postgresql/fn_loops.sql,if=2 loop=5 handler=0 case=0 case_expr=0 merge=0,complete,parsed,-,parsed,parsed,parsed
+postgresql/p_sync_stock.sql,if=0 loop=0 handler=0 case=0 case_expr=1 merge=3,complete,parsed,-,error,parsed,parsed
+postgresql/fn_cursors.sql,if=0 loop=1 handler=0 case=0 case_expr=0 merge=0,complete,parsed,-,parsed,parsed,parsed
+postgresql/fn_keywords.sql,if=3 loop=0 handler=0 case=0 case_expr=2 merge=0,complete,error,-,error,parsed,parsed
+postgresql/fn_handlers.sql,if=2 loop=0 handler=2 case=0 case_expr=0 merge=0,complete,parsed,-,parsed,parsed,parsed
+postgresql/fn_archive.sql,if=0 loop=0 handler=0 case=0 case_expr=0 merge=0,complete,parsed,-,parsed,parsed,parsed
+postgresql/trg_ddl.sql,if=0 loop=1 handler=0 case=0 case_expr=0 merge=0,complete,parsed,-,parsed,parsed,parsed
+broken/clr.sqlserver.sql,degraded,outline_partial,parsed,parsed,parsed,-,-
+broken/lost_parenthesis.sqlserver.sql,degraded,outline_partial,error,error,error,-,-
+broken/missing_end.sqlserver.sql,degraded,outline_partial,error,parsed,error,-,-
+broken/missing_end_if.postgresql.sql,degraded,outline_partial,error,-,error,error,error
+broken/missing_then.postgresql.sql,degraded,outline_partial,error,-,error,error,error
+broken/open_string.sqlserver.sql,degraded,outline_partial,error,parsed,error,-,-
+broken/python.postgresql.sql,degraded,outline_partial,error,-,error,parsed,parsed
+broken/unknown_statement.postgresql.sql,degraded,outline_partial,error,-,error,error,error
+broken/unknown_statement.sqlserver.sql,degraded,outline_partial,error,error,error,-,-

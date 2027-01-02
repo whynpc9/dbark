@@ -1,0 +1,10 @@
+CREATE PROCEDURE dbo.p_security @name sysname
+AS
+EXECUTE AS USER = 'dbo';
+GRANT SELECT, INSERT, UPDATE ON OBJECT::dbo.orders TO public WITH GRANT OPTION;
+REVOKE EXECUTE ON dbo.p_legacy FROM public;
+REVERT;
+WITH dup AS (SELECT id, ROW_NUMBER() OVER (PARTITION BY cid, amount ORDER BY id) AS n FROM dbo.orders)
+DELETE FROM dup WHERE n > 1;
+TRUNCATE TABLE dbo.audit_log;
+IF CURRENT_USER = @name SELECT SESSION_USER AS who
